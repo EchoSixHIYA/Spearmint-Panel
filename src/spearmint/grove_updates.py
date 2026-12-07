@@ -34,10 +34,24 @@ GROVE_RETRY_SECONDS = 120
 GROUP_VERSION_CHECK_INTERVAL = 30
 GROUP_VERSION_CHECK_TIMEOUT = 8
 GROUP_BATCH_SIZE = 8
+GROUP_DISCONNECT_GRACE = 60
 TERMINAL = {'succeeded', 'failed', 'unsupported', 'expired'}
 LOG = logging.getLogger(__name__)
 IO_ERRORS = (OSError, ValueError, RuntimeError, sqlite3.Error, StateError, SubprocessError)
 STATUSES = TERMINAL | {'queued', 'downloading', 'waiting_package', 'waiting_grove', 'installing'}
+
+
+def blocks_group_start(row: dict) -> bool:
+    return row['status'] not in TERMINAL and not (row['status'] == 'queued' and row.get('reason') == 'waiting_node')
+
+
+def unreachable_group_row(row: dict, now: int) -> dict:
+    if row['status'] == 'queued':
+        return {'status': 'queued', 'reason': 'waiting_node'}
+    since = row.get('unreachable_since', now)
+    if now - since >= GROUP_DISCONNECT_GRACE:
+        return {'status': 'queued', 'reason': 'waiting_node'}
+    return {**row, 'unreachable_since': since}
 
 
 class Offer(BaseModel):
@@ -317,16 +331,17 @@ class UpdateCoordinator:
             raise PeerError('CONFLICT', 'Check for an update again before starting')
         if set(candidate.packages) != set(release.TARGETS):
             raise PeerError('UNAVAILABLE', 'Release does not contain all supported platforms')
+        rolling = await self.remote.work(grove_authorization.rolling_update_proof, self.state, actor, self.local_id)
         current = worker.read_record(self.group_path)
         now = int(time.time())
-        if current and current['expires'] > now and any(row['status'] not in TERMINAL for row in current['nodes'].values()):
+        if current and current['expires'] > now and any(blocks_group_start(row) for row in current['nodes'].values()):
             if current['release'] == candidate.model_dump():
                 return self.group_status()
             raise PeerError('CONFLICT', 'A Grove update is already in progress')
         job = token_hex(16)
         batch = {'job': job, 'release': candidate.model_dump(), 'identity': identity,
                  'expires': now + JOB_TTL, 'nodes': {node: {'status': 'queued'} for node in members}}
-        if rolling := await self.remote.work(grove_authorization.rolling_update_proof, self.state, actor, self.local_id):
+        if rolling:
             batch['rolling_update'] = rolling
             batch['rolling_nodes'] = []
         worker.write_record(self.group_path, batch)
@@ -800,6 +815,10 @@ class UpdateCoordinator:
         await self.reconcile_group_versions(batch)
         now = int(time.time())
 
+        def current_job():
+            latest = worker.read_record(self.group_path)
+            return latest is not None and latest['job'] == batch['job']
+
         def save(node, result):
             row = {key: result[key] for key in ('status', 'reason') if isinstance(result.get(key), str) and len(result[key]) <= 64}
             package_source = result.get('package_source_node')
@@ -820,7 +839,7 @@ class UpdateCoordinator:
                     nodes[node] = {'status': 'expired'}
         elif any(row['status'] not in TERMINAL for row in nodes.values()):
             members = await self.remote.work(self.members)
-            if not members:
+            if not members or not current_job():
                 return
             self.prepare_group_archives(release.Release.model_validate(batch['release']))
             rolling = batch.get('rolling_update')
@@ -837,6 +856,8 @@ class UpdateCoordinator:
 
             targets = [node for node, row in nodes.items() if node != self.local_id and row['status'] not in TERMINAL]
             for start in range(0, len(targets), GROUP_BATCH_SIZE):
+                if start and not current_job():
+                    return
                 candidates = targets[start:start + GROUP_BATCH_SIZE]
                 results = await asyncio.gather(*(offer(node)
                                                  if node in members else asyncio.sleep(0, result={'status': 'unsupported', 'reason': 'member_removed'})
@@ -847,8 +868,7 @@ class UpdateCoordinator:
                 if retry:
                     # Stick to the same proof on subsequent polls. A recipient
                     # rejects reuse of an accepted job ID with a different proof.
-                    latest = worker.read_record(self.group_path)
-                    if not latest or latest['job'] != batch['job']:
+                    if not current_job():
                         return
                     rolling_nodes.extend(candidates[index] for index in retry)
                     worker.write_record(self.group_path, {**batch, 'rolling_nodes': rolling_nodes})
@@ -858,18 +878,16 @@ class UpdateCoordinator:
                 for node, result in zip(candidates, results, strict=True):
                     if result and result.get('status') in STATUSES:
                         save(node, result)
-                    elif nodes[node]['status'] == 'queued':
-                        nodes[node] = {'status': 'queued', 'reason': 'waiting_node'}
-            if nodes.get(self.local_id, {}).get('status') not in TERMINAL:
+                    elif result is None:
+                        nodes[node] = unreachable_group_row(nodes[node], now)
+            if self.local_id in nodes and nodes[self.local_id]['status'] not in TERMINAL and current_job():
                 try:
                     save(self.local_id, await self.accept(Offer.model_validate(intent(self.local_id))))
                 except PeerError as error:
                     if (result := self.authorization_result(error)) is not None:
                         save(self.local_id, result)
-        if nodes != before:
-            latest = worker.read_record(self.group_path)
-            if latest and latest['job'] == batch['job']:
-                worker.write_record(self.group_path, batch)
+        if nodes != before and current_job():
+            worker.write_record(self.group_path, batch)
 
     async def run(self) -> None:
         try:

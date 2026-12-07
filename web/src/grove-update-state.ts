@@ -9,7 +9,7 @@ const labels: Record<string, string> = {
   installing: '正在更新并重启', succeeded: '已更新', failed: '更新失败', unsupported: '需要手动处理', expired: '任务已过期',
 }
 const reasons: Record<string, string> = {
-  waiting_node: '节点离线，上线后会自动继续', updater_missing: '此节点需要先手动安装支持群组更新的版本',
+  waiting_node: '恢复连接后会自动重试', updater_missing: '此节点需要先手动安装支持群组更新的版本',
   user_authorization_required: '目标节点尚未同步当前 Grove 登录权限',
   native_install_required: '需先通过原生安装器接管现有面板', schema_change: '此版本需要先迁移数据',
   already_current_unmanaged: '版本已一致；自动更新功能尚未配置',
@@ -32,6 +32,7 @@ export function updateProgress(row: NodeUpdate, expires: number, now = Date.now(
 }
 
 export function updatePresentation(row: NodeUpdate, packageSourceName?: string) {
+  if (waitingForNode(row)) return { label: '等待上线', tone: 'amber', detail: reasons.waiting_node }
   if (row.reason === 'older_release') return { label: '版本较新，已跳过', tone: 'neutral', detail: '' }
   if (row.reason === 'installed_release_unknown') return { label: '正在核对版本', tone: 'amber', detail: reasons.installed_release_unknown }
   if (row.reason === 'member_removed') return { label: '已离开 Grove', tone: 'neutral', detail: '' }
@@ -47,11 +48,16 @@ export function updateNeedsAttention(row: NodeUpdate) {
   return ['failed', 'unsupported', 'expired'].includes(row.status) && !['older_release', 'member_removed'].includes(row.reason ?? '')
 }
 
+function waitingForNode(row: NodeUpdate) {
+  return row.status === 'queued' && row.reason === 'waiting_node'
+}
+
 export function updateCounts(rows: readonly NodeUpdate[]) {
   return { succeeded: rows.filter(row => row.status === 'succeeded').length,
     attention: rows.filter(updateNeedsAttention).length,
     retryable: rows.filter(row => ['failed', 'expired'].includes(row.status)).length,
-    pending: rows.filter(row => !terminal.has(row.status)).length }
+    waiting: rows.filter(waitingForNode).length,
+    pending: rows.filter(row => !terminal.has(row.status) && !waitingForNode(row)).length }
 }
 
 export function updateCoversMembers(batch: UpdateBatch | undefined, members: readonly string[], release?: UpdateRelease) {

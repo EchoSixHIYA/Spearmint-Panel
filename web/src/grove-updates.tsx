@@ -155,12 +155,13 @@ export function GroveUpdatePanel() {
         onClick={() => void perform('refreshing', async signal => { await refresh(signal) })}>{action === 'refreshing' ? actionLabels.refreshing : '查询提交结果'}</button>
         <span className="muted tiny">若未找到任务，可重新检查后再发起。</span></div>}
       {batch ? <div className="maintenance-progress">
-        <div className="maintenance-batch"><div><strong>{active ? '正在更新' : counts.attention ? '更新需要处理' : '最近更新'} <span>{batch.release.tag}</span></strong>
+        <div className="maintenance-batch"><div><strong>{active ? '正在更新' : counts.attention ? '更新需要处理' : counts.waiting ? '等待节点上线' : '最近更新'} <span>{batch.release.tag}</span></strong>
           <p className="maintenance-summary muted">{counts.succeeded} / {rows.length} 已更新{counts.pending > 0 && ` · ${counts.pending} 个进行中`}
-            {counts.attention > 0 && ` · ${counts.attention} 个需处理`}{status.error && ' · 连接恢复后继续刷新'}</p></div>
+            {counts.waiting > 0 && ` · ${counts.waiting} 个等待上线`}{counts.attention > 0 && ` · ${counts.attention} 个需处理`}
+            {status.error && ' · 连接恢复后继续刷新'}</p></div>
           <div className="maintenance-inline-actions">{counts.attention > 0 && <button type="button" className="btn btn-secondary btn-small" aria-pressed={attentionOnly}
             onClick={() => setAttentionOnly(value => !value)}>{attentionOnly ? '查看全部节点' : `只看需处理 (${counts.attention})`}</button>}
-            {(active || status.error) && <button type="button" className="btn btn-secondary btn-small" disabled={!!action}
+            {(active || counts.waiting > 0 || status.error) && <button type="button" className="btn btn-secondary btn-small" disabled={!!action}
               onClick={() => void perform('refreshing', async signal => { await refresh(signal) })}>{action === 'refreshing' ? actionLabels.refreshing : '刷新进度'}</button>}
             {!active && counts.retryable > 0 && !candidate && !awaiting && <button type="button" className="btn btn-primary btn-small" disabled={!!action || !!status.error}
               title="重新发起群组更新，已是目标版本的节点会自动跳过" onClick={() => void perform('retrying', retry)}>

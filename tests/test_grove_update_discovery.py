@@ -1,5 +1,6 @@
 import asyncio
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -155,6 +156,81 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         result = await self.updates.ask('peer-a', {'action': 'offer', 'intent': {'identity': {'grant': 'fixture'}}})
         self.assertEqual(result, {'status': 'unsupported', 'reason': 'upgrade_from_older_panel'})
         self.assertEqual([call.args[2]['action'] for call in self.updates.remote.call.await_args_list], ['offer', 'catalog'])
+
+    async def test_waiting_nodes_allow_retry_or_new_release_and_resume_on_reconnect(self):
+        panel = self.updates
+        panel.local_id = 'spm1-' + '0' * 64
+        offline = 'spm1-' + '1' * 64
+        online = 'spm1-' + '2' * 64
+        members = [panel.local_id, offline, online]
+        now = int(grove_updates.time.time())
+        reachable = {online}
+        panel.prepare_group_archives = Mock()
+        panel.accept = AsyncMock(return_value={'status': 'succeeded', 'reason': 'already_current'})
+        panel.ask = AsyncMock(side_effect=lambda node, _: {'status': 'succeeded'} if node in reachable else None)
+        panel.state = SimpleNamespace()
+        actor = SimpleNamespace(address='fixture')
+        proof = {'fixture': 'updates session'}
+
+        async def work(fn, *_args):
+            if fn is grove_updates.source_grant:
+                return proof
+            if fn == panel.members:
+                return members
+            return None
+
+        panel.remote.work = work
+        work_dir = Path.cwd() / 'work/tmp/test-grove-offline-updates'
+        work_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=work_dir) as directory, \
+                patch.object(grove_authorization, 'revision', return_value=['fixture', 'admin']):
+            panel.group_path = Path(directory) / 'group.json'
+            previous = {'job': 'a' * 32, 'release': self.previous.model_dump(), 'identity': proof,
+                        'expires': now + 600, 'nodes': {panel.local_id: {'status': 'succeeded'},
+                        offline: {'status': 'queued', 'reason': 'waiting_node'}, online: {'status': 'failed'}}}
+            for release in (self.previous, self.latest):
+                with self.subTest(release=release.tag):
+                    reachable.discard(offline)
+                    grove_updates.worker.write_record(panel.group_path, previous)
+                    panel.catalog = release
+                    intent = grove_updates.StartUpdate(tag=release.tag, commit=release.commit)
+                    first, duplicate = await asyncio.gather(panel.start(intent, actor), panel.start(intent, actor))
+                    self.assertNotEqual(first['job'], previous['job'])
+                    self.assertEqual(first['job'], duplicate['job'])
+                    self.assertEqual(first['release']['commit'], release.commit)
+                    other = self.previous if release == self.latest else self.latest
+                    panel.catalog = other
+                    with self.assertRaises(PeerError) as busy:
+                        await panel.start(grove_updates.StartUpdate(tag=other.tag, commit=other.commit), actor)
+                    self.assertEqual(busy.exception.code, 'CONFLICT')
+                    await panel.tick_group()
+                    self.assertEqual(panel.group_status()['nodes'][offline], {'status': 'queued', 'reason': 'waiting_node'})
+                    self.assertEqual(panel.group_status()['nodes'][online], {'status': 'succeeded'})
+                    reachable.add(offline)
+                    await panel.tick_group()
+                    self.assertEqual(panel.group_status()['nodes'][offline], {'status': 'succeeded'})
+                    self.assertEqual(panel.ask.await_args.args[1]['intent']['release']['commit'], release.commit)
+
+    async def test_disconnected_installation_blocks_only_during_its_reconnect_grace(self):
+        panel = self.updates
+        panel.group_path = Path('group.json')
+        panel.prepare_group_archives = Mock()
+        panel.ask = AsyncMock(return_value=None)
+        now = int(grove_updates.time.time())
+        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(), 'identity': {}, 'expires': now + 600,
+                 'nodes': {'local': {'status': 'succeeded'}, 'peer-a': {'status': 'installing'}}}
+        with patch.object(grove_updates.worker, 'read_record', return_value=batch), \
+                patch.object(grove_updates.worker, 'write_record'):
+            with patch.object(grove_updates.time, 'time', return_value=now):
+                await panel.tick_group()
+            self.assertTrue(grove_updates.blocks_group_start(batch['nodes']['peer-a']))
+            with patch.object(grove_updates.time, 'time', return_value=now + grove_updates.GROUP_DISCONNECT_GRACE):
+                await panel.tick_group()
+            self.assertFalse(grove_updates.blocks_group_start(batch['nodes']['peer-a']))
+            panel.ask.return_value = {'status': 'installing'}
+            await panel.tick_group()
+            self.assertEqual(batch['nodes']['peer-a'], {'status': 'installing'})
+            self.assertTrue(grove_updates.blocks_group_start(batch['nodes']['peer-a']))
 
     async def test_mixed_version_retains_the_proof_an_old_recipient_accepted(self):
         self.updates.group_path = 'group.json'
