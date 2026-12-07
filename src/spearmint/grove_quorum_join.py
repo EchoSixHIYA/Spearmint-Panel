@@ -3,11 +3,11 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 from secrets import token_hex
-import socket
 import time
 from urllib.parse import urlsplit
 
 from . import grove, grove_admission, grove_authorization, grove_continuity, grove_login, grove_voters, grove_web_join, mesh_enrollment, onboarding
+from .mesh_binding import listener_address
 from .peer import quarantine
 from .peer.mesh_policy import member_allowed
 from .peer.protocol import PeerError, decode_json, parse_b64, wire_b64
@@ -148,24 +148,8 @@ def request_members(config, policy, action, body):
 
 
 def choose_bind_ip(policy):
-    def usable(value):
-        try:
-            return mesh_enrollment.fixed_mesh_ip(value)
-        except ValueError:
-            return None
-
-    for voter in policy.voters.values():
-        family = socket.AF_INET6 if ':' in voter.address else socket.AF_INET
-        try:
-            with socket.socket(family, socket.SOCK_DGRAM) as route:
-                route.connect((voter.address, voter.port))
-                if address := usable(route.getsockname()[0]):
-                    return address
-        except OSError:
-            continue
-    for result in socket.getaddrinfo(socket.gethostname(), None):
-        if address := usable(result[4][0]):
-            return address
+    if address := listener_address(policy.voters.values()):
+        return address
     raise PeerError('OFFLINE', 'No usable local Mesh interface was detected')
 
 

@@ -454,6 +454,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     policy = await run_in_threadpool(mesh_enrollment.load_policy, store)
                     if policy and policy.bind_ip:
                         remote.manager.use_system_egress = True
+                        await run_in_threadpool(mesh_enrollment.refresh_binding, store, policy, node_id)
                         await run_in_threadpool(mesh_enrollment.activate_voter, store, policy)
                         await run_in_threadpool(mesh_enrollment.enroll, store, config, policy)
             except (PeerError, StateError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:

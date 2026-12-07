@@ -1,5 +1,5 @@
 """Issue and install Mesh credentials after a majority of authorized Grove members approve."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
@@ -13,6 +13,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove, onboarding
 from .config import Config
+from .mesh_binding import listener_address
 from .peer.credentials import (
     NODE_ID, RANDOM_ID, ca_certificate, certificate, fingerprint, make_csr, node_id, sign_csr,
     validate_ca, validate_leaf, validate_mesh_leaf,
@@ -321,6 +322,25 @@ def install_local(state: State, policy: Policy, pem: bytes):
         audit(db, 'grove-majority', 'local', 'mesh.enrollment_installed', policy.mesh, reason=policy.id)
 
 
+def refresh_binding(state: State, policy: Policy, local_id: str):
+    if not policy.bind_ip or local_id in policy.voters:
+        return
+    with state.connect(read_only=True) as db:
+        profile = db.execute('''SELECT bind_ip FROM mesh_profile WHERE singleton=1 AND mesh_id=?
+            AND EXISTS (SELECT 1 FROM mesh_enrollment_local WHERE singleton=1)''', (policy.mesh,)).fetchone()
+    if profile is None:
+        return
+    current = profile['bind_ip']
+    address = listener_address(policy.voters.values(), current)
+    if address is None or address == current:
+        return
+    with state.connect(write=True) as db:
+        if db.execute('''UPDATE mesh_profile SET bind_ip=? WHERE singleton=1 AND mesh_id=? AND bind_ip=?
+            AND EXISTS (SELECT 1 FROM mesh_enrollment_local WHERE singleton=1)''',
+                      (address, policy.mesh, current)).rowcount:
+            audit(db, 'system', 'local', 'mesh.listener_rebound', policy.mesh, reason=f'{current} -> {address}')
+
+
 def enroll(state: State, config: Config, policy: Policy, *, bootstrap: bool = False):
     local = state.identity()[0]
     if local in policy.voters or not policy.bind_ip:
@@ -374,7 +394,10 @@ def enroll(state: State, config: Config, policy: Policy, *, bootstrap: bool = Fa
         if accepted < policy.majority():
             raise PeerError('OFFLINE', 'Waiting for a majority of Mesh members to register the certificate')
         if not existing:
-            install_local(state, policy, pem)
+            address = listener_address(policy.voters.values(), policy.bind_ip)
+            if address is None:
+                raise PeerError('OFFLINE', 'No usable local Mesh interface was detected')
+            install_local(state, replace(policy, bind_ip=address), pem)
         if accepted == len(policy.voters):
             with state.connect(write=True) as db:
                 db.execute('UPDATE mesh_enrollment_local SET complete=1 WHERE policy=?', (policy.id,))
