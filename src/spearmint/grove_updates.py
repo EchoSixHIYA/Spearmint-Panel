@@ -772,38 +772,84 @@ class UpdateCoordinator:
         if self.node_retry <= time.monotonic():
             self.node_task = asyncio.create_task(self.run_node(job))
 
-    async def reconcile_group_versions(self, batch: dict) -> None:
+    async def refresh_group_receipts(self) -> dict:
+        batch = worker.read_record(self.group_path)
+        if batch:
+            before = dict(batch['nodes'])
+            await self.reconcile_group_versions(batch, force=True)
+            self.save_group_rows(batch, before)
+        return self.group_status()
+
+    def save_group_rows(self, batch: dict, before: dict) -> None:
+        changes = {node: row for node, row in batch['nodes'].items() if row != before.get(node)}
+        if not changes:
+            return
+        latest = worker.read_record(self.group_path)
+        if not latest or latest['job'] != batch['job']:
+            return
+        # A manual version check can finish while the coordinator is polling.
+        # Apply only to rows that still describe the same observation.
+        changes = {node: row for node, row in changes.items()
+                   if latest['nodes'].get(node) in (before.get(node), row)}
+        if changes:
+            latest['nodes'].update(changes)
+            worker.write_record(self.group_path, latest)
+
+    async def reconcile_group_versions(self, batch: dict, *, force: bool = False) -> None:
         nodes = batch['nodes']
         commit = batch['release']['commit']
         candidates = sorted(node for node, row in nodes.items()
-                            if row['status'] in TERMINAL and row['status'] != 'succeeded'
-                            and row.get('reason') != 'member_removed')
-        current = {'status': 'succeeded', 'reason': 'already_current'}
+                            if (row['status'] in TERMINAL - {'succeeded'} and row.get('reason') != 'member_removed')
+                            or (force and row['status'] == 'queued' and row.get('reason') == 'waiting_node'))
+        target = None
+        with suppress(ValidationError):
+            target = release.Release.model_validate(batch['release'])
+
+        def version_result(running, signed=None):
+            if running == commit:
+                return {'status': 'succeeded', 'reason': 'already_current'}
+            if target and signed and signed.commit == running and signed.sequence > target.sequence:
+                return {'status': 'succeeded', 'reason': 'older_release'}
+            return None
+
         if self.local_id in candidates:
             candidates.remove(self.local_id)
-            if self.build.get('commit') == commit:
-                nodes[self.local_id] = current
+            running = self.build.get('commit')
+            installed = self.release_for_commit(running) if target and running != commit else None
+            if result := version_result(running, installed):
+                nodes[self.local_id] = result
         now = time.monotonic()
-        if not candidates or now < self.group_version_check_at:
+        if not candidates or (not force and now < self.group_version_check_at):
             return
         # Rotate the bounded batch so offline members cannot keep later peers from being checked.
-        start = self.group_version_cursor % len(candidates)
-        selected = (candidates[start:] + candidates[:start])[:GROUP_BATCH_SIZE]
-        self.group_version_cursor = start + len(selected)
+        if not force:
+            start = self.group_version_cursor % len(candidates)
+            candidates = (candidates[start:] + candidates[:start])[:GROUP_BATCH_SIZE]
+            self.group_version_cursor = start + len(candidates)
         self.group_version_check_at = now + GROUP_VERSION_CHECK_INTERVAL
 
-        async def matches_target(node):
+        async def inspect_version(node):
             try:
                 async with asyncio.timeout(GROUP_VERSION_CHECK_TIMEOUT):
                     status = await self.remote.peer_deployment(node)
-                return status['build'].get('commit') == commit
-            except (PeerError, TimeoutError):
-                return False
+                    running = status['build'].get('commit')
+                    signed = None
+                    if target and isinstance(running, str) and running != commit and re.fullmatch(r'[a-f0-9]{40}', running):
+                        signed = self.release_for_commit(running)
+                        if signed is None:
+                            reply = await self.ask(node, {'action': 'release_for_commit', 'commit': running})
+                            if reply and reply.get('release') is not None:
+                                signed = release.Release.model_validate(reply['release'])
+                    return version_result(running, signed)
+            except (PeerError, TimeoutError, ValidationError):
+                return None
 
-        observations = await asyncio.gather(*(matches_target(node) for node in selected))
-        for node, matches in zip(selected, observations, strict=True):
-            if matches:
-                nodes[node] = current
+        for start in range(0, len(candidates), GROUP_BATCH_SIZE):
+            selected = candidates[start:start + GROUP_BATCH_SIZE]
+            observations = await asyncio.gather(*(inspect_version(node) for node in selected))
+            for node, result in zip(selected, observations, strict=True):
+                if result:
+                    nodes[node] = result
 
     async def tick_group(self) -> None:
         batch = worker.read_record(self.group_path)
@@ -868,10 +914,12 @@ class UpdateCoordinator:
                 if retry:
                     # Stick to the same proof on subsequent polls. A recipient
                     # rejects reuse of an accepted job ID with a different proof.
-                    if not current_job():
+                    latest = worker.read_record(self.group_path)
+                    if not latest or latest['job'] != batch['job']:
                         return
                     rolling_nodes.extend(candidates[index] for index in retry)
-                    worker.write_record(self.group_path, {**batch, 'rolling_nodes': rolling_nodes})
+                    latest['rolling_nodes'] = rolling_nodes
+                    worker.write_record(self.group_path, latest)
                     answers = await asyncio.gather(*(offer(candidates[index]) for index in retry))
                     for index, answer in zip(retry, answers, strict=True):
                         results[index] = answer
@@ -886,8 +934,7 @@ class UpdateCoordinator:
                 except PeerError as error:
                     if (result := self.authorization_result(error)) is not None:
                         save(self.local_id, result)
-        if nodes != before and current_job():
-            worker.write_record(self.group_path, batch)
+        self.save_group_rows(batch, before)
 
     async def run(self) -> None:
         try:

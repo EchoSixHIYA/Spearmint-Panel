@@ -7,7 +7,7 @@ import { updateCounts, updateCoversMembers, updateNeedsAttention, updatePresenta
 
 type Action = 'checking' | 'starting' | 'retrying' | 'refreshing'
 type Feedback = { text: string; error?: boolean }
-type ReleaseCheck = { release: UpdateRelease | null; source?: string }
+type ReleaseCheck = { release: UpdateRelease | null; source?: string; group?: GroveUpdate }
 const actionLabels: Record<Action, string> = { checking: '正在检查…', starting: '正在提交…', retrying: '正在重试…', refreshing: '正在刷新…' }
 const needsAuthorization = 'GROVE_USER_AUTHORIZATION_REQUIRED'
 
@@ -85,6 +85,12 @@ export function GroveUpdatePanel() {
     return value
   }
 
+  async function checkRelease(signal: AbortSignal) {
+    const value = await api<ReleaseCheck>('/grove/updates/release', { signal })
+    if (value.group) setAccepted({ data: value.group, receivedAt: performance.now() })
+    return value
+  }
+
   async function check(signal: AbortSignal) {
     if (awaiting) {
       const value = await refresh(signal)
@@ -95,7 +101,7 @@ export function GroveUpdatePanel() {
         return
       }
     }
-    const result = await api<ReleaseCheck>('/grove/updates/release', { signal })
+    const result = await checkRelease(signal)
     setAwaiting(undefined)
     setCandidate(result.release ?? undefined)
     if (!result.release) setFeedback({ text: '暂未找到可用版本，可稍后重新检查。' })
@@ -123,7 +129,7 @@ export function GroveUpdatePanel() {
 
   async function retry(signal: AbortSignal) {
     if (!batch) return
-    const result = await api<ReleaseCheck>('/grove/updates/release', { signal })
+    const result = await checkRelease(signal)
     if (!result.release) {
       setFeedback({ text: '暂时无法取得本次更新版本，请稍后重试。', error: true })
       return

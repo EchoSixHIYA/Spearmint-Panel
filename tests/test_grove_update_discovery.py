@@ -262,6 +262,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_completed_group_reconciles_manually_installed_target_versions(self):
         self.updates.group_path = 'group.json'
         self.updates.build = {'commit': self.latest.commit}
+        self.updates.release_for_commit = Mock(return_value=self.previous)
         self.updates.ask = AsyncMock()
         self.updates.prepare_group_archives = Mock()
         failed = {'status': 'failed', 'reason': 'user_authorization_required'}
@@ -293,6 +294,51 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.call_count, 2)
         self.updates.ask.assert_not_awaited()
         self.updates.prepare_group_archives.assert_not_called()
+
+    async def test_manual_check_reconciles_running_releases_without_waiting_for_the_background_check(self):
+        panel = self.updates
+        panel.build = {'commit': self.latest.commit}
+        panel.group_version_check_at = grove_updates.time.monotonic() + 60
+        panel.release_for_commit = Mock(side_effect=lambda commit: self.latest if commit == self.latest.commit else None)
+        failed = {'status': 'failed', 'reason': 'installer_failed'}
+        waiting = {'status': 'queued', 'reason': 'waiting_node'}
+        current = {'status': 'succeeded', 'reason': 'already_current'}
+        newer = {'status': 'succeeded', 'reason': 'older_release'}
+        batch = {'job': 'b' * 32, 'release': self.previous.model_dump(), 'expires': int(grove_updates.time.time()) + 60,
+                 'nodes': {'local': failed, 'newer': failed, 'same': waiting, 'offline': waiting}}
+        panel.remote.peer_deployment = AsyncMock(side_effect=[
+            {'build': {'commit': self.latest.commit}},
+            PeerError('OFFLINE', 'The panel is offline'),
+            {'build': {'commit': self.previous.commit}},
+        ])
+        work_dir = Path.cwd() / 'work/tmp/test-grove-update-receipts'
+        work_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=work_dir) as directory:
+            panel.group_path = Path(directory) / 'group.json'
+            grove_updates.worker.write_record(panel.group_path, batch)
+            result = await panel.refresh_group_receipts()
+            self.assertEqual(result['job'], batch['job'])
+            self.assertEqual(result['nodes'], {'local': newer, 'newer': newer, 'same': current, 'offline': waiting})
+            self.assertEqual(panel.group_status(), result)
+
+    async def test_background_version_check_needs_a_valid_release_for_the_observed_commit(self):
+        panel = self.updates
+        panel.release_for_commit = Mock(return_value=None)
+        failed = {'status': 'failed', 'reason': 'installer_failed'}
+        newer = self.release(3)
+        batch = {'release': self.latest.model_dump(), 'nodes': dict.fromkeys(['newer', 'older', 'unsigned', 'wrong'], failed)}
+        versions = {'newer': newer.commit, 'older': self.previous.commit,
+                    'unsigned': newer.commit, 'wrong': self.release(4).commit}
+        panel.remote.peer_deployment = AsyncMock(side_effect=lambda node: {'build': {'commit': versions[node]}})
+        proofs = {'newer': newer.model_dump(), 'older': self.previous.model_dump(),
+                  'unsigned': {**newer.model_dump(), 'signature': self.previous.signature},
+                  'wrong': newer.model_dump()}
+        panel.ask = AsyncMock(side_effect=lambda node, _: {'release': proofs[node]})
+        await panel.reconcile_group_versions(batch)
+        for node, commit in versions.items():
+            panel.ask.assert_any_await(node, {'action': 'release_for_commit', 'commit': commit})
+        self.assertEqual(batch['nodes'], {'newer': {'status': 'succeeded', 'reason': 'older_release'},
+                                         'older': failed, 'unsigned': failed, 'wrong': failed})
 
     async def test_late_version_reconciliation_leaves_a_new_group_job_intact(self):
         self.updates.group_path = 'group.json'

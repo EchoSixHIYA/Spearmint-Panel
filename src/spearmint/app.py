@@ -863,7 +863,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.get('/api/v1/grove/updates/release')
     async def grove_update_release(actor: auth.Actor = Depends(require_admin)):
         await remote.work(updates.identity, actor)
-        return await updates.find_release()
+        available = await updates.find_release()
+        return {**available, 'group': await updates.refresh_group_receipts()}
 
     @app.get('/api/v1/grove/updates')
     def grove_update_status(_actor: auth.Actor = Depends(require_admin)):
