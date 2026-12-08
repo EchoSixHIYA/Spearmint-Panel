@@ -35,6 +35,24 @@ class AddressPolicy:
         return ip_address(ip) in self.network
 
 
+def enable_default_forwarding(state: State) -> None:
+    with state.connect(write=True) as db:
+        # Older option events did not identify which option was edited. Retain
+        # those settings, along with new explicit choices and restored profiles.
+        row = db.execute("""
+            UPDATE mesh_profile SET forwarding=1
+            WHERE forwarding=0 AND EXISTS (
+                SELECT 1 FROM peer WHERE peer.mesh_id=mesh_profile.mesh_id AND enabled=1 AND legacy IS NULL
+            ) AND NOT EXISTS (
+                SELECT 1 FROM audit WHERE event='mesh.options.changed' AND target=mesh_profile.mesh_id
+                    AND reason IS NOT 'DISCOVERY_CHANGED'
+            )
+            RETURNING mesh_id
+        """).fetchone()
+        if row is not None:
+            audit(db, "system", "local", "mesh.options.changed", row['mesh_id'], reason="FORWARDING_DEFAULT")
+
+
 def set_options(state: State, *, discover: bool | None, forward: bool | None) -> None:
     if discover is None and forward is None:
         raise StateError("Select at least one Mesh setting to change")
@@ -50,7 +68,8 @@ def set_options(state: State, *, discover: bool | None, forward: bool | None) ->
         if discover is False:
             db.execute("DELETE FROM peer_address_cache")
             db.execute("UPDATE mesh_profile SET address_issued_at=0,address_record=NULL")
-        audit(db, "admin", "local", "mesh.options.changed", row["mesh_id"])
+        reason = "DISCOVERY_CHANGED" if forward is None else "FORWARDING_ENABLED" if forward else "FORWARDING_DISABLED"
+        audit(db, "admin", "local", "mesh.options.changed", row["mesh_id"], reason=reason)
 
 
 def allow_network(state: State, node: str, network: str, port: int) -> None:

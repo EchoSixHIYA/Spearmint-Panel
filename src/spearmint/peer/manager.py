@@ -18,7 +18,7 @@ from cryptography import x509
 from ..state import State, StateError
 from ..platforms import boot_id, process_start, replace_file
 from .credentials import fingerprint, node_id, tls_context
-from .discovery import METHOD as PEX_METHOD, AddressPolicy, Endpoint, network_view, public_config
+from .discovery import METHOD as PEX_METHOD, AddressPolicy, Endpoint, enable_default_forwarding, network_view, public_config
 from .grove_endpoints import GroveEndpoints, trusted_members
 from .mesh_policy import METHOD as POLICY_METHOD, member_allowed, member_set
 from .pairing import Pair, configured, members
@@ -376,6 +376,7 @@ class PeerManager:
 
     @asynccontextmanager
     async def running(self):
+        await asyncio.to_thread(enable_default_forwarding, self.state)
         task = asyncio.create_task(self.monitor())
         try:
             yield

@@ -311,8 +311,8 @@ def install_local(state: State, policy: Policy, pem: bytes):
     with state.connect(write=True) as db:
         if db.execute('SELECT 1 FROM mesh_profile').fetchone():
             raise PeerError('CONFLICT', 'A Mesh profile already exists')
-        db.execute('''INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem,address_generation)
-                      VALUES (1,?,?,8766,?,?,lower(hex(randomblob(16))))''', (policy.mesh, policy.bind_ip, bundle, pem))
+        db.execute('''INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem,address_generation,forwarding)
+                      VALUES (1,?,?,8766,?,?,lower(hex(randomblob(16))),1)''', (policy.mesh, policy.bind_ip, bundle, pem))
         for pair in pairs:
             db.execute('''INSERT INTO peer (node_id,mesh_id,host,fingerprint,remote_pem,write_epoch,enabled,routed)
                           VALUES (?,?,?,?,?,lower(hex(randomblob(16))),1,1)''',

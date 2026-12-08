@@ -138,8 +138,8 @@ def configure_mesh(state: State, mesh_id: str, bind_ip: str, port: int, ca_pem: 
                 raise StateError("Remove members before changing the Mesh profile")
             db.execute("DELETE FROM mesh_profile")
         db.execute("""
-            INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem,address_generation)
-            VALUES (1,?,?,?,?,?,lower(hex(randomblob(16))))
+            INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem,address_generation,forwarding)
+            VALUES (1,?,?,?,?,?,lower(hex(randomblob(16))),1)
             ON CONFLICT(singleton) DO NOTHING
         """, settings)
         event = "mesh.public_listener_configured" if ip_address(bind_ip).is_global else "mesh.configured"

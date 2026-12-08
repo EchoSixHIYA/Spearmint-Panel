@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from grove_fixture import GroveFixture
-from spearmint.peer import pairing
+from spearmint.peer import discovery, pairing
 from spearmint.peer.credentials import ca_certificate, fingerprint, make_csr, sign_csr, tls_context
 from spearmint.peer.grove_endpoints import GroveEndpoints
 from spearmint.peer.manager import PeerManager
@@ -20,6 +20,27 @@ from spearmint.state import audit
 
 
 class GroveIngressTest(unittest.TestCase):
+    def test_forwarding_default_applies_to_existing_members_and_respects_opt_out(self):
+        root = Path('work/tmp/grove-ingress/tests')
+        root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=root) as directory:
+            client, server = GroveFixture(Path(directory)).states[:2]
+            mesh_id = token_hex(16)
+            with server.connect(write=True) as db:
+                db.execute('''INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem)
+                              VALUES (1,?,'192.168.20.10',8766,x'00',x'00')''', (mesh_id,))
+                db.execute('''INSERT INTO peer (node_id,mesh_id,host,fingerprint,remote_pem,write_epoch,enabled)
+                              VALUES (?,?,'client.mesh.invalid',?,x'00',?,1)''',
+                           (client.identity()[0], mesh_id, '0' * 64, token_hex(16)))
+            discovery.set_options(server, discover=True, forward=None)
+            discovery.enable_default_forwarding(server)
+            with server.connect(read_only=True) as db:
+                self.assertTrue(discovery.public_config(db)['forwarding'])
+            discovery.set_options(server, discover=None, forward=False)
+            discovery.enable_default_forwarding(server)
+            with server.connect(read_only=True) as db:
+                self.assertFalse(discovery.public_config(db)['forwarding'])
+
     def test_enrolled_member_without_reverse_candidate_can_open_and_keep_a_direct_session(self):
         root = Path('work/tmp/grove-ingress/tests')
         root.mkdir(parents=True, exist_ok=True)
@@ -50,6 +71,7 @@ class GroveIngressTest(unittest.TestCase):
             manager.grove_endpoints = GroveEndpoints(server_id, server.signing_key())
             (manager.pairs, manager.discovery_enabled, manager.networks, manager.endpoints, manager.forwarding_enabled,
              trust, manager.automatic_members, manager.quarantines) = manager.read_members()
+            self.assertTrue(manager.forwarding_enabled)
             manager.endpoints.update(manager.grove_endpoints.update(trust, manager.pairs))
             manager.admitted = manager.admit(manager.pairs, {})
             self.assertIn(client_id, manager.automatic_members)
