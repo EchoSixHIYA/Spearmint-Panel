@@ -16,6 +16,7 @@ from threading import Thread
 from time import monotonic, sleep
 
 import paramiko
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .peer.protocol import PeerError
 
@@ -29,6 +30,19 @@ printf 'SPMT_ARCH=%s\n' "$(uname -m 2>/dev/null)";
 printf 'SPMT_HOME=%s\n' "$HOME";
 printf 'SPMT_UID=%s\n' "$(id -u 2>/dev/null)";
 printf 'SPMT_LIBC=%s\n' "$(getconf GNU_LIBC_VERSION 2>/dev/null || (ldd --version 2>&1 | head -n 1))"'''
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    username: str = Field(min_length=1, max_length=128)
+    secret: str = Field(max_length=10500, repr=False)
+    key: bool = False
+
+    @model_validator(mode='after')
+    def require_private_key(self):
+        if self.key and not self.secret.strip():
+            raise ValueError('Provide an SSH private key')
+        return self
 
 
 class SystemSeedFailure(PeerError):

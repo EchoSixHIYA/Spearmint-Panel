@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from time import monotonic, sleep
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import Field, ValidationError
 from paramiko import SSHException
 
 from . import grove, grove_admission, grove_continuity, grove_quorum_join, grove_voters, mesh_enrollment, seed_admission, seed_packages, seed_ssh, seed_transport
@@ -58,13 +58,9 @@ fi
 '''
 
 
-class SSHInput(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
+class SSHInput(seed_ssh.Credentials):
     host: str = Field(min_length=1, max_length=253)
     port: int = Field(ge=1, le=65535)
-    username: str = Field(min_length=1, max_length=128)
-    secret: str = Field(min_length=1, max_length=10500, repr=False)
-    key: bool = False
     fingerprint: str = Field(default='', max_length=60)
 
 

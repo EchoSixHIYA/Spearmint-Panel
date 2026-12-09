@@ -113,7 +113,8 @@ export function HostServiceAuthorization({ nodeId, session, onUnauthorized, onAu
           <label className="field-label">主机管理员账号<input className="input" value={username} onChange={event => setUsername(event.target.value)} required maxLength={128} disabled={active} autoComplete="off" /></label>
           <label className="field-label">身份验证<select className="input" value={key ? 'key' : 'password'} disabled={active} onChange={event => { setKey(event.target.value === 'key'); setSecret('') }}><option value="password">密码</option><option value="key">SSH 私钥（未加密）</option></select></label>
           <label className="field-label">{key ? 'SSH 私钥' : '主机登录密码'}{key ? <textarea className="input" rows={4} value={secret} onChange={event => setSecret(event.target.value)} required disabled={active} autoComplete="off" maxLength={10500} />
-            : <input type="password" className="input" value={secret} onChange={event => setSecret(event.target.value)} required disabled={active} autoComplete="new-password" maxLength={1024} />}</label>
+            : <input type="password" className="input" value={secret} onChange={event => setSecret(event.target.value)} disabled={active}
+              autoComplete="new-password" maxLength={1024} placeholder="目标 SSH 允许空密码时可留空" />}</label>
           <details><summary>高级选项</summary><div className="stack">
             <label className="field-label">目标节点本机 SSH 端口<input type="number" className="input" value={port} onChange={event => setPort(Number(event.target.value))} required min={1} max={65535} disabled={active} /></label>
             <label className="field-label">sudo 密码（与登录密码不同时填写）<input type="password" className="input" value={sudoPassword} onChange={event => setSudoPassword(event.target.value)} disabled={active} autoComplete="new-password" maxLength={1024} /></label>

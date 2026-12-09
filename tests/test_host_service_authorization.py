@@ -101,6 +101,12 @@ class PageHostAuthorizationTest(unittest.TestCase):
         self.assertEqual(self.logins, [('host-admin', 'fixture-private-key', True)])
         self.assertEqual(self.authorizations, [('panel-user', 'fixture-sudo')])
 
+    def test_empty_ssh_password_can_use_separate_sudo_password(self):
+        self.start(secret='', sudo_password='fixture-sudo')
+        self.assertEqual(self.result()['status'], 'succeeded')
+        self.assertEqual(self.logins, [('host-admin', '', False)])
+        self.assertEqual(self.authorizations, [('panel-user', 'fixture-sudo')])
+
     def test_slow_job_returns_promptly_and_retry_does_not_repeat_install(self):
         entered, finish = Event(), Event()
         def install(*args):

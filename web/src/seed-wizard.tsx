@@ -157,7 +157,8 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
             <option value="password">密码</option><option value="key">SSH 私钥</option></select></label>
         </div>
         {key ? <label className="field-label">SSH 私钥<textarea className="input" name="secret" required maxLength={10500} rows={4} spellCheck={false} autoComplete="off" /></label>
-          : <label className="field-label">SSH 密码<input className="input" name="secret" required type="password" autoComplete="new-password" /></label>}
+          : <label className="field-label">SSH 密码<input className="input" name="secret" type="password" autoComplete="new-password"
+            placeholder="目标 SSH 允许空密码时可留空" /></label>}
         <label className="field-label">SSH 主机指纹（可选）<input className="input" name="fingerprint" maxLength={60} placeholder="SHA256:…" autoComplete="off" /></label>
         <div><button className="btn btn-primary" disabled={!grove.data?.issuer_retired}>测试 SSH 连接</button></div>
         {!grove.data?.issuer_retired && <p className="muted">自动播种需要可共同批准新节点的 Grove 多数成员。</p>}

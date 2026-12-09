@@ -35,12 +35,8 @@ def trusted_host_key(observed: str) -> str:
     raise PeerError('HOST_SSH_HOST_KEY', '本机 SSH 证书与系统信任的主机密钥不符。')
 
 
-class Authorization(BaseModel):
-    model_config = ConfigDict(extra='forbid', strict=True)
+class Authorization(seed_ssh.Credentials):
     job: str = Field(pattern=r'^[a-f0-9]{32}$')
-    username: str = Field(min_length=1, max_length=128)
-    secret: str = Field(min_length=1, max_length=10500, repr=False)
-    key: bool = False
     port: int = Field(default=22, ge=1, le=65535)
     sudo_password: str = Field(default='', max_length=1024, repr=False)
     scope: Literal['systemd', 'docker'] = 'systemd'

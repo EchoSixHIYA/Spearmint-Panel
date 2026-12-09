@@ -9,11 +9,35 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock
 
+from pydantic import ValidationError
+
 from spearmint import grove_authorization, seed_ssh, seed_transport, seed_wizard
+from spearmint.peer.protocol import PeerError
 from spearmint.state import State
 
 
 class SeedDiagnosticsTest(unittest.TestCase):
+    def test_empty_ssh_password_still_requires_host_verification_and_server_authorization(self):
+        fields = dict(host='192.0.2.1', port=22, username='fixture-user', secret='')
+        credentials = seed_wizard.SSHInput.model_validate(fields)
+        with self.assertRaises(ValidationError):
+            seed_wizard.SSHInput.model_validate(dict(fields, key=True))
+
+        connection = object.__new__(seed_ssh.Connection)
+        connection.fingerprint = 'fixture-fingerprint'
+        connection.transport = MagicMock()
+        with self.assertRaises(PeerError) as mismatch:
+            connection.login('different-fingerprint', credentials.username, credentials.secret, credentials.key)
+        self.assertEqual(mismatch.exception.code, 'SEED_HOST_KEY')
+        connection.transport.auth_password.assert_not_called()
+
+        connection.transport.is_authenticated.return_value = False
+        with self.assertRaises(PeerError) as rejected:
+            connection.login(connection.fingerprint, credentials.username, credentials.secret, credentials.key)
+        self.assertEqual(rejected.exception.code, 'SEED_SSH_AUTH')
+        connection.transport.auth_password.assert_called_once_with('fixture-user', '', fallback=False)
+        connection.transport.auth_none.assert_not_called()
+
     def test_linux_runtime_baseline_is_checked_before_installation(self):
         from scripts.linux_compatibility import LINUX_GLIBC_BASELINE
         self.assertEqual(seed_ssh.MINIMUM_GLIBC, LINUX_GLIBC_BASELINE)
