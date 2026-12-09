@@ -445,6 +445,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         while True:
             try:
                 await run_in_threadpool(wizard.reap_idle)
+                await wizard.reconcile_memberships()
                 await run_in_threadpool(terminals.reap)
                 await run_in_threadpool(deployments.reap)
                 pending_seed = await run_in_threadpool(seed_admission.pending, store)

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from pydantic import ValidationError
 
@@ -158,6 +158,43 @@ class SeedDiagnosticsTest(unittest.TestCase):
         self.assertEqual(connection.linux_uid, 991)
         self.assertTrue(connection.linux_user.startswith('spmt-'))
         self.assertTrue(connection.linux_home.startswith('/var/lib/spearmint-runtimes/'))
+
+
+class SeedMembershipStatusTest(unittest.IsolatedAsyncioTestCase):
+    async def test_accepted_enrollment_waits_and_confirms_after_transient_mesh_failure(self):
+        node = 'spm1-' + 'a' * 64
+        job_id = 'b' * 32
+        job = seed_wizard.Job(('source', 'session'), {}, '192.0.2.1', 22, status='admitting', node=node,
+                              connection=Mock(), voting_requested=True)
+        connection = job.connection
+        wizard = object.__new__(seed_wizard.SeedWizard)
+        wizard.lock = RLock()
+        wizard.jobs = {job_id: job}
+        wizard.audit = Mock()
+
+        async def work(function, *args):
+            return function(*args)
+
+        wizard.remote = SimpleNamespace(work=work,
+            peer_deployment=AsyncMock(side_effect=[PeerError('OFFLINE', 'Waiting for a connection'), {'node_id': node}]),
+            voter_service=SimpleNamespace(enqueue=Mock(return_value=job_id)))
+
+        with patch.object(seed_wizard, 'monotonic', side_effect=[0, 106, 106]):
+            self.assertFalse(wizard.wait_for_membership(job, Mock()))
+        self.assertEqual(job.view()['status'], 'awaiting-membership')
+        self.assertEqual(job.expire, 1006)
+        self.assertIsNone(job.view()['error'])
+        connection.close.assert_called_once()
+        wizard.audit.assert_not_called()
+
+        await wizard.reconcile_memberships()
+        self.assertEqual(job.view()['status'], 'awaiting-membership')
+        await wizard.reconcile_memberships()
+        await wizard.reconcile_memberships()
+        self.assertEqual(job.view()['status'], 'joined')
+        self.assertEqual(job.view()['voter_status'], 'pending')
+        wizard.audit.assert_called_once_with(job, job_id, 'joined')
+        wizard.remote.voter_service.enqueue.assert_called_once_with(node, True, job.identity, job_id)
 
 
 if __name__ == '__main__':

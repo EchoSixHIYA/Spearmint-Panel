@@ -30,6 +30,7 @@ from .host import HostError
 METHOD = 'grove.seed.wizard.v2'
 logger = logging.getLogger(__name__)
 WAITING = {'host-check', 'ssh-login', 'package', 'reading', 'installing', 'admitting'}
+DEPLOYING = {'installing', 'admitting', 'awaiting-membership'}
 LINUX_LOCATION = r'''
 set -eu
 umask 077
@@ -188,7 +189,7 @@ class SeedWizard:
                         raise ValueError
                 except (ValidationError, ValueError):
                     raise PeerError('INVALID_REQUEST', 'Invalid SSH connection details') from None
-                if any(item.host == host and item.port == info.port and item.status in ('installing', 'admitting') for item in self.jobs.values()):
+                if any(item.host == host and item.port == info.port and item.status in DEPLOYING for item in self.jobs.values()):
                     raise PeerError('BUSY', 'A job is already installing on this SSH host')
                 job = self.jobs[job_id] = Job(key, identity, host, info.port, login=info)
                 self.schedule(job, self.probe, loop)
@@ -220,7 +221,7 @@ class SeedWizard:
                 if not job.current or job.current != params.get('path') or not job.directory.get('writable'):
                     raise PeerError('INVALID_REQUEST', 'Choose a writable install directory')
                 if any(item is not job and item.host == job.host and item.port == job.port and
-                       item.status in ('installing', 'admitting') for item in self.jobs.values()):
+                       item.status in DEPLOYING for item in self.jobs.values()):
                     raise PeerError('BUSY', 'A job is already installing on this SSH host')
                 job.status, job.error = 'installing', None
                 self.schedule(job, self.install, job_id, anchor, loop, pair is not None, host_services, host_password)
@@ -358,6 +359,56 @@ class SeedWizard:
         with self.state.connect(write=True) as db:
             audit(db, job.actor, job.owner[0], 'seed.wizard.' + event, job.node or job_id)
 
+    def complete(self, job, job_id):
+        with self.lock:
+            if self.jobs.get(job_id) is not job or job.status not in ('admitting', 'awaiting-membership'):
+                return
+            self.audit(job, job_id, 'joined')
+            if job.voting_requested:
+                try:
+                    job.voter_job = self.remote.voter_service.enqueue(job.node, True, job.identity, job_id)
+                    job.voter_status = 'pending'
+                except PeerError as error:
+                    job.voter_status, job.voter_reason = 'failed', str(error)
+            job.close()
+            job.status = 'joined'
+
+    def wait_for_membership(self, job, bootstrap) -> bool:
+        deadline = monotonic() + 105
+        while monotonic() < deadline:
+            try:
+                realm = bootstrap('status').get('realm')
+            except (PeerError, OSError, SSHException, SubprocessError, ValueError) as error:
+                if isinstance(error, PeerError) and error.code == 'SEED_IDENTITY':
+                    raise
+                break
+            if realm == job.realm:
+                return True
+            if realm is not None:
+                raise PeerError('SEED_IDENTITY', 'The installed node joined a different Grove')
+            sleep(3)
+        with self.lock:
+            job.close()
+            job.expire = monotonic() + 900
+            job.status = 'awaiting-membership'
+        return False
+
+    async def reconcile_memberships(self):
+        with self.lock:
+            waiting = [(job_id, job) for job_id, job in self.jobs.items() if job.status == 'awaiting-membership']
+
+        async def check(job_id, job):
+            try:
+                async with asyncio.timeout(8):
+                    # A new node can appear in the voters' directory before it
+                    # can answer a Grove-scoped RPC on its own Mesh connection.
+                    await self.remote.peer_deployment(job.node)
+                await self.remote.work(self.complete, job, job_id)
+            except (PeerError, OSError, TimeoutError, StateError, sqlite3.Error) as error:
+                logger.debug('Seed membership confirmation is waiting: %s', error)
+
+        await asyncio.gather(*(check(job_id, job) for job_id, job in waiting))
+
     async def voters(self, nodes, params):
         async def request(node):
             try:
@@ -477,18 +528,10 @@ class SeedWizard:
             replies = voters({'action': 'commit', 'request': proof, 'certificate': certificate})
             if sum(reply.get('admitted') is True for reply in replies.values()) <= len(anchor['voters']) // 2:
                 raise PeerError('SEED_QUORUM', 'The installed node is waiting for voters to record admission')
-            bootstrap('finish', invitation=code, certificate=certificate)
-            deadline = monotonic() + 105
-            while monotonic() < deadline:
-                if bootstrap('status').get('realm') == job.realm:
-                    break
-                sleep(3)
-            else:
-                raise PeerError('SEED_QUORUM', 'The installed node is waiting to synchronize Grove membership')
-        self.audit(job, job_id, 'joined')
-        if job.voting_requested:
-            job.voter_job = self.remote.voter_service.enqueue(job.node, True, job.identity, job_id)
-            job.voter_status = 'pending'
-        with self.lock:
-            job.close()
-            job.status = 'joined'
+            receipt = bootstrap('finish', invitation=code, certificate=certificate)
+            if receipt.get('realm') != job.realm:
+                if receipt.get('accepted') is not True:
+                    raise PeerError('SEED_ENROLLMENT_RECEIPT', 'The target did not acknowledge queued enrollment')
+                if not self.wait_for_membership(job, bootstrap):
+                    return
+        self.complete(job, job_id)

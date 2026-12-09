@@ -18,7 +18,8 @@ type SeedView = { status: string; fingerprint?: string; platform?: string; packa
 const progress: Record<string, string> = {
   'host-check': '正在核对 SSH 主机身份…', 'ssh-login': '正在测试 SSH 登录并读取系统信息…',
   package: '发起节点正在自动获取并校验部署包…', reading: '正在读取当前目录…', installing: '发起节点正在传包、安装并启动服务…',
-  admitting: '面板已启动，正在通过 Grove 多数成员完成入网…',
+  admitting: '面板已启动，正在完成 Grove 入网…',
+  'awaiting-membership': '安装已完成，目标节点正在后台重试入网。可稍后回来查看结果。',
 }
 const stages: Record<string, string> = {
   'host-check': '主机身份核对', 'ssh-login': 'SSH 登录与系统识别', package: '验包与部署入口探测',
@@ -44,6 +45,7 @@ const problems: Record<string, string> = {
   SEED_WINDOWS_PORT: '目标 Windows 的面板端口已占用。',
   SEED_WINDOWS_STARTUP: 'Windows 计划任务已注册，面板未通过本地启动检查。',
   SEED_SERVICE: 'SSH 账号无法启用 Linux 用户服务的开机运行。',
+  SEED_ENROLLMENT_RECEIPT: '安装已完成，暂未确认目标节点已接收后台入网任务。',
   SEED_HOST_AUTHORIZATION: '未能启用主机服务管理。请核对目标账号的 sudo 权限或管理员密码，也可关闭该选项仅安装普通面板。',
   SEED_HOST_PACKAGE: '当前部署包尚不支持主机服务管理。请使用包含该能力的新版发布，或关闭此选项仅安装普通面板。',
   SEED_GROVE_STATE: '面板正在等待 Grove 成员目录或签发状态同步。',
