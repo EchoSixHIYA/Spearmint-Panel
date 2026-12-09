@@ -59,6 +59,7 @@ from .adaptive import IDLE, AdaptiveRoutes, Binding, SwitchDeferred
 logger = logging.getLogger(__name__)
 LOCAL_WORKERS = 4
 LOCAL_SLOTS = 8
+CATALOG_REFRESH_INTERVAL = 2
 RECOVERABLE = {"NO_ROUTE", "ROUTE_LOST", "OFFLINE", "TIMEOUT"}
 HEALTH_METHODS = {"catalog.sync": CATALOG_HEALTH_METHOD, "service.status": STATUS_HEALTH_METHOD}
 GROVE_SERVICE = 'service.grove_admin'
@@ -281,9 +282,10 @@ class PeerServices:
             pass
         recorder.record(target, method, stage, error, context)
 
-    async def work(self, function, *args, rpc: bool = False, optional: tuple[str, str] | None = None):
+    async def work(self, function, *args, rpc: bool = False, optional: tuple[str, str] | None = None,
+                   wait: bool = False):
         pool, slots = (self.rpc_pool, self.rpc_slots) if rpc else (self.local_pool, self.local_slots)
-        if slots.locked():
+        if slots.locked() and not wait:
             raise PeerError("BUSY", "Inbound Peer RPC slots are full" if rpc else "Local Peer state work is busy")
         await slots.acquire()
         reservation = None
@@ -307,8 +309,8 @@ class PeerServices:
         future.add_done_callback(finished)
         return await asyncio.shield(future)
 
-    async def committed_work(self, function, *args):
-        return await self.wait_owned(asyncio.create_task(self.work(function, *args)))
+    async def committed_work(self, function, *args, **kwargs):
+        return await self.wait_owned(asyncio.create_task(self.work(function, *args, **kwargs)))
 
     @staticmethod
     async def wait_owned(task):
@@ -1695,6 +1697,23 @@ class PeerServices:
         next_probe: dict[str, float] = {}
         witnessed: set[str] = set()
         hinted: set[str] = set()
+        # Each peer holds one place in the queue until its refresh completes.
+        # A later sweep cannot push it behind peers that have already refreshed.
+        queued: set[str] = set()
+        queue: asyncio.Queue[tuple[Pair, Session]] = asyncio.Queue()
+
+        async def refresh():
+            while True:
+                pair, connection = await queue.get()
+                try:
+                    if self.manager.pairs.get(pair.node_id) == pair and not connection.closed:
+                        await self.sync_peer(pair, connection)
+                except Exception:
+                    logger.exception('Cannot refresh service directory for %s', pair.node_id)
+                finally:
+                    queued.discard(pair.node_id)
+
+        workers = [asyncio.create_task(refresh()) for _ in range(LOCAL_WORKERS)]
         try:
             while True:
                 try:
@@ -1726,7 +1745,6 @@ class PeerServices:
                         next_probe[node] = min(next_probe.get(node, now), now)
                 witnessed = observed
                 demand = self.neighbor_demand()
-                active = []
                 pairs = sorted(self.manager.pairs.items(), key=lambda item: (
                     item[0] not in (self.adaptive.pending_targets if self.adaptive else set()),
                     item[0] not in demand,
@@ -1739,7 +1757,9 @@ class PeerServices:
                         hinted.discard(node)  # The live connection already serves this observation.
                         if self.ready.get(node) is connection and not connection.closed:
                             successful[node] = pair
-                        active.append(self.sync_peer(pair, connection))
+                        if node not in queued:
+                            queued.add(node)
+                            queue.put_nowait((pair, connection))
                     elif connection is None:
                         self.ready.pop(node, None)
                         self.sync_modes.pop(node, None)
@@ -1757,12 +1777,12 @@ class PeerServices:
                                 self.routing.counts['observed_probes'] += 1
                                 hinted.discard(node)
                             probes[node] = pair, asyncio.create_task(self.probe(pair))
-                await asyncio.gather(*active)
-                await asyncio.sleep(2)
+                await asyncio.sleep(CATALOG_REFRESH_INTERVAL)
         finally:
-            for _, task in probes.values():
+            tasks = workers + [task for _, task in probes.values()]
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(*(task for _, task in probes.values()), return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def probe(self, pair: Pair) -> bool:
         try:
@@ -1782,11 +1802,11 @@ class PeerServices:
             async with self.target_lock(node):
                 if connection is not self.connection_for(node):
                     return False
-                cursor = await self.work(self.cursor, pair)
+                cursor = await self.work(self.cursor, pair, wait=True)
                 result = await self.request(connection, "catalog.sync", cursor)
                 if connection is not self.connection_for(node):
                     return False
-                await self.committed_work(self.apply, pair, result)
+                await self.committed_work(self.apply, pair, result, wait=True)
                 try:
                     await self.reconcile(pair, connection)
                 except PeerError as exc:

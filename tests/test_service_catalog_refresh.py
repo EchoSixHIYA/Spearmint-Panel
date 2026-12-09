@@ -1,9 +1,13 @@
 """Functional catalog refresh and unchanged identity-lease renewal regressions."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pyotp import TOTP
@@ -11,11 +15,13 @@ from pyotp import TOTP
 from grove_fixture import GroveFixture
 from spearmint import auth, grove_authorization, grove_availability, grove_continuity, grove_device_login, grove_identity_changes, grove_login, grove_revocation
 from spearmint.catalog import register
+from spearmint.control import Controller, OBSERVATION_WORKERS
+from spearmint.drivers import Observation
 from spearmint.peer.directory import GROVE_CATALOG_METHOD
 from spearmint.peer.pairing import configured
 from spearmint.peer.grove_service_admin import source_grant
 from spearmint.peer.protocol import PeerError, wire_b64
-from spearmint.peer.services import GROVE_SERVICE, GROVE_SERVICE_RUNTIME, PeerServices
+from spearmint.peer.services import GROVE_SERVICE, GROVE_SERVICE_RUNTIME, LOCAL_WORKERS, PeerServices
 from spearmint.peer.workspace import Workspace
 from test_grove_voters import VoterFixture
 
@@ -70,7 +76,7 @@ class ServiceCatalogRefreshTest(unittest.TestCase):
                 return connection
             def cursor(self, _pair):
                 pass
-            async def work(self, *_args):
+            async def work(self, *_args, **_kwargs):
                 raise PeerError('BUSY', 'Owned local worker is occupied')
         source = Congested()
         self.assertFalse(asyncio.run(PeerServices.sync_peer(source, pair, connection)))
@@ -78,6 +84,46 @@ class ServiceCatalogRefreshTest(unittest.TestCase):
         connection.closed = True
         self.assertFalse(asyncio.run(PeerServices.sync_peer(source, pair, connection)))
         self.assertNotIn('owned', source.ready)
+
+    def test_full_host_inventory_refreshes_while_one_service_is_slow(self):
+        services = [SimpleNamespace(id=str(index), driver='process') for index in range(32)]
+        holding = Event()
+        release = Event()
+        others_done = Event()
+        lock = Lock()
+        sampled = set()
+        active = 0
+        peak = 0
+
+        def inspect(service):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(active, peak)
+            if service is services[0]:
+                holding.set()
+                release.wait(5)
+            with lock:
+                sampled.add(service.id)
+                active -= 1
+                if len(sampled - {'0'}) == len(services) - 1:
+                    others_done.set()
+            return Observation('running')
+
+        controller = Controller(None, {'process': SimpleNamespace(inspect=inspect)})
+        watcher = Thread(target=controller.watch, args=('process',))
+        with patch('spearmint.control.list_services', return_value=services):
+            watcher.start()
+            try:
+                self.assertTrue(holding.wait(2))
+                self.assertTrue(others_done.wait(2))
+                self.assertNotIn('0', sampled)
+                self.assertLessEqual(peak, OBSERVATION_WORKERS)
+            finally:
+                controller.stop_event.set()
+                release.set()
+                watcher.join()
+        self.assertEqual(len(controller.cache), len(services))
 
     def test_unchanged_lease_renewal_keeps_ordinary_access_online(self):
         with TemporaryDirectory() as root:
@@ -287,6 +333,72 @@ class ServiceCatalogRefreshTest(unittest.TestCase):
         legacy = asyncio.run(Catalog(None).grove_directory(SimpleNamespace(grove=False), directory))
         self.assertFalse(legacy['stale'])
         self.assertTrue(legacy['catalog_complete'])
+
+
+class CatalogSchedulingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_all_peers_get_a_turn_with_bounded_concurrency(self):
+        ids = [f'peer-{index:02d}' for index in range(32)]
+        release = asyncio.Event()
+        others_done = asyncio.Event()
+        active = set()
+        finished = set()
+        concurrency = []
+        duplicates = []
+
+        class Panel:
+            adaptive = None
+            neighbor_demand = staticmethod(set)
+            ready, sync_modes = {}, {}
+            state = None
+            manager = SimpleNamespace(pairs={node: SimpleNamespace(node_id=node) for node in ids})
+            connection_for = staticmethod(lambda _node: SimpleNamespace(closed=False))
+
+            async def work(self, *_args):
+                return None
+
+            async def sync_peer(self, pair, _connection):
+                node = pair.node_id
+                if node in active:
+                    duplicates.append(node)
+                    return
+                active.add(node)
+                concurrency.append(len(active))
+                try:
+                    if node == ids[0]:
+                        await release.wait()
+                    else:
+                        await asyncio.sleep(0.005)
+                    finished.add(node)
+                    if len(finished) == len(ids) - 1:
+                        others_done.set()
+                finally:
+                    active.remove(node)
+
+        with patch('spearmint.peer.services.CATALOG_REFRESH_INTERVAL', 0.01):
+            task = asyncio.create_task(PeerServices.sync(Panel()))
+            try:
+                await asyncio.wait_for(others_done.wait(), 2)
+                self.assertEqual(finished, set(ids[1:]))
+                self.assertLessEqual(max(concurrency), LOCAL_WORKERS)
+                self.assertEqual(duplicates, [])
+            finally:
+                release.set()
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    async def test_catalog_read_waits_for_state_slot(self):
+        slots = asyncio.Semaphore(0)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            panel = SimpleNamespace(local_slots=slots, local_pool=pool)
+            with self.assertRaises(PeerError) as busy:
+                await PeerServices.work(panel, lambda: 1)
+            self.assertEqual(busy.exception.code, 'BUSY')
+            queued = asyncio.create_task(PeerServices.work(panel, lambda: 2, wait=True))
+            await asyncio.sleep(0)
+            self.assertFalse(queued.done())
+            slots.release()
+            self.assertEqual(await asyncio.wait_for(queued, 1), 2)
 
 
 if __name__ == '__main__':

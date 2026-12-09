@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 import logging
@@ -18,7 +19,8 @@ from .service_metrics import ServiceMetrics
 
 
 logger = logging.getLogger(__name__)
-OBSERVATION_TTL = 8
+OBSERVATION_TTL = 15
+OBSERVATION_WORKERS = 4
 MAX_PENDING = 16
 
 
@@ -226,15 +228,22 @@ class Controller:
             self.finish(db, operation, status, message, reason=reason)
 
     def watch(self, driver: str) -> None:
-        while not self.stop_event.is_set():
-            try:
-                for service in list_services(self.state, driver):
-                    if self.stop_event.is_set():
-                        return
-                    self.observe(service)
-            except sqlite3.Error:
-                logger.exception("Cannot refresh registered services")
-            self.stop_event.wait(2)
+        pool = ThreadPoolExecutor(max_workers=OBSERVATION_WORKERS, thread_name_prefix=f"observe-{driver}")
+        pending = {}
+        try:
+            while not self.stop_event.is_set():
+                pending = {key: read for key, read in pending.items() if not read.done()}
+                try:
+                    services = list_services(self.state, driver)
+                except sqlite3.Error:
+                    logger.exception("Cannot refresh registered services")
+                else:
+                    for service in services:
+                        if service.id not in pending and not self.stop_event.is_set():
+                            pending[service.id] = pool.submit(self.observe, service)
+                self.stop_event.wait(2)
+        finally:
+            pool.shutdown(cancel_futures=True)
 
     def observe(self, service: Service) -> Observation:
         started = time.time()

@@ -17,13 +17,16 @@ export function useRemoteDirectoryReads(peers: Peer[] | undefined, session: Sess
       const requestedAt = performance.now()
       let directory: NodeDirectory
       try {
-        directory = await api<NodeDirectory>(`/peers/${id}/services`, { signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]) })
+        directory = await api<NodeDirectory>(`/peers/${id}/services`, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
         if (directory.node_id !== id) throw new Error('No matching service directory')
       } catch (error) {
         if (stopped || signal.aborted) return 5000
         if (error instanceof ApiError && error.status === 401) onUnauthorized()
-        setSnapshot(previous => previous?.scope === scope ? { ...previous, data: previous.data.map(entry =>
-          entry.node_id === id ? { ...entry, stale: true, catalog_complete: false } : entry) } : previous)
+        // A temporary transport failure leaves sample expiry and route checks in effect.
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          setSnapshot(previous => previous?.scope === scope ? { ...previous, data: previous.data.map(entry =>
+            entry.node_id === id ? { ...entry, stale: true, catalog_complete: false } : entry) } : previous)
+        }
         return 5000
       }
       if (!stopped && !signal.aborted) setSnapshot(previous => {
@@ -32,7 +35,7 @@ export function useRemoteDirectoryReads(peers: Peer[] | undefined, session: Sess
         return { scope, data: [...entries.values()], requestedAt }
       })
       return 5000
-    }, () => document.visibilityState === 'visible', undefined, 2)
+    }, () => document.visibilityState === 'visible')
     polling.current = poll; poll.setTargets(ids.current)
     document.addEventListener('visibilitychange', poll.resume)
     return () => { stopped = true; poll.close(); polling.current = null; document.removeEventListener('visibilitychange', poll.resume) }
