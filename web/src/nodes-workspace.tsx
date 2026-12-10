@@ -14,7 +14,7 @@ import './nodes-workspace.css'
 
 const QuickSSH = lazy(() => import('./quick-ssh'))
 const validNode = (value?: string | null) => !!value && /^spm1-[a-f0-9]{64}$/.test(value)
-const modeNames: Record<string, string> = { terminal: '终端与文件', network: '路径诊断', detail: '节点详情', seed: '播种新节点' }
+const modeNames: Record<string, string> = { network: '路径诊断', detail: '节点详情', seed: '播种新节点' }
 type Menu = { node: NodeView; anchor: NodeMenuAnchor }
 
 function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: boolean) => void; voting: () => void }) {
@@ -88,7 +88,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
   const target = page === 'seeds' ? progress?.nodeId || (validNode(source) ? source! : savedSeedSource() || local.data?.node_id)
     : validNode(nodeId) ? nodeId : undefined
   const selected = listedNodes.find(node => node.id === target)
-  const mode = page === 'ssh' && target ? 'terminal' : page === 'topology' && target ? 'network'
+  const mode = page === 'topology' && target ? 'network'
     : page === 'nodes' && target ? 'detail' : page === 'seeds' ? progress ? 'progress' : 'seed' : undefined
   const title = mode === 'progress' ? '新节点接入状态'
     : `${selected?.name || (target ? shortId(target) : '当前节点')} · ${modeNames[mode || ''] || ''}`
@@ -127,11 +127,29 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
     {nodeAccess && <Modal title={groveDetails?.configured ? '邀请节点加入 Grove' : '创建或加入 Grove'} onClose={() => setNodeAccess(false)}>
       <GroveCard data={groveDetails} error={groveError} session={session} onUnauthorized={onUnauthorized} directoryCurrent={directoryCurrent} mode="nodes" openJoin={!groveDetails?.configured} />
     </Modal>}
-    {mode && <Modal key={dialogKey} title={title} className={`nodes-workspace-dialog is-${mode}`} dismissOnEscape={mode !== 'terminal'} onClose={() => { location.hash = returnRoute('#/nodes') }}>
-      {mode === 'terminal' && <Suspense fallback={<Loading label="正在打开终端…" />}><QuickSSH key={target} targetId={target} embedded /></Suspense>}
+    {mode && <Modal key={dialogKey} title={title} className={`nodes-workspace-dialog is-${mode}`} onClose={() => { location.hash = returnRoute('#/nodes') }}>
       {(mode === 'detail' || mode === 'network') && target && <NodeInspector nodeId={target} onSave={onSave} embedded initialTab={inspectorTab} />}
       {(mode === 'seed' || mode === 'progress') && (target || progress ? <SeedsPage key={target || 'progress'} embedded sourceId={mode === 'seed' ? target : undefined}
         progressOrigin={progress?.origin} progressNodeId={progress?.nodeId} /> : <Loading label="正在读取本机节点…" />)}
     </Modal>}
   </>
+}
+
+export function NodeTerminalDialogs({ target }: { target?: string }) {
+  const { listedNodes } = useConsole()
+  const [retained, setRetained] = useState<string[]>([])
+  const targets = target && validNode(target) && !retained.includes(target) ? [...retained, target] : retained
+  function retain(nodeId: string, keep: boolean) {
+    setRetained(current => {
+      if (current.includes(nodeId) === keep) return current
+      return keep ? [...current, nodeId] : current.filter(id => id !== nodeId)
+    })
+  }
+  return targets.map(nodeId => <Modal key={nodeId} title={`${listedNodes.find(node => node.id === nodeId)?.name || shortId(nodeId)} · 终端与文件`}
+    className="nodes-workspace-dialog is-terminal" open={nodeId === target} dismissOnEscape={false} closeLabel="收起终端"
+    onClose={() => { location.hash = returnRoute('#/nodes') }}>
+    <Suspense fallback={<Loading label="正在打开终端…" />}>
+      <QuickSSH targetId={nodeId} visible={nodeId === target} onRetain={keep => retain(nodeId, keep)} />
+    </Suspense>
+  </Modal>)
 }

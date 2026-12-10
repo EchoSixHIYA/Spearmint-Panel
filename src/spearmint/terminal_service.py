@@ -17,7 +17,8 @@ from .terminal_host import open_terminal
 METHOD = 'grove.terminal.v1'
 BUFFER_SIZE = 1024 * 1024
 OUTPUT_SIZE = 32768
-IDLE_SECONDS = 60
+# Keep an authenticated PTY through background-tab timer throttling and Mesh reconnects.
+IDLE_SECONDS = 180
 MAX_SESSIONS = 8
 SESSIONS_PER_SOURCE = 4
 SESSIONS_PER_ACCOUNT = 4

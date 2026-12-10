@@ -24,7 +24,7 @@ import './style.css'
 import './workspace.css'
 import './overview.css'
 
-import { NodesWorkspace } from './nodes-workspace'
+import { NodesWorkspace, NodeTerminalDialogs } from './nodes-workspace'
 
 function webAssetId(url: string, extension: 'js' | 'css') {
   const path = new URL(url).pathname
@@ -154,6 +154,7 @@ function App() {
       {session.grove_management_ready === false && session.role === 'node_admin' &&
         <Notice tone="amber">Grove 多数投票节点暂未确认本次登录，远程管理暂不可用。</Notice>}
       <ConsolePage route={{ ...route, page }} onFactors={() => void openFactors()} onSave={save} />
+      {session.role !== 'remote_operator' && <NodeTerminalDialogs key={session.csrf_token} target={page === 'ssh' ? route.id : undefined} />}
     </ConsoleLayout>
   </ConsoleData>
 }

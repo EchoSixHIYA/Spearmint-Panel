@@ -11,7 +11,8 @@ from .update_worker import write_record
 class PeerFailures:
     limit = 64
     codes = {'DENIED', 'CONFLICT', 'GROVE_SYNCHRONIZING', 'BUSY', 'TIMEOUT', 'OFFLINE',
-             'NO_ROUTE', 'ROUTE_LOST', 'DIRECTORY_CHANGED', 'UNAVAILABLE', 'SESSION_REQUIRED'}
+             'NO_ROUTE', 'ROUTE_LOST', 'DIRECTORY_CHANGED', 'UNAVAILABLE', 'SESSION_REQUIRED',
+             'TERMINAL_CLOSED', 'TERMINAL_IO', 'PROTOCOL'}
 
     def __init__(self, state, local_id):
         self.path = state.directory / 'diagnostics' / 'peer-failures.json'

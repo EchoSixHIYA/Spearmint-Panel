@@ -3,10 +3,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { ApiError, api, type Session } from './api'
 import { useConsole } from './console-data'
-import { NetworkMap } from './network-map'
-import { bytes, Icon, Loading, Notice, PageHeading, Panel, Tabs } from './ui'
+import { bytes, Icon, Loading, Notice, Panel, Tabs } from './ui'
 import { allowNavigation, useUnsavedChanges } from './navigation-guard'
-import { returnRoute } from './workspace-api'
 import '@xterm/xterm/css/xterm.css'
 import './quick-ssh.css'
 
@@ -15,6 +13,8 @@ type Exchange = { data: string; offset: number; sequence: number; ended: boolean
 type FileEntry = { name: string; path: string; directory: boolean; size: number; modified: number; version: string }
 type Directory = { path: string; parent: string | null; items: FileEntry[]; next_offset: number | null; drives: string[] }
 type FileChunk = { data: string; size: number; offset: number; version: string }
+const RETRYABLE_EXCHANGE = new Set(['BUSY', 'OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT', 'UNAVAILABLE', 'PROTOCOL',
+  'GROVE_SYNCHRONIZING', 'TERMINAL_IO'])
 
 function encode(data: Uint8Array) {
   return btoa(String.fromCharCode(...data)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
@@ -24,9 +24,10 @@ function decode(data: string) {
 }
 function terminalError(failure: unknown) {
   if (failure instanceof ApiError) {
-    if (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 404) return '目标节点需要先通过 Grove 群组更新升级，才能打开快速 SSH。'
     if (failure.code === 'TERMINAL_CLOSED') return '终端会话已结束，请重新连接。'
+    if (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 404) return '目标节点需要先通过 Grove 群组更新升级，才能打开快速 SSH。'
     if (failure.code === 'HOST_PERMISSION') return '目标节点的运行账号没有访问该文件的权限。'
+    if (failure.code === 'TERMINAL_IO') return '目标节点暂时无法读写终端或文件。'
     if (failure.code === 'CONFLICT') return '文件或会话状态已变化，请刷新后重试。'
     if (failure.code === 'DENIED') return '请使用当前 Grove 的管理员账号，并确认目标节点仍在 Grove 中。'
     if (['OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT'].includes(failure.code ?? '')) return '到目标节点的 Mesh 连接暂时不可用。'
@@ -41,25 +42,25 @@ function request<T>(connection: Connection, session: Session, action: string, bo
   })
 }
 
-export default function QuickSSH({ targetId, embedded = false }: { targetId?: string; embedded?: boolean }) {
-  const { listedNodes, localName, session, onUnauthorized } = useConsole()
-  const [target, setTarget] = useState(targetId)
+export default function QuickSSH({ targetId, visible, onRetain }: { targetId: string; visible: boolean; onRetain: (keep: boolean) => void }) {
+  const { listedNodes, session, onUnauthorized } = useConsole()
   const [connection, setConnection] = useState<Connection>()
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
-  const selected = listedNodes.find(node => node.id === target)
+  const selected = listedNodes.find(node => node.id === targetId)
   const openingController = useRef<AbortController | null>(null)
   const autoStarted = useRef(false)
   useEffect(() => () => openingController.current?.abort(), [])
   useEffect(() => {
-    if (targetId && selected && !autoStarted.current) {
+    if (selected && !autoStarted.current) {
       autoStarted.current = true
       void connect(selected)
     }
-  }, [targetId, selected?.id])
+  }, [selected?.id])
 
   async function connect(node = selected) {
     if (!node || opening) return
+    onRetain(true)
     setOpening(true); setError('')
     const controller = new AbortController()
     openingController.current = controller
@@ -72,6 +73,7 @@ export default function QuickSSH({ targetId, embedded = false }: { targetId?: st
       if (!controller.signal.aborted) {
         if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
         else setError(terminalError(failure))
+        onRetain(false)
       }
       void request(next, session, 'close', {}).catch(() => {})
     } finally {
@@ -80,34 +82,56 @@ export default function QuickSSH({ targetId, embedded = false }: { targetId?: st
   }
 
   return <>
-    {!embedded && <><a className="back-link" href={returnRoute('#/nodes')}>返回来源</a>
-    <PageHeading eyebrow="NODES / TERMINAL" title="终端与文件" description="从拓扑图选择节点，在当前面板打开交互终端。" /></>}
-    {connection && !embedded && <div className="workspace-context"><span>当前面板 <strong>{localName}</strong></span><span>目标节点</span><select className="input" aria-label="切换终端目标" value={connection.target} disabled={opening} onChange={event => {
-      if (!allowNavigation()) return
-      const node = listedNodes.find(item => item.id === event.target.value)
-      if (node) { setTarget(node.id); setConnection(undefined); void connect(node) }
-    }}>{listedNodes.map(node => <option key={node.id} value={node.id}>{node.name}</option>)}</select></div>}
     {error && <Notice tone="amber">{error}</Notice>}
-    {!connection ? <Panel title={embedded ? undefined : '选择目标节点'}>
-      {!embedded && <NetworkMap target={target} onPick={setTarget} />}
-      {embedded && opening && <Loading label="正在连接目标节点…" />}
+    {!connection ? <Panel>
+      {opening && <Loading label="正在连接目标节点…" />}
       <div className="button-row quick-ssh-connect">
         {selected && <strong>{selected.name}</strong>}
         <button className="btn btn-primary" disabled={!selected || opening} onClick={() => void connect()}>
           <Icon name="terminal" size={16} />{opening ? '正在连接…' : '打开终端'}
         </button>
       </div>
-    </Panel> : <SSHWorkspace key={connection.id} connection={connection} close={() => { if (allowNavigation()) setConnection(undefined) }} />}
+    </Panel> : <SSHWorkspace key={connection.id} connection={connection} visible={visible} close={() => {
+      setConnection(undefined)
+      onRetain(false)
+    }} />}
   </>
 }
 
-function SSHWorkspace({ connection, close }: { connection: Connection; close: () => void }) {
+function SSHWorkspace({ connection, visible, close }: { connection: Connection; visible: boolean; close: () => void }) {
   const { session, onUnauthorized } = useConsole()
   const container = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | null>(null)
   const [error, setError] = useState('')
   const [ended, setEnded] = useState(false)
+  const [closing, setClosing] = useState(false)
   const [tab, setTab] = useState('terminal')
+  const foreground = useRef(visible)
+  const released = useRef(false)
+  const closingRequest = useRef(false)
+  foreground.current = visible
+
+  async function closeSession() {
+    if (closingRequest.current || !allowNavigation()) return
+    if (released.current) { close(); return }
+    closingRequest.current = true
+    setClosing(true)
+    try {
+      await request(connection, session, 'close', {})
+      released.current = true
+      close()
+    } catch (failure) {
+      if (released.current) close()
+      else if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
+      else setError(`断开连接失败。${terminalError(failure)}`)
+    } finally { closingRequest.current = false; setClosing(false) }
+  }
+
+  useEffect(() => {
+    if (!visible || tab !== 'terminal') return
+    const frame = requestAnimationFrame(() => terminal.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [visible, tab])
 
   useEffect(() => {
     const term = new Terminal({ cursorBlink: true, fontFamily: '"Courier Prime", Consolas, monospace', fontSize: 14,
@@ -115,7 +139,8 @@ function SSHWorkspace({ connection, close }: { connection: Connection; close: ()
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(container.current!)
-    fit.fit(); term.focus(); terminal.current = term
+    if (container.current?.clientWidth) fit.fit()
+    terminal.current = term
     let stopped = false, offset = 0, sequence = 0, pending = '', inflight = '', failures = 0
     let timer: number | undefined
     let running = false
@@ -143,22 +168,32 @@ function SSHWorkspace({ connection, close }: { connection: Connection; close: ()
           data: encode(new TextEncoder().encode(inflight)), columns: Math.max(2, Math.min(500, term.cols)),
           rows: Math.max(2, Math.min(250, term.rows)) }, controller.signal)
         if (stopped) return
-        failures = 0
+        if (failures) { failures = 0; setError('') }
         inflight = ''
         if (output.data) await new Promise<void>(resolve => term.write(decode(output.data), resolve))
         offset = output.offset
         if (output.ended) {
           stopped = true; setEnded(true)
-          void request(connection, session, 'close', {}).catch(() => {})
-        } else schedule(pending || output.data ? 0 : 80)
+          if (!closingRequest.current) disconnect()
+        } else schedule(pending || output.data ? 0 : foreground.current ? 80 : 1000)
       } catch (failure) {
         if (stopped) return
         if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
-        if (++failures < 3 && (!(failure instanceof ApiError) || failure.status >= 500)) schedule(500)
-        else { setError(terminalError(failure)); stopped = true; setEnded(true) }
+        const transient = !(failure instanceof ApiError) || RETRYABLE_EXCHANGE.has(failure.code ?? '')
+          || (!failure.code && failure.status >= 500)
+        if (transient) {
+          if (++failures >= 3) setError(failure instanceof ApiError && failure.code === 'TERMINAL_IO'
+            ? '目标节点暂时无法读写终端，正在重试…' : '正在重连终端…')
+          schedule(Math.min(failures * 500, 2500))
+        } else {
+          setError(terminalError(failure)); stopped = true
+          if (failure.code === 'TERMINAL_CLOSED') { released.current = true; setEnded(true) }
+        }
       } finally { running = false }
     }
     function disconnect() {
+      if (released.current) return
+      released.current = true
       const path = `/api/v1/peers/${connection.target}/terminal/${connection.id}/close`
       void fetch(path, { method: 'POST', credentials: 'same-origin', keepalive: true,
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token }, body: '{}' }).catch(() => {})
@@ -177,18 +212,18 @@ function SSHWorkspace({ connection, close }: { connection: Connection; close: ()
     <div hidden={tab !== 'terminal'}>
     <Panel className="quick-ssh-console" title={`${connection.name} · 终端`} action={<div className="button-row">
       <button className="btn btn-secondary" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}>清屏</button>
-      <button className="btn btn-secondary" onClick={close}>{ended ? '重新选择节点' : '断开连接'}</button>
+      <button className="btn btn-secondary" disabled={closing} onClick={() => void closeSession()}>{ended ? '关闭已结束的会话' : closing ? '正在断开…' : '断开连接'}</button>
     </div>}>
       {error && <Notice tone="amber">{error}</Notice>}
       {ended && !error && <p className="muted">终端会话已结束。</p>}
       <div className="quick-ssh-terminal" ref={container} aria-label={`${connection.name} 交互终端`} />
     </Panel>
     </div>
-    {!ended && <div hidden={tab !== 'files'}><FileBrowser connection={connection} /></div>}
+    {!ended && <div hidden={tab !== 'files'}><FileBrowser connection={connection} visible={visible} /></div>}
   </div>
 }
 
-function FileBrowser({ connection }: { connection: Connection }) {
+function FileBrowser({ connection, visible }: { connection: Connection; visible: boolean }) {
   const { session, onUnauthorized } = useConsole()
   const [listing, setListing] = useState<Directory>()
   const [path, setPath] = useState('')
@@ -196,7 +231,7 @@ function FileBrowser({ connection }: { connection: Connection }) {
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState('')
   const [editor, setEditor] = useState<{ file: FileEntry; text: string; original: string }>()
-  useUnsavedChanges(!!editor && editor.text !== editor.original)
+  useUnsavedChanges(visible && !!editor && editor.text !== editor.original)
   const active = useRef(true)
   const uploadInput = useRef<HTMLInputElement>(null)
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])

@@ -151,20 +151,21 @@ export function Tabs({ items, current, onChange, label }: {
     }} onClick={() => onChange(item.id)}>{item.icon && <Icon name={item.icon} size={15} />}{item.label}</button>)}</div>
 }
 
-export function Modal({ title, children, onClose, className = '', dismissOnEscape = true }: {
-  title: string; children: ReactNode; onClose: () => void; className?: string; dismissOnEscape?: boolean
+export function Modal({ title, children, onClose, className = '', dismissOnEscape = true, open = true, closeLabel }: {
+  title: string; children: ReactNode; onClose: () => void; className?: string; dismissOnEscape?: boolean; open?: boolean; closeLabel?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const close = useRef(onClose); close.current = onClose
   useEffect(() => {
+    if (!open) return
     const dialog = ref.current; dialog?.showModal()
     dialog?.querySelector<HTMLElement>('[autofocus], input:not([type="hidden"])')?.focus()
     return () => dialog?.close()
-  }, [])
+  }, [open])
   return <dialog ref={ref} className={`console-modal ${className}`} aria-label={title}
     onCancel={event => { event.preventDefault(); if (dismissOnEscape) close.current() }} onClick={(event) => { if (event.target === event.currentTarget) close.current() }}>
     <div className="modal-inner"><div className="modal-heading"><h2>{title}</h2>
-      <button className="icon-button" onClick={onClose} aria-label="关闭对话框"><Icon name="x" /></button></div>{children}</div>
+      <button className="icon-button" onClick={onClose} aria-label={closeLabel ?? '关闭对话框'} title={closeLabel}><Icon name="x" /></button></div>{children}</div>
   </dialog>
 }
 

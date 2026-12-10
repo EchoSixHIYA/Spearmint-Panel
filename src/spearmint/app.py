@@ -540,8 +540,11 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.exception_handler(PeerError)
     async def peer_failure(_request: Request, error: PeerError):
         target = _request.path_params.get('target')
-        if target and '/workspace/' in _request.url.path:
-            remote.record_failure(target, f'workspace.{_request.path_params.get("action", "unknown")}', 'http_request', error)
+        action = _request.path_params.get('action', 'unknown')
+        for feature in ('workspace', 'terminal'):
+            if target and f'/{feature}/' in _request.url.path:
+                remote.record_failure(target, f'{feature}.{action}', 'http_request', error)
+                break
         status = {
             "NOT_FOUND": 404, "DEPLOYMENT_UNSUPPORTED": 404, "INVALID_REQUEST": 400, "BUSY": 429, "PROTOCOL": 502, "TIMEOUT": 504,
             "DENIED": 403, "CONFLICT": 409, "DIRECTORY_CHANGED": 409, "EXPIRED": 410, "SESSION_REQUIRED": 401,
