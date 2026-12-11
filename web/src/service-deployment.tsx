@@ -7,7 +7,7 @@ import { Badge, bytes, Icon, Loading, Notice, Tabs } from './ui'
 import { returnRoute, withReturn } from './workspace-api'
 import './service-deployment.css'
 import { defaultOptions, DeploymentSettings, type DeploymentOptions } from './deployment-options'
-import { digestBytes, digestFile } from './deployment-transfer'
+import { deploymentBackoff, digestBytes, digestFile, retryDeploymentRequest, temporaryDeploymentFailure, uploadMissingChunks } from './deployment-transfer'
 import { HostServiceAuthorization } from './host-service-authorization'
 
 type Job = { id: string; service_id?: string; kind: string; name: string; command: string; filename: string;
@@ -37,16 +37,20 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
   const [capable, setCapable] = useState<boolean>()
   const [settings, setSettings] = useState<DeploymentOptions>(defaultOptions)
   const [hashProgress, setHashProgress] = useState<number>()
+  const [waitingForUpload, setWaitingForUpload] = useState(false)
   const [recoverable, setRecoverable] = useState<Job[]>([])
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [dirty, setDirty] = useState(false)
   const [revision, setRevision] = useState(0)
   const [dockerAuthorization, setDockerAuthorization] = useState(false)
   const active = useRef(true), working = useRef(false)
-  useEffect(() => { active.current = true; return () => { active.current = false } }, [])
+  const uploadRequest = useRef<AbortController | undefined>(undefined)
+  useEffect(() => { active.current = true; return () => { active.current = false; uploadRequest.current?.abort() } }, [])
   useUnsavedChanges(dirty || busy)
-  async function call<T>(action: string, body: object): Promise<T> {
+  async function call<T>(action: string, body: object, signal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(30_000)
     return api<T>(`/peers/${encodeURIComponent(target)}/service-deployment/${action}`, {
-      method: 'POST', headers: { 'X-CSRF-Token': session.csrf_token }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+      method: 'POST', headers: { 'X-CSRF-Token': session.csrf_token }, body: JSON.stringify(body),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
   }
   function fail(failure: unknown) {
@@ -80,71 +84,62 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
     return () => { live = false }
   }, [capable, jobId, revision])
   useEffect(() => {
-    if (!jobId || !capable) return
+    if (!jobId || !capable || busy) return
     let live = true, timer: number | undefined
+    const query = new AbortController()
     async function poll() {
+      let delay = 1500
       try {
-        const next = await call<Job>('status', { job: jobId })
+        const next = await call<Job>('status', { job: jobId }, query.signal)
         if (!live) return
         setJob(next)
         if (ended(next)) { changed(); return }
-      } catch (failure) { if (live) { if (failure instanceof ApiError && failure.code === 'NOT_FOUND') remember(); fail(failure) } }
-      if (live) timer = window.setTimeout(() => void poll(), 1500)
-    }
-    void poll()
-    return () => { live = false; clearTimeout(timer) }
-  }, [jobId, capable, target])
-
-  async function transfer(current: Job, input?: File, verified = false) {
-    let next = current
-    if (ended(next) || next.status === 'deploying') return
-    if (next.size && (next.received_bytes ?? next.offset) < next.size) {
-      if (!input || input.name !== next.filename || input.size !== next.size) throw new Error('请重新选择同一份服务包以继续上传。')
-      if (!verified) {
-        setHashProgress(0)
-        const digest = await digestFile(input, setHashProgress, () => active.current)
-        setHashProgress(undefined)
-        if (digest !== next.expected_sha256) throw new Error('所选服务包与原任务不同，请选择同一份文件，或取消原任务重新部署。')
-      }
-      const chunk = next.upload_chunk || 262144
-      const received = new Set(next.received || [])
-      const parts = Array.from({ length: Math.ceil(next.size / chunk) }, (_, index) => index).filter(index => !received.has(index))
-      let cursor = 0
-      async function worker() {
-        while (cursor < parts.length && active.current) {
-          const index = parts[cursor++], offset = index * chunk
-          const data = new Uint8Array(await input!.slice(offset, offset + chunk).arrayBuffer())
-          for (let attempt = 0; ; attempt++) {
-            try {
-              const result = await api<{ received_bytes: number }>(`/peers/${encodeURIComponent(target)}/service-deployment-upload/${next.id}?offset=${offset}`, {
-                method: 'PUT', headers: { 'X-CSRF-Token': session.csrf_token, 'X-Chunk-SHA256': digestBytes(data), 'Content-Type': 'application/octet-stream' },
-                body: data, signal: AbortSignal.timeout(60_000),
-              })
-              if (active.current) setJob(old => old ? { ...old, received_bytes: Math.max(old.received_bytes || 0, result.received_bytes) } : old)
-              break
-            } catch (failure) {
-              if (attempt >= 3 || !active.current || failure instanceof ApiError && [401, 403, 404].includes(failure.status)) throw failure
-              await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)))
-              const status = await call<Job>('status', { job: next.id })
-              if (status.received?.includes(index)) break
-              if (status.status !== 'uploading') throw failure
-            }
-          }
+      } catch (failure) {
+        if (!live) return
+        if (temporaryDeploymentFailure(failure)) delay = 4000
+        else {
+          if (failure instanceof ApiError && failure.code === 'NOT_FOUND') remember()
+          fail(failure)
         }
       }
-      const results = await Promise.allSettled([worker(), worker()])
-      const failed = results.find(result => result.status === 'rejected')
-      if (failed?.status === 'rejected') throw failed.reason
-      next = await call<Job>('status', { job: next.id })
+      if (live) timer = window.setTimeout(() => void poll(), delay)
     }
-    if (!active.current) return
-    next = await call<Job>('launch', { job: next.id })
+    void poll()
+    return () => { live = false; query.abort(); clearTimeout(timer) }
+  }, [jobId, capable, target, busy])
+
+  async function transfer(current: Job, signal: AbortSignal, input?: File, verified = false) {
+    if (ended(current) || current.status === 'deploying') return
+    const backoff = deploymentBackoff(signal, setWaitingForUpload)
+    if (current.size && (current.received_bytes ?? current.offset) < current.size) {
+      if (!input || input.name !== current.filename || input.size !== current.size) throw new Error('请重新选择同一份服务包以继续上传。')
+      if (!verified) {
+        setHashProgress(0)
+        const digest = await digestFile(input, setHashProgress, () => !signal.aborted)
+        setHashProgress(undefined)
+        if (digest !== current.expected_sha256) throw new Error('所选服务包与原任务不同，请选择同一份文件，或取消原任务重新部署。')
+      }
+      await uploadMissingChunks({ file: input, chunkSize: current.upload_chunk || 262144, initial: current, signal, backoff,
+        readStatus: () => call<Job>('status', { job: current.id }, signal),
+        write: (offset, data) => api<{ received_bytes: number }>(`/peers/${encodeURIComponent(target)}/service-deployment-upload/${current.id}?offset=${offset}`, {
+          method: 'PUT', headers: { 'X-CSRF-Token': session.csrf_token, 'X-Chunk-SHA256': digestBytes(data), 'Content-Type': 'application/octet-stream' },
+          body: data, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+        }),
+        onProgress: value => {
+          if (!signal.aborted) setJob(old => old ? { ...old, received_bytes: Math.max(old.received_bytes ?? old.offset, value) } : old)
+        },
+      })
+    }
+    signal.throwIfAborted()
+    const launch = () => call<Job>('launch', { job: current.id }, signal)
+    const next = current.size ? await retryDeploymentRequest(launch, backoff) : await launch()
     setJob(next); setDirty(false)
   }
   async function start(event?: FormEvent, rollback = false) {
     event?.preventDefault()
     if (working.current) return
     working.current = true; setBusy(true); setError('')
+    const { signal } = uploadRequest.current = new AbortController()
     const identifier = crypto.randomUUID().replaceAll('-', '')
     let begun = false
     try {
@@ -153,32 +148,45 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
       let digest: string | undefined
       if (!rollback && kind !== 'docker' && file) {
         setHashProgress(0)
-        digest = await digestFile(file, setHashProgress, () => active.current)
+        digest = await digestFile(file, setHashProgress, () => !signal.aborted)
         setHashProgress(undefined)
       }
-      const next = await call<Job>('begin', { job: identifier, kind: rollback ? 'rollback' : kind === 'docker' ? 'docker' : file ? 'package' : 'command',
+      const begin = () => call<Job>('begin', { job: identifier, kind: rollback ? 'rollback' : kind === 'docker' ? 'docker' : file ? 'package' : 'command',
         name: name.trim(), command: rollback ? '' : command, service_id: service?.id || null, version: service?.version || null,
         filename: !rollback && kind !== 'docker' && file ? file.name : '', size: !rollback && kind !== 'docker' && file ? file.size : 0,
         options: { ...settings, data_paths: settings.data_paths.map(path => path.trim()).filter(Boolean) }, ...(digest ? { sha256: digest } : {}),
-        ...(!service && kind !== 'docker' ? { directory: directory.trim() } : {}) })
+        ...(!service && kind !== 'docker' ? { directory: directory.trim() } : {}) }, signal)
+      const next = digest ? await retryDeploymentRequest(begin, deploymentBackoff(signal, setWaitingForUpload)) : await begin()
+      setWaitingForUpload(false)
       begun = true
       if (!active.current) return
       remember(identifier)
       setJob(next)
-      await transfer(next, file, true)
+      await transfer(next, signal, file, true)
     } catch (failure) {
       if (!begun && failure instanceof ApiError && failure.status >= 400 && failure.status < 500) remember()
       else if (active.current) remember(identifier)
       if (failure instanceof Error && !(failure instanceof ApiError) && active.current) setError(failure.message)
       else fail(failure)
-    } finally { working.current = false; if (active.current) { setBusy(false); setHashProgress(undefined) } }
+    } finally { working.current = false; if (active.current) { setBusy(false); setHashProgress(undefined); setWaitingForUpload(false) } }
   }
   async function resume() {
     if (!jobId || working.current) return
     working.current = true; setBusy(true); setError('')
-    try { await transfer(await call<Job>('status', { job: jobId }), file) }
-    catch (failure) { if (failure instanceof Error && !(failure instanceof ApiError)) setError(failure.message); else fail(failure) }
-    finally { working.current = false; if (active.current) { setBusy(false); setHashProgress(undefined) } }
+    const { signal } = uploadRequest.current = new AbortController()
+    try {
+      const read = () => call<Job>('status', { job: jobId }, signal)
+      const latest = job?.size ? await retryDeploymentRequest(read, deploymentBackoff(signal, setWaitingForUpload)) : await read()
+      if (signal.aborted) return
+      setWaitingForUpload(false)
+      setJob(latest)
+      await transfer(latest, signal, file)
+    }
+    catch (failure) {
+      if (!signal.aborted && failure instanceof Error && !(failure instanceof ApiError)) setError(failure.message)
+      else fail(failure)
+    }
+    finally { working.current = false; if (active.current) { setBusy(false); setHashProgress(undefined); setWaitingForUpload(false) } }
   }
   const pending = !!jobId && !ended(job)
   const href = job?.service_id ? withReturn(target === 'local' ? localServiceHref(job.service_id) : remoteServiceSyncHref(target, job.service_id), returnRoute()) : undefined
@@ -190,6 +198,7 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
     </div>}
     {capable === undefined && <Loading label="正在读取目标节点的部署能力…" />}
     {hashProgress !== undefined && <small className="muted" role="status">正在校验服务包 · {bytes(hashProgress)} / {bytes(file?.size || 0)}</small>}
+    {waitingForUpload && <small className="muted" role="status">目标节点暂时繁忙，正在等待自动重试…</small>}
     {capable && !jobId && recoverable.length > 0 && <div className="button-row"><small className="muted">目标节点有未完成任务：</small>{recoverable.map(item => <button key={item.id} className="btn btn-secondary" onClick={() => { remember(item.id); setJob(undefined) }}>{item.name} · {item.phase}</button>)}</div>}
     {capable && !jobId && <form className="stack" onSubmit={event => void start(event)} onChange={() => setDirty(true)}>
       {!service && <Tabs label="部署方式" current={kind} onChange={value => {
