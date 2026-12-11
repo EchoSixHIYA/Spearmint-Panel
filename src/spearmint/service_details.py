@@ -10,12 +10,14 @@ from .catalog import Service, get_service, require_idle, service_name, validate_
 from .control import ControlError
 from .peer.projection import publish
 from .peer.grove_service_admin import GroveServiceAdmin
+from . import service_boot
 from .state import State, StateError, audit
 
 
 def update_service_details(state: State, service_id: str, actor: auth.Actor | GroveServiceAdmin, *,
                            name: str, endpoint: str | None, version: int,
-                           access_links: list[dict[str, str]] | None = None) -> Service:
+                           access_links: list[dict[str, str]] | None = None,
+                           autostart: bool | None = None) -> Service:
     try:
         name = service_name(name)
         validate_endpoint(endpoint or None)
@@ -34,8 +36,12 @@ def update_service_details(state: State, service_id: str, actor: auth.Actor | Gr
         service = get_service(db, service_id)
         if service is None:
             raise ControlError(404, "Unknown service ID")
+        current_autostart = service.spec.get('autostart') is True
+        if autostart and not service.managed:
+            raise ControlError(409, '请先启用托管启停。')
         same_details = (service.name == name and service.spec.get("endpoint") == endpoint
-                        and (access_links is None or service.spec.get("access_links", []) == access_links))
+                        and (access_links is None or service.spec.get("access_links", []) == access_links)
+                        and (autostart is None or autostart == current_autostart))
         if same_details and service.version in (version, version + 1):
             return service
         if service.version != version:
@@ -49,6 +55,14 @@ def update_service_details(state: State, service_id: str, actor: auth.Actor | Gr
             spec["endpoint"] = endpoint
         if access_links is not None:
             spec["access_links"] = access_links
+        if autostart is not None and autostart != current_autostart:
+            if autostart:
+                spec.update(autostart=True, autostart_set_boot=service_boot.generation())
+            else:
+                for key in service_boot.BOOT_SETTINGS:
+                    spec.pop(key, None)
+            audit(db, actor.operation_actor, actor.address,
+                  'service.autostart.enabled' if autostart else 'service.autostart.disabled', service_id)
         try:
             db.execute("UPDATE service SET name=?, spec=?, version=version+1 WHERE id=?",
                        (name, json.dumps(spec, sort_keys=True), service_id))

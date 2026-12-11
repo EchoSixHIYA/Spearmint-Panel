@@ -18,11 +18,16 @@ import { Badge, bytes, CopyValue, duration, EmptyState, Icon, Loading, Modal, No
 type ServiceResources = { pid: number | null; sampled_at: number | null; valid_until: number | null; scope: string | null;
   cpu_percent: number | null; memory_bytes: number | null; uptime_seconds: number | null;
   gpu: { utilization_percent: number | null; memory_used_bytes: number | null; valid_until?: number | null } }
-type Receipt = { id?: string; action: string; status: string; updated_at?: number; message?: string | null; reason?: string }
+type Receipt = { id?: string; action: string; status: string; updated_at?: number; message?: string | null; reason?: string; trigger?: string }
 type Detail = Service & { command?: string; managed: boolean; can_edit_details: boolean; can_unregister: boolean; can_deploy?: boolean;
+  autostart?: boolean; can_set_autostart?: boolean;
   access_links?: AccessLink[]; controls_only?: boolean;
   deployment?: { source?: string; kind?: string; directory?: string };
   unregister_reason?: string; can_change_mode: boolean; resources?: ServiceResources; operations: Array<Receipt & { id: string; updated_at: number }> }
+
+function receiptAction(receipt: Receipt) {
+  return receipt.trigger === 'boot' ? '开机自启' : actionNames[receipt.action as keyof typeof actionNames] || receipt.action
+}
 
 function ServiceUsage({ service, unavailable }: { service: Detail; unavailable: boolean }) {
   const data = service.resources
@@ -230,32 +235,89 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
   const { session } = useConsole()
   const flow = useServiceOperation(path, session, version, refreshConsole)
   const [confirmRemoval, setConfirmRemoval] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const availableAction = status === 'running' ? 'stop' : status === 'stopped' || status === 'failed' ? 'start' : undefined
-  const actionBlock = flow.tracking ? '操作执行中，等待回执' : readOnly ? '当前会话尚未授权远程服务操作' : stale ? '状态待确认' : undefined
+  const primary = availableAction ?? 'start'
+  const actionBlock = flow.tracking || blocked ? '操作执行中，等待回执' : readOnly ? '当前会话尚未授权远程服务操作' : stale ? '状态待确认' : undefined
   return <div className="service-row-actions">
     <div className="service-action-icons" role="group" aria-label={`${name} 的操作`}>
-      {(['start', 'stop'] as const).map(action => <button key={action} type="button"
-        className={`icon-button service-action-${action}`} aria-label={`${actionNames[action]} ${name}`}
-        title={actionBlock ?? (!allowed.includes(action) ? '当前服务不支持此操作' : `${actionNames[action]} ${name}`)}
-        disabled={!!actionBlock || availableAction !== action || !allowed.includes(action)} onClick={() => {
-          if (action === 'start' || confirm(`停止 ${name}？操作由所属节点执行。`)) void flow.submit(action)
-        }}><Icon name={action === 'start' ? 'play' : 'stop'} size={16} /></button>)}
-      <a className="icon-button" title={`查看 ${name} 详情`} aria-label={`查看 ${name} 详情`} href={detailsHref}><Icon name="info" size={16} /></a>
+      <button type="button" className={`icon-button service-action-${primary}`} aria-label={`${actionNames[primary]} ${name}`}
+        title={actionBlock ?? (!allowed.includes(primary) ? '当前服务不支持此操作' : `${actionNames[primary]} ${name}`)}
+        disabled={!!actionBlock || !availableAction || !allowed.includes(primary)} onClick={() => {
+          if (primary === 'start' || confirm(`停止 ${name}？操作由所属节点执行。`)) void flow.submit(primary)
+        }}><Icon name={primary === 'start' ? 'play' : 'stop'} size={16} /></button>
       <a className="icon-button" title={`查看 ${name} 日志`} aria-label={`查看 ${name} 日志`} href={logsHref}><Icon name="file-text" size={16} /></a>
-      <button type="button" className="icon-button" aria-label={`重启 ${name}`}
-        title={actionBlock ?? (!allowed.includes('restart') ? '当前服务不支持重启' : `重启 ${name}`)}
-        disabled={!!actionBlock || !availableAction || !allowed.includes('restart')} onClick={() => {
-          if (confirm(`重启 ${name}？操作由所属节点执行。`)) void flow.submit('restart')
-        }}><Icon name="refresh" size={16} /></button>
-      <button type="button" className="icon-button service-action-unregister" aria-label={`取消登记 ${name}`}
-        title={readOnly || controlsOnly ? '取消登记需要远程服务管理授权' : flow.tracking ? '操作执行中，等待回执' : `取消登记 ${name}`}
-        disabled={flow.tracking || blocked || readOnly || controlsOnly} onClick={() => setConfirmRemoval(true)}><Icon name="x" size={16} /></button>
+      <button type="button" className="icon-button service-action-more" title="更多操作" aria-label={`${name} 的更多操作`}
+        aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Icon name="more" size={16} /></button>
     </div>
     {flow.tracking && (flow.intent?.operation?.status === 'uncertain'
       ? <button type="button" className="service-action-receipt" onClick={() => void flow.query()}>查询原请求</button>
       : <span className="service-action-receipt" role="status">执行中…</span>)}
+    {drawerOpen && <ServiceActionDrawer target={target} serviceId={serviceId} name={name} nodeName={nodeName}
+      detailsHref={detailsHref} writeBlocked={!!(flow.tracking || blocked || readOnly || controlsOnly)}
+      canRestart={!actionBlock && !!availableAction && allowed.includes('restart')}
+      onClose={() => setDrawerOpen(false)} onRemove={() => { setDrawerOpen(false); setConfirmRemoval(true) }}
+      onRestart={() => {
+        if (confirm(`重启 ${name}？操作由所属节点执行。`)) { setDrawerOpen(false); void flow.submit('restart') }
+      }} />}
     {confirmRemoval && <ServiceRowRemoval target={target} serviceId={serviceId} name={name} nodeName={nodeName}
       onClose={() => setConfirmRemoval(false)} />}
+  </div>
+}
+
+function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, writeBlocked, canRestart, onClose, onRemove, onRestart }: {
+  target: string; serviceId: string; name: string; nodeName: string; detailsHref: string; writeBlocked: boolean; canRestart: boolean;
+  onClose: () => void; onRemove: () => void; onRestart: () => void
+}) {
+  const { session, onUnauthorized } = useConsole()
+  const detail = useWorkspace<Detail>(target, session, 'detail', { service_id: serviceId }, onUnauthorized)
+  return <Modal title={name} className="service-action-drawer" onClose={onClose} closeLabel="关闭服务抽屉">
+    <p className="muted service-drawer-node">{nodeName}</p>
+    <div className="service-drawer-actions">
+      <a href={detailsHref} onClick={onClose}><Icon name="info" size={17} />服务详情<Icon name="chevron-right" size={15} /></a>
+      <button type="button" disabled={!canRestart} onClick={onRestart}><Icon name="refresh" size={17} />重启服务</button>
+    </div>
+    {detail.error ? <Notice tone="amber">{detail.error}</Notice> : !detail.data ? <Loading /> :
+      <ServiceBootSetting target={target} service={detail.data} disabled={writeBlocked} onChanged={detail.reload} />}
+    <div className="service-drawer-footer">
+      <button type="button" className="btn btn-secondary service-drawer-remove" disabled={writeBlocked || !detail.data?.can_unregister}
+        title={detail.data?.unregister_reason}
+        onClick={onRemove}><Icon name="x" size={16} />取消登记</button>
+    </div>
+  </Modal>
+}
+
+function ServiceBootSetting({ target, service, disabled, onChanged }: {
+  target: string; service: Detail; disabled: boolean; onChanged: () => void
+}) {
+  const { session, onUnauthorized } = useConsole()
+  const [saved, setSaved] = useState<Detail>()
+  const [saving, setSaving] = useState(false), [error, setError] = useState('')
+  const current = saved && saved.id === service.id && (saved.version ?? 0) > (service.version ?? 0) ? saved : service
+  if (current.can_set_autostart === undefined) return null
+
+  async function setAutostart(enabled: boolean) {
+    setSaving(true); setError('')
+    try {
+      const updated = await workspace<Detail>(target, session, 'edit', {
+        service_id: current.id, version: current.version, name: current.name, endpoint: current.endpoint, autostart: enabled,
+      })
+      setSaved(updated)
+      onChanged()
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
+      setError(workspaceError(failure))
+    } finally { setSaving(false) }
+  }
+
+  return <div className="service-boot-setting">
+    <label className="service-boot-label">
+      <span><strong>开机自启</strong><small>{current.can_set_autostart ? '每次开机后随节点面板首次启动。' : '启用托管启停后可设置。'}</small></span>
+      <input type="checkbox" role="switch" aria-label="开机自启" checked={current.autostart === true}
+        disabled={disabled || saving || !current.can_set_autostart} onChange={event => void setAutostart(event.target.checked)} />
+    </label>
+    {saving && <small role="status" className="muted">正在保存…</small>}
+    {error && <Notice tone="amber">{error}</Notice>}
   </div>
 }
 
@@ -364,7 +426,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
           active={!unavailable && current.logs_available !== false} preview
           fullLogsHref={withReturn(local ? localServiceHref(id, 'logs') : remoteServiceHref(target, id, true))} />
         {hasReceipt && <Panel title="回执与原因" className="service-receipt">
-          {receipt && <><div className="button-row"><strong>{actionNames[receipt.action as keyof typeof actionNames] || receipt.action}</strong><StateBadge state={receipt.status} /></div>
+          {receipt && <><div className="button-row"><strong>{receiptAction(receipt)}</strong><StateBadge state={receipt.status} /></div>
             {receipt.updated_at != null && <p className="muted tiny">{timestamp(receipt.updated_at)}</p>}
             {receipt.id && <CopyValue value={receipt.id} short />}</>}
           {reasons.map(reason => <p key={reason}>{reason}</p>)}
@@ -384,7 +446,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
         refreshConsole()
         return { links: updated.access_links ?? links, version: updated.version ?? version }
       }} />}
-    {current && tab === 'history' && <Panel title="此服务的操作记录">{current.operations.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>动作</th><th>结果</th><th>时间</th><th>说明</th></tr></thead><tbody>{current.operations.map(item => <tr key={item.id}><td>{actionNames[item.action as keyof typeof actionNames] || item.action}</td><td><StateBadge state={item.status} /></td><td>{timestamp(item.updated_at)}</td><td>{item.message || receiptReason(item) || '—'}</td></tr>)}</tbody></table></div> : <EmptyState title="此服务暂无操作记录" />}</Panel>}
+    {current && tab === 'history' && <Panel title="此服务的操作记录">{current.operations.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>动作</th><th>结果</th><th>时间</th><th>说明</th></tr></thead><tbody>{current.operations.map(item => <tr key={item.id}><td>{receiptAction(item)}</td><td><StateBadge state={item.status} /></td><td>{timestamp(item.updated_at)}</td><td>{item.message || receiptReason(item) || '—'}</td></tr>)}</tbody></table></div> : <EmptyState title="此服务暂无操作记录" />}</Panel>}
     {current && tab === 'settings' && <Panel className="service-settings-panel">
       {current.controls_only && <Notice tone="amber">当前会话可操作服务启停和日志。</Notice>}
       <div className="service-setting-row"><span className="service-setting-label">服务名称</span><strong className="service-setting-value">{current.name}</strong>
@@ -398,6 +460,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
       {!current.controls_only && current.driver === 'docker' && <div className="service-setting-row"><span className="service-setting-label">Docker 访问</span>
         <HostServiceAuthorization nodeId={target} session={session} onUnauthorized={onUnauthorized} scope="docker"
           disabled={busy} onAuthorized={() => { detail.reload(); refreshConsole() }} /></div>}
+      <ServiceBootSetting target={target} service={current} disabled={writeBlocked} onChanged={detail.reload} />
       {current.command && <details className="service-settings-command"><summary>启动命令</summary><pre className="command-block">{current.command}</pre></details>}
       <section className="service-advanced-management" role="group" aria-labelledby="service-advanced-title"><h3 id="service-advanced-title">高级管理</h3>
         <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />打开该节点终端</a>

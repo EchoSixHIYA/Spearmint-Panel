@@ -5,9 +5,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import time
 import unittest
+from unittest.mock import patch
 
-from spearmint import auth
-from spearmint.catalog import register
+from spearmint import auth, service_boot
+from spearmint.catalog import get_service, register
 from spearmint.control import Controller
 from spearmint.drivers import Observation
 from spearmint.peer.protocol import PeerError
@@ -61,6 +62,53 @@ class WorkspaceTest(unittest.TestCase):
         with self.assertRaises(PeerError) as caught:
             self.workspace.request(self.actor, 'edit', {**body, 'name': 'Another change'})
         self.assertEqual(caught.exception.code, 'CONFLICT')
+
+    def test_autostart_is_opt_in_and_enqueues_once_on_the_next_boot(self):
+        identifier = self.service.id
+        controller = self.workspace.controller
+        edit = {'service_id': identifier, 'version': 1, 'name': self.service.name, 'endpoint': None, 'autostart': True}
+        self.assertFalse(self.workspace.request(self.actor, 'detail', {'service_id': identifier})['autostart'])
+        with patch('spearmint.service_boot.generation', return_value='previous-boot'):
+            enabled = self.workspace.request(self.actor, 'edit', edit)
+            self.assertTrue(enabled['autostart'])
+            self.assertEqual(self.workspace.request(self.actor, 'edit', edit)['version'], 2)
+        with self.state.connect() as db:
+            self.assertEqual(get_service(db, identifier).runtime_spec(), self.service.runtime_spec())
+        self.assertTrue(controller.enqueue_autostart(identifier, 'previous-boot', 0, True))
+        self.assertIsNone(controller.claim('process'))
+        self.assertTrue(controller.enqueue_autostart(identifier, 'next-boot', 0, True))
+        controller.recover()
+        with patch('spearmint.service_boot.generation', return_value='next-boot'):
+            claimed = controller.claim('process')
+        self.assertIsNotNone(claimed)
+        operation, _ = claimed
+        self.assertEqual(operation['actor'], service_boot.BOOT_ACTOR)
+        with self.state.connect(write=True) as db:
+            controller.finish(db, operation, 'succeeded', None)
+        self.assertTrue(controller.enqueue_autostart(identifier, 'next-boot', 0, True))
+        self.assertIsNone(controller.claim('process'))
+        detail = self.workspace.request(self.actor, 'detail', {'service_id': identifier})
+        self.assertEqual([(item['action'], item['trigger']) for item in detail['operations']], [('start', 'boot')])
+        disabled = self.workspace.request(self.actor, 'edit', {**edit, 'version': 2, 'autostart': False})
+        self.assertFalse(disabled['autostart'])
+
+    def test_autostart_respects_a_stop_and_discards_a_receipt_from_an_old_boot(self):
+        controller = self.workspace.controller
+        identifier = self.service.id
+        self.workspace.request(self.actor, 'edit', {'service_id': identifier, 'version': 1,
+            'name': self.service.name, 'endpoint': None, 'autostart': True})
+        self.assertTrue(controller.enqueue_autostart(identifier, 'old-boot', 0, True))
+        with patch('spearmint.service_boot.generation', return_value='new-boot'):
+            self.assertIsNone(controller.claim('process'))
+        now = int(time.time())
+        with self.state.connect(write=True) as db:
+            controller.enqueue(db, identifier, 'stop', 'manual-stop', 'admin', 'local', now)
+            stop = db.execute("SELECT * FROM operation WHERE request_key='manual-stop'").fetchone()
+            controller.finish(db, stop, 'succeeded', None)
+        self.assertTrue(controller.enqueue_autostart(identifier, 'new-boot', now, True))
+        with self.state.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM operation WHERE actor=? AND status=?',
+                             (service_boot.BOOT_ACTOR, 'queued')).fetchone()[0], 0)
 
     def test_stopped_foreground_can_be_unregistered_from_panel(self):
         self.assertEqual(self.workspace.request(self.actor, 'remove', {'service_id': self.service.id, 'version': 1}), {'removed': True})

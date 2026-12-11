@@ -7,13 +7,14 @@ from threading import BoundedSemaphore, Event, Lock, Thread
 import time
 from uuid import uuid4
 
-from . import auth
+from . import auth, service_boot
 from .catalog import Service, get_service, list_services
 from .drivers import Driver, Observation, TRANSITIONAL
 from .host import HostError, HostTimeout
 from .peer.policy import dispatch_authorized
 from .peer.grove_service_admin import OPERATION_KEY, operation_origin
 from .peer.operation_policy import audit_execution, operation_result_reason
+from .platforms import boot_id
 from .state import State, audit
 from .service_metrics import ServiceMetrics
 
@@ -33,6 +34,8 @@ class ControlError(RuntimeError):
 
 def operation_data(row: sqlite3.Row, *, db: sqlite3.Connection | None = None) -> dict:
     data = {key: row[key] for key in ("id", "service_id", "action", "status", "message", "created_at", "updated_at")}
+    if row["actor"] == service_boot.BOOT_ACTOR:
+        data["trigger"] = "boot"
     if db is not None and row["status"] in {"failed", "uncertain"}:
         if reason := operation_result_reason(db, row, local=True):
             data["reason"] = reason
@@ -59,6 +62,9 @@ class Controller:
                 thread = Thread(target=worker, args=(driver,), name=f"{worker.__name__}-{driver}", daemon=True)
                 thread.start()
                 self.threads.append(thread)
+        boot_thread = Thread(target=self.autostart, name='service-autostart', daemon=True)
+        boot_thread.start()
+        self.threads.append(boot_thread)
         try:
             with self.service_metrics.running():
                 yield
@@ -74,11 +80,52 @@ class Controller:
             rows = db.execute("SELECT * FROM operation WHERE status IN ('queued','running')").fetchall()
             for row in rows:
                 if row["status"] == "queued":
+                    if row["actor"] == service_boot.BOOT_ACTOR:
+                        continue
                     self.finish(db, row, "failed", "Panel restarted before the operation was dispatched",
                                 reason="RESTART_BEFORE_DISPATCH")
                 else:
                     self.finish(db, row, "uncertain", "Panel restarted before the outcome was confirmed. Check the current service state",
                                 reason="PANEL_RESTARTED")
+
+    def autostart(self) -> None:
+        boot = service_boot.generation()
+        ready_by = time.monotonic() + 90
+        try:
+            pending = [service.id for service in list_services(self.state)
+                       if service.driver in self.drivers and service_boot.requested(service, boot)]
+            started_at = int(boot_id())
+            while pending and not self.stop_event.is_set():
+                try:
+                    pending = [identifier for identifier in pending
+                               if not self.enqueue_autostart(identifier, boot, started_at, time.monotonic() >= ready_by)]
+                except sqlite3.OperationalError:
+                    logger.debug('Waiting for the local operation queue before scheduling boot services', exc_info=True)
+                self.stop_event.wait(.75)
+        except Exception:
+            logger.exception('Could not schedule services for the current host boot')
+
+    def enqueue_autostart(self, service_id: str, boot: str, started_at: int, ready_timeout: bool) -> bool:
+        request = service_boot.key(service_id, boot)
+        with self.state.connect(write=True) as db:
+            service = get_service(db, service_id)
+            if service is None or not service_boot.requested(service, boot):
+                return True
+            if db.execute('SELECT 1 FROM operation WHERE actor=? AND request_key=?',
+                          (service_boot.BOOT_ACTOR, request)).fetchone():
+                return True
+            if db.execute("SELECT 1 FROM operation WHERE service_id=? AND action='stop' AND created_at>=? LIMIT 1",
+                          (service_id, started_at)).fetchone():
+                return True
+            if not ready_timeout:
+                observation = self.describe(service)['observation']
+                if observation['stale'] or observation['status'] in TRANSITIONAL:
+                    return False
+            try:
+                self.enqueue(db, service_id, 'start', request, service_boot.BOOT_ACTOR, 'local', int(time.time()))
+            except ControlError:
+                return False
+            return True
 
     @staticmethod
     def finish(db: sqlite3.Connection, operation: sqlite3.Row, status: str, message: str | None,
@@ -148,25 +195,29 @@ class Controller:
             operation = db.execute(query, (driver,)).fetchone()
             if operation is None:
                 return None
+            service = get_service(db, operation["service_id"])
             grove_operation = db.execute('SELECT * FROM grove_operation WHERE operation_id=?', (operation['id'],)).fetchone()
             if grove_operation:
                 current = auth.active_session(db, grove_operation['token_hash'], int(time.time()))
                 if current is None or current['role'] != 'node_admin' or current['id'] != grove_operation['account_id']:
                     self.finish(db, operation, 'failed', 'Grove authorization changed before dispatch', reason='POLICY_CHANGED')
                     return None
-            if operation['request_key'].startswith(('grove-admin:', 'grove-user-admin:')):
+            if operation['actor'] == service_boot.BOOT_ACTOR:
+                boot = service_boot.generation()
+                authorized = (service is not None and service_boot.requested(service, boot) and operation['action'] == 'start'
+                              and operation['request_key'] == service_boot.key(service.id, boot))
+            elif operation['request_key'].startswith(('grove-admin:', 'grove-user-admin:')):
                 from .peer.operation_policy import required_version
                 version = OPERATION_KEY.fullmatch(operation['request_key'])
                 local_id = db.execute('SELECT node_id FROM node').fetchone()[0]
-                service = get_service(db, operation['service_id'])
                 authorized = (version is not None and service is not None and service.version == int(version[1])
                               and required_version(db, service.id) == 1 and operation_origin(db, operation, local_id))
             else:
                 authorized = dispatch_authorized(db, operation)
             if not authorized:
-                self.finish(db, operation, "failed", "Remote authorization changed before dispatch", reason="POLICY_CHANGED")
+                message = '本轮开机自启已不适用。' if operation['actor'] == service_boot.BOOT_ACTOR else 'Remote authorization changed before dispatch'
+                self.finish(db, operation, "failed", message, reason="POLICY_CHANGED")
                 return None
-            service = get_service(db, operation["service_id"])
             self.finish(db, operation, "running", None)
             return operation, service
 

@@ -5,12 +5,13 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from .service_boot import BOOT_SETTINGS
 from .state import State, StateError, audit
 
 
 ACTIONS = ("start", "stop", "restart")
 MAX_SERVICES = 32
-DISPLAY_FIELDS = ("access_links", "service_groups")
+DISPLAY_FIELDS = ("access_links", "service_groups", *BOOT_SETTINGS)
 
 
 class RegistrationError(StateError):

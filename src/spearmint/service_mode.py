@@ -1,6 +1,7 @@
 """Change the catalog management mode without running a workload action."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 import time
 from typing import Literal
@@ -11,6 +12,7 @@ from .drivers import DockerDriver, SystemUnitDriver
 from .native_process import process_driver
 from .peer.grove_service_admin import GroveServiceAdmin
 from .peer.projection import publish
+from .service_boot import BOOT_SETTINGS
 from .state import State, StateError, audit
 from .windows_services import WindowsServiceDriver
 
@@ -76,8 +78,10 @@ def change_mode(state: State, service_id: str, mode: Literal["observe", "manage"
                 raise ModeChangeError(409, str(error)) from error
         if not update:
             return service
-        db.execute("UPDATE service SET managed=?, version=version+1 WHERE id=?", (int(managed), service_id))
+        spec = service.spec if managed else {key: value for key, value in service.spec.items() if key not in BOOT_SETTINGS}
+        db.execute("UPDATE service SET managed=?, spec=?, version=version+1 WHERE id=?",
+                   (int(managed), json.dumps(spec, sort_keys=True), service_id))
         publish(db, service_id)
         audit(db, actor.operation_actor if actor else "admin", actor.address if actor else "local",
               f"service.mode.{mode}", service_id)
-        return replace(service, managed=managed, version=service.version + 1)
+        return replace(service, managed=managed, spec=spec, version=service.version + 1)

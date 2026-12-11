@@ -8,6 +8,7 @@ from ..platforms import capabilities
 from ..service_details import update_service_details
 from ..service_removal import unregister
 from ..service_mode import change_mode, ModeChangeError
+from ..service_boot import BOOT_ACTOR
 from ..state import StateError
 from ..deployment_location import owns_code
 from .grove_service_admin import GroveServiceAdmin, require_member
@@ -52,6 +53,7 @@ class Details(Versioned):
     name: str = Field(min_length=1, max_length=80)
     endpoint: str | None = Field(default=None, max_length=180)
     access_links: list[AccessLink] | None = Field(default=None, max_length=8)
+    autostart: bool | None = None
 
 
 class Mode(Versioned):
@@ -106,7 +108,8 @@ class Workspace:
                         links = selection.access_links
                         update_service_details(self.state, selection.service_id, identity,
                             name=selection.name, endpoint=selection.endpoint, version=selection.version,
-                            access_links=[link.model_dump() for link in links] if links is not None else None)
+                            access_links=[link.model_dump() for link in links] if links is not None else None,
+                            autostart=selection.autostart)
                     elif action == 'remove':
                         unregister(self.state, selection.service_id, actor=identity, version=selection.version)
                         return {'removed': True}
@@ -131,8 +134,8 @@ class Workspace:
                 raise PeerError('NOT_FOUND', 'Service is no longer registered')
             operation_actor = actor.actor.operation_actor if isinstance(actor, LocalAdmin) else actor.operation_actor
             operations = [operation_data(row, db=db) for row in db.execute(
-                'SELECT * FROM operation WHERE service_id=? AND actor=? ORDER BY rowid DESC LIMIT 12',
-                (service_id, operation_actor))]
+                'SELECT * FROM operation WHERE service_id=? AND actor IN (?,?) ORDER BY rowid DESC LIMIT 12',
+                (service_id, operation_actor, BOOT_ACTOR))]
             protected = db.execute('SELECT 1 FROM service_protection WHERE service_id=?', (service_id,)).fetchone() is not None
             mapped = db.execute("SELECT 1 FROM frp_exposure WHERE service_id=? AND status IN ('starting','running','revoking')", (service_id,)).fetchone() is not None
         observation = self.controller.observe(service)
@@ -148,6 +151,7 @@ class Workspace:
                     'controls_only': True}
         return {**described, 'node_id': self.node_id, 'operations': operations, 'command': service.spec.get('command'),
                 'access_links': service.spec.get('access_links', []),
+                'autostart': service.spec.get('autostart') is True, 'can_set_autostart': service.managed,
                 'deployment': service.spec.get('deployment'), 'can_deploy': owns_code(service),
                 'resources': resources,
                 'can_edit_details': True, 'can_unregister': not protected and not mapped and (not foreground or stopped),
