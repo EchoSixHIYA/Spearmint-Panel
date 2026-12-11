@@ -4,6 +4,8 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import stat
+import subprocess
 from tempfile import TemporaryDirectory
 import time
 import sys
@@ -99,6 +101,37 @@ class DeploymentTest(unittest.TestCase):
     def service(self, identifier):
         with self.state.connect() as db:
             return get_service(db, identifier)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux package executable permissions')
+    def test_linux_package_starts_its_named_binary_without_chmod(self):
+        data = BytesIO()
+        with zipfile.ZipFile(data, 'w') as archive:
+            for name, content in {
+                'archive/bin folder/frps': '#!/bin/sh\ntest "$1" = "-c" && test -r "$2" && printf "started"',
+                'archive/bin folder/frps.toml': 'bindPort = 7000',
+                'archive/bin folder/unused': '#!/bin/sh\nexit 1',
+            }.items():
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 0
+                entry.external_attr = 0o100666 << 16
+                archive.writestr(entry, content)
+        apply = self.driver.apply
+
+        def start(service, action, before):
+            if action == 'start':
+                result = subprocess.run(service.spec['argv'], cwd=service.spec['cwd'], capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                self.assertEqual(result.stdout, b'started')
+            apply(service, action, before)
+
+        command = 'cd "bin folder" && MODE=fixture exec ./frps -c frps.toml'
+        with patch.object(self.driver, 'apply', side_effect=start):
+            result = self.launch(self.begin(command=command, data=data.getvalue()))
+        self.assertEqual(result['status'], 'succeeded', result)
+        cwd = Path(self.service(result['service_id']).spec['cwd']) / 'bin folder'
+        self.assertEqual(stat.S_IMODE((cwd / 'frps').stat().st_mode), 0o766)
+        for name in ('frps.toml', 'unused'):
+            self.assertEqual(stat.S_IMODE((cwd / name).stat().st_mode), 0o666)
 
     def test_package_update_rollback_retention_and_data(self):
         first = self.launch(self.begin())

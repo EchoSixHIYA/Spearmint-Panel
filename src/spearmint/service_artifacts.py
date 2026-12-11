@@ -14,6 +14,10 @@ from .state import StateError
 MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_EXPANDED = 4 * MAX_UPLOAD
 MAX_FILES = 100_000
+SHELL_TOKENS = re.compile(
+    r"""[ \t\r]+|\#[^\n]*|(?P<end>&&|[;\n])|(?P<word>(?:[^\s;&|<>()'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)|(?P<other>\S)"""
+)
+ASSIGNMENT = re.compile(r'[A-Za-z_]\w*=')
 
 
 def unpack(archive: Path, destination: Path, filename: str) -> Path:
@@ -69,6 +73,63 @@ def unpack(archive: Path, destination: Path, filename: str) -> Path:
     if not entries:
         raise StateError('服务包为空。')
     return entries[0] if len(entries) == 1 and entries[0].is_dir() else destination
+
+
+def startup_commands(command: str):
+    """Read literal command lists and stop at shell constructs we cannot resolve."""
+    words = []
+    for token in SHELL_TOKENS.finditer(command.replace('\r\n', '\n').replace('\\\n', '')):
+        if token.group('word'):
+            words.append(token.group())
+        elif token.group('end'):
+            if words:
+                yield words
+                words = []
+        elif token.group('other'):
+            break
+    if words:
+        yield words
+
+
+def ensure_package_executables(release: Path, command: str) -> None:
+    """Grant owner execute access to literal startup targets inside this release."""
+    release = release.resolve(strict=True)
+    cwd = release
+    for statement in startup_commands(command):
+        words = iter(statement)
+        program = next(words, '')
+        while ASSIGNMENT.match(program):
+            program = next(words, '')
+        if program == 'cd':
+            path = next(words, '')
+        else:
+            if program == 'exec':
+                program = next(words, '')
+            if '/' not in program:
+                continue
+            path = program
+        # Do not expand shell variables, patterns or command substitutions.
+        if not path or any(character in path for character in '$`*?[]~'):
+            if program == 'cd':
+                return
+            continue
+        try:
+            [literal] = shlex.split(path)
+            candidate = cwd / literal
+            resolved = candidate.resolve(strict=True)
+            inside = resolved.is_relative_to(release) and resolved == Path(os.path.abspath(candidate))
+        except (OSError, RuntimeError, ValueError):
+            if program == 'cd':
+                return
+            continue
+        if program == 'cd':
+            if not inside or not resolved.is_dir():
+                return
+            cwd = resolved
+        elif inside:
+            mode = resolved.stat().st_mode
+            if stat.S_ISREG(mode) and not mode & stat.S_IXUSR:
+                resolved.chmod(stat.S_IMODE(mode) | stat.S_IXUSR)
 
 
 def docker_invocation(command: str, *, image_override=None) -> tuple[list[str], str]:

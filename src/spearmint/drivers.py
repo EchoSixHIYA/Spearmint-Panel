@@ -12,10 +12,10 @@ from .catalog import ACTIONS, Service, register
 from .host import Capture, HostError, HostTimeout, capture, local_docker_command
 from .state import State, StateError
 from .systemd_compat import literal_arguments
-from . import host_service_access
+from . import host_service_access, workload_log
+from .workload_log import LOG_LIMIT
 
 
-LOG_LIMIT = 256 * 1024
 CONTAINER_ID = re.compile(r"[0-9a-f]{64}")
 CONTAINER_REFERENCE = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}"
 CONTAINER_LIST_LIMIT = 100
@@ -67,6 +67,9 @@ class ProcessDriver:
         "LoadState,ActiveState,MainPID,ControlGroup,InvocationID,Result,Description,Transient,"
         "ActiveEnterTimestampMonotonic,ExecMainStartTimestampMonotonic"
     )
+
+    def __init__(self, state: State | None = None):
+        self.state = state
 
     @staticmethod
     def description(service: Service) -> str:
@@ -154,6 +157,13 @@ class ProcessDriver:
             raise HostError("Registered executable is missing")
         if not Path(service.spec["cwd"]).is_dir():
             raise HostError("Registered working directory is missing")
+        if self.state is not None:
+            path = workload_log.path_for(self.state.directory, service.id)
+            if path.is_file() or not self.journal_readable():
+                launcher = [sys.executable, '--internal-workload-log'] if getattr(sys, 'frozen', False) else [
+                    sys.executable, '-m', 'spearmint.workload_log',
+                ]
+                argv = [*launcher, str(self.state.directory), service.id, *argv]
         result = capture([
             "/usr/bin/systemd-run", "--user", "--no-ask-password", f"--unit={service.target}",
             f"--description={self.description(service)}", "--service-type=exec",
@@ -173,8 +183,24 @@ class ProcessDriver:
         if action != "stop":
             self.start(service)
 
+    @staticmethod
+    def journal_readable() -> bool:
+        try:
+            result = capture(['/usr/bin/journalctl', '--user', '--quiet', '--no-pager', '-n', '0'], timeout=3, limit=4096)
+            return result.code == 0
+        except HostError:
+            return False
+
     def logs(self, service: Service, tail: int) -> LogSnapshot:
         self.unit(service)
+        if self.state is not None:
+            path = workload_log.path_for(self.state.directory, service.id)
+            try:
+                data, truncated = workload_log.tail(path)
+            except FileNotFoundError:
+                pass
+            else:
+                return format_log_snapshot(Capture(0, data, b'', truncated), tail, 'Cannot read the workload log')
         return log_snapshot([
             "/usr/bin/journalctl", "--user", "--user-unit", service.target, "--no-pager",
             "-o", "short-iso-precise", "-n", str(tail),

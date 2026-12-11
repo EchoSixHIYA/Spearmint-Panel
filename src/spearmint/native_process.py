@@ -55,7 +55,7 @@ class RegisteredProcessDriver:
 
 
 def process_driver(state: State) -> Driver:
-    workload = ProcessDriver() if systemd_available() else NativeProcessDriver(state)
+    workload = ProcessDriver(state) if systemd_available() else NativeProcessDriver(state)
     return RegisteredProcessDriver(workload, state)
 
 

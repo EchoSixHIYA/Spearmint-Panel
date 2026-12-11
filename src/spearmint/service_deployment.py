@@ -27,7 +27,7 @@ from .peer.grove_service_admin import GroveServiceAdmin
 from .peer.projection import publish
 from .peer.protocol import PeerError, parse_b64
 from .peer.service_setup import LocalAdmin, acting_as
-from .service_artifacts import MAX_UPLOAD, docker_arguments, docker_invocation, unpack
+from .service_artifacts import MAX_UPLOAD, docker_arguments, docker_invocation, ensure_package_executables, unpack
 from .service_command import command_spec
 from .deployment_options import options as deployment_options
 from . import deployment_runtime
@@ -504,6 +504,8 @@ class ServiceDeployments:
                     # External programs remain in their own directories; only managed releases get data links.
                     if Path(cwd).is_relative_to(app_dir / 'releases'):
                         deployment_runtime.data_directories(Path(cwd), app_dir, settings['data_paths'])
+                    if sys.platform == 'linux' and job['kind'] == 'package':
+                        ensure_package_executables(Path(cwd), job['command'])
                     fresh = not before or job['kind'] == 'package' or cwd != before.spec.get('cwd')
                     environment = deployment_runtime.prepare(self, job, Path(cwd), app_dir, settings, fresh=fresh)
                     spec = command_spec(job['command'], cwd, before.spec['stop_timeout'] if before else 8, None, state=self.state,
