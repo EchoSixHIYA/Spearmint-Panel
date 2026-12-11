@@ -1,5 +1,7 @@
 """Workspace metadata and lifecycle regression checks using isolated node state."""
+import os
 from pathlib import Path
+import stat
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ from spearmint import auth, service_boot
 from spearmint.catalog import get_service, register
 from spearmint.control import Controller
 from spearmint.drivers import Observation
-from spearmint.peer.protocol import PeerError
+from spearmint.peer.protocol import PeerError, ProtocolError, WORKSPACE_CONFIG_METHOD, encode
 from spearmint.peer.service_setup import LocalAdmin
 from spearmint.peer.workspace import Workspace
 from spearmint.state import State
@@ -109,6 +111,55 @@ class WorkspaceTest(unittest.TestCase):
         with self.state.connect() as db:
             self.assertEqual(db.execute('SELECT count(*) FROM operation WHERE actor=? AND status=?',
                              (service_boot.BOOT_ACTOR, 'queued')).fetchone()[0], 0)
+
+    def test_service_config_round_trip_preserves_bom_and_crlf_and_rejects_stale_content(self):
+        path = self.root / 'frps.toml'
+        path.write_bytes(b'\xef\xbb\xbfport = 7000\r\nname = "fixture"\r\n')
+        if os.name != 'nt':
+            path.chmod(0o640)
+        target = {'service_id': self.service.id}
+        binding = self.workspace.request(self.actor, 'edit', {**target, 'name': self.service.name, 'version': 1,
+            'config_path': './frps.toml'})
+        self.assertEqual(binding['config_path'], './frps.toml')
+        opened = self.workspace.request(self.actor, 'config-read', target)
+        self.assertEqual(Path(opened['path']), path)
+        self.assertEqual(opened['content'], 'port = 7000\r\nname = "fixture"\r\n')
+        body = {**target, 'version': opened['version'], 'revision': opened['revision'],
+                'content': 'port = 7001\nname = "fixture"\n'}
+        saved = self.workspace.request(self.actor, 'config-save', body)
+        self.assertNotEqual(saved['revision'], opened['revision'])
+        self.assertEqual(path.read_bytes(), b'\xef\xbb\xbfport = 7001\r\nname = "fixture"\r\n')
+        if os.name != 'nt':
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        with self.assertRaises(PeerError) as stale:
+            self.workspace.request(self.actor, 'config-save', body)
+        self.assertEqual(stale.exception.code, 'CONFIG_CHANGED')
+        with self.state.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE event='service.config.saved'").fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT count(*) FROM operation').fetchone()[0], 0)
+
+    def test_config_binding_uses_only_the_declared_file_and_rejects_binary_content(self):
+        path = self.root / 'bad.conf'
+        path.write_bytes(b'\x00binary')
+        target = {'service_id': self.service.id}
+        with self.assertRaises(PeerError):
+            self.workspace.request(self.actor, 'config-read', {**target, 'path': str(path)})
+        binding = self.workspace.request(self.actor, 'edit', {**target, 'name': self.service.name,
+            'version': 1, 'config_path': str(path)})
+        with self.assertRaises(PeerError) as invalid:
+            self.workspace.request(self.actor, 'config-read', target)
+        self.assertEqual(invalid.exception.code, 'FILE_UNAVAILABLE')
+        result = self.workspace.request(self.actor, 'edit', {**target, 'name': self.service.name,
+            'version': binding['version'], 'config_path': ''})
+        self.assertIsNone(result['config_path'])
+        self.assertEqual(path.read_bytes(), b'\x00binary')
+
+    def test_full_config_request_uses_a_separate_bounded_mesh_method(self):
+        request = {'type': 'request', 'id': 'a' * 32, 'method': WORKSPACE_CONFIG_METHOD,
+                   'params': {'action': 'config-save', 'body': {'content': '\\' * (64 * 1024)}}}
+        self.assertGreater(len(encode(request)), 128 * 1024)
+        with self.assertRaises(ProtocolError):
+            encode({**request, 'method': Workspace.method})
 
     def test_stopped_foreground_can_be_unregistered_from_panel(self):
         self.assertEqual(self.workspace.request(self.actor, 'remove', {'service_id': self.service.id, 'version': 1}), {'removed': True})

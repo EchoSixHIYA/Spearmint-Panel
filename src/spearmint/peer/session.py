@@ -9,7 +9,8 @@ import time
 from .directory import CATALOG_HEALTH_METHOD, GROVE_CATALOG_METHOD
 from .path_selection import Latency
 from .protocol import (
-    CATALOG, DEADLINE, FRAME, IN_FLIGHT, RELAY_CONTROL, RELAY_FRAMES, RELAY_STREAM, ROUTE_FRAMES,
+    CATALOG, CONFIG_REQUEST, DEADLINE, FRAME, IN_FLIGHT, RELAY_CONTROL, RELAY_FRAMES, RELAY_STREAM, ROUTE_FRAMES,
+    WORKSPACE_CONFIG_METHOD,
     PeerError, ProtocolError, encode, receive,
 )
 
@@ -31,6 +32,7 @@ BOUNDED_REPLIES = {
     "grove.deploy.v1": 128 * 1024,
     "grove.deploy.v2": 384 * 1024,
     "grove.deploy.upload": 64 * 1024,
+    WORKSPACE_CONFIG_METHOD: CONFIG_REQUEST,
     "grove.seed.catalog": CATALOG, "grove.seed.catalog.v2": CATALOG, "grove.seed.catalog.v3": CATALOG,
 }
 RELAY_QUEUE_CIRCUITS = 128
@@ -243,7 +245,7 @@ class Session:
         try:
             self.send({"type": "request", "id": request_id, "method": method, "params": params})
             bulk_update = method == 'grove.deploy.upload' or method == "grove.update.v1" and params.get("action") == "chunk"
-            timeout = 10 if bulk_update else 5 if method == "service.logs" else DEADLINE
+            timeout = 10 if bulk_update or method == WORKSPACE_CONFIG_METHOD else 5 if method == "service.logs" else DEADLINE
             if self.latency.fresh(self.loop.time()):
                 # The responder's handler keeps its own DEADLINE. Leave a
                 # bounded allowance for the already measured network round trip.

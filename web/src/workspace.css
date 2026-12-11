@@ -88,6 +88,12 @@ button.service-action-receipt { border: 0; padding: 0; background: none; color: 
 .service-boot-label input:checked { border-color: var(--green); background: var(--green); }
 .service-boot-label input:checked::before { transform: translateX(14px); }
 .service-boot-label input:disabled { opacity: .55; cursor: default; }
+.console-modal.service-config-modal { width: min(800px, calc(100vw - 28px)); }
+.service-config-path { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 10px; }
+.service-config-content > span { overflow-wrap: anywhere; }
+.service-config-content textarea { min-height: min(40vh, 330px); padding: 12px; font: 13px/1.6 Consolas, 'Liberation Mono', monospace; tab-size: 4; resize: vertical; }
+.service-config-actions { justify-content: flex-end; }
+@media (max-width: 480px) { .service-config-path { grid-template-columns: minmax(0,1fr); } .service-config-path .btn { justify-self: end; } }
 .service-runtime-state { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; font-size: 12px; }
 .service-runtime-state strong { margin-left: 6px; font-family: Consolas, monospace; }
 .service-runtime-time { margin-left: auto; }

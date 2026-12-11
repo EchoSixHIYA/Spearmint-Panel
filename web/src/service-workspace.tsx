@@ -7,6 +7,7 @@ import { FrpMappings } from './frp-mappings'
 import { GroveServiceSetup } from './remote-service-setup'
 import { ServiceDeployment, deployedBySpearmint } from './service-deployment'
 import { ServiceAccessLinks, type AccessLink } from './service-access-links'
+import { ServiceConfigEditor, type ConfigBinding } from './service-config'
 import { HostServiceAuthorization } from './host-service-authorization'
 import { ServiceGroupActions, ServiceGroupEditor, type GroveGroups, type GroupTarget, type ServiceGroup } from './service-groups'
 import { allowNavigation } from './navigation-guard'
@@ -19,7 +20,7 @@ type ServiceResources = { pid: number | null; sampled_at: number | null; valid_u
   cpu_percent: number | null; memory_bytes: number | null; uptime_seconds: number | null;
   gpu: { utilization_percent: number | null; memory_used_bytes: number | null; valid_until?: number | null } }
 type Receipt = { id?: string; action: string; status: string; updated_at?: number; message?: string | null; reason?: string; trigger?: string }
-type Detail = Service & { command?: string; managed: boolean; can_edit_details: boolean; can_unregister: boolean; can_deploy?: boolean;
+type Detail = Service & ConfigBinding & { command?: string; managed: boolean; can_edit_details: boolean; can_unregister: boolean; can_deploy?: boolean;
   autostart?: boolean; can_set_autostart?: boolean;
   access_links?: AccessLink[]; controls_only?: boolean;
   deployment?: { source?: string; kind?: string; directory?: string };
@@ -236,6 +237,7 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
   const flow = useServiceOperation(path, session, version, refreshConsole)
   const [confirmRemoval, setConfirmRemoval] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [configBinding, setConfigBinding] = useState<ConfigBinding>()
   const availableAction = status === 'running' ? 'stop' : status === 'stopped' || status === 'failed' ? 'start' : undefined
   const primary = availableAction ?? 'start'
   const actionBlock = flow.tracking || blocked ? '操作执行中，等待回执' : readOnly ? '当前会话尚未授权远程服务操作' : stale ? '状态待确认' : undefined
@@ -257,24 +259,32 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
       detailsHref={detailsHref} writeBlocked={!!(flow.tracking || blocked || readOnly || controlsOnly)}
       canRestart={!actionBlock && !!availableAction && allowed.includes('restart')}
       onClose={() => setDrawerOpen(false)} onRemove={() => { setDrawerOpen(false); setConfirmRemoval(true) }}
+      onConfig={binding => { setDrawerOpen(false); setConfigBinding(binding) }}
       onRestart={() => {
         if (confirm(`重启 ${name}？操作由所属节点执行。`)) { setDrawerOpen(false); void flow.submit('restart') }
       }} />}
     {confirmRemoval && <ServiceRowRemoval target={target} serviceId={serviceId} name={name} nodeName={nodeName}
       onClose={() => setConfirmRemoval(false)} />}
+    {configBinding && <Modal className="service-config-modal" title={`${name} · 配置文件`}
+      onClose={() => { if (allowNavigation()) setConfigBinding(undefined) }}>
+      <ServiceConfigEditor target={target} service={configBinding} onChanged={refreshConsole} />
+    </Modal>}
   </div>
 }
 
-function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, writeBlocked, canRestart, onClose, onRemove, onRestart }: {
+function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, writeBlocked, canRestart, onClose, onRemove, onRestart, onConfig }: {
   target: string; serviceId: string; name: string; nodeName: string; detailsHref: string; writeBlocked: boolean; canRestart: boolean;
-  onClose: () => void; onRemove: () => void; onRestart: () => void
+  onClose: () => void; onRemove: () => void; onRestart: () => void; onConfig: (service: ConfigBinding) => void
 }) {
   const { session, onUnauthorized } = useConsole()
   const detail = useWorkspace<Detail>(target, session, 'detail', { service_id: serviceId }, onUnauthorized)
+  const service = detail.data
   return <Modal title={name} className="service-action-drawer" onClose={onClose} closeLabel="关闭服务抽屉">
     <p className="muted service-drawer-node">{nodeName}</p>
     <div className="service-drawer-actions">
       <a href={detailsHref} onClick={onClose}><Icon name="info" size={17} />服务详情<Icon name="chevron-right" size={15} /></a>
+      {service && service.config_path !== undefined && <button type="button" disabled={writeBlocked}
+        onClick={() => onConfig(service)}><Icon name="file-text" size={17} />{service.config_path ? '编辑配置文件' : '设置配置文件'}</button>}
       <button type="button" disabled={!canRestart} onClick={onRestart}><Icon name="refresh" size={17} />重启服务</button>
     </div>
     {detail.error ? <Notice tone="amber">{detail.error}</Notice> : !detail.data ? <Loading /> :
@@ -409,7 +419,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
       <button className="btn btn-secondary" onClick={detail.reload}>核对状态</button>
     </PageHeading>
     {detail.error && <Notice tone="amber">{detail.error}</Notice>}{error && <Notice tone="amber">{error}</Notice>}
-    <Tabs label="服务工作区" current={tab} onChange={next => { if (allowNavigation()) setTab(next) }} items={[{ id: 'overview', label: '概览' }, { id: 'links', label: '访问链接' }, { id: 'logs', label: '日志' }, { id: 'history', label: '操作记录' }, { id: 'settings', label: '管理设置' }, ...(canUpdateCode ? [{ id: 'update', label: '代码与更新' }] : [])]} />
+    <Tabs label="服务工作区" current={tab} onChange={next => { if (allowNavigation()) setTab(next) }} items={[{ id: 'overview', label: '概览' }, { id: 'links', label: '访问链接' }, { id: 'logs', label: '日志' }, { id: 'history', label: '操作记录' }, ...(current?.config_path !== undefined ? [{ id: 'config', label: '配置文件' }] : []), { id: 'settings', label: '管理设置' }, ...(canUpdateCode ? [{ id: 'update', label: '代码与更新' }] : [])]} />
     {!current && !detail.error && <Loading />}
     {current && tab === 'overview' && <div className="stack service-overview">
       {targetMissing && <Panel title={current.driver === 'docker' ? '已登记的容器已不存在' : '已登记的运行目标已不存在'}
@@ -436,6 +446,9 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
       </div>
     </div>}
     {current && tab === 'logs' && <ServiceLogs path={path} serviceId={id} onUnauthorized={onUnauthorized} remote={!local} active={!unavailable && current.logs_available !== false} />}
+    {current && tab === 'config' && current.config_path !== undefined && <Panel className="service-config-panel">
+      <ServiceConfigEditor key={id} target={target} service={current} disabled={writeBlocked} onChanged={detail.reload} />
+    </Panel>}
     {current?.controls_only && tab === 'links' && <Notice tone="amber">当前会话可操作服务启停和日志。</Notice>}
     {current && !current.controls_only && tab === 'links' && <ServiceAccessLinks links={current.access_links} version={current.version ?? 1}
       canEdit={current.can_edit_details && !writeBlocked}

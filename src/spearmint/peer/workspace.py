@@ -1,7 +1,7 @@
 """Read and edit a Grove node's service workspace using its current login identity."""
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator
 
-from .. import grove_authorization
+from .. import grove_authorization, service_config_file
 from ..catalog import get_service
 from ..control import ControlError, operation_data
 from ..platforms import capabilities
@@ -9,11 +9,14 @@ from ..service_details import update_service_details
 from ..service_removal import unregister
 from ..service_mode import change_mode, ModeChangeError
 from ..service_boot import BOOT_ACTOR
-from ..state import StateError
+from ..state import StateError, audit
 from ..deployment_location import owns_code
 from .grove_service_admin import GroveServiceAdmin, require_member
 from .service_setup import LocalAdmin
-from .protocol import PeerError
+from .protocol import PeerError, WORKSPACE_CONFIG_METHOD
+
+
+CONFIG_ACTIONS = frozenset({'config-read', 'config-save'})
 
 
 class Target(BaseModel):
@@ -54,6 +57,12 @@ class Details(Versioned):
     endpoint: str | None = Field(default=None, max_length=180)
     access_links: list[AccessLink] | None = Field(default=None, max_length=8)
     autostart: bool | None = None
+    config_path: str | None = Field(default=None, max_length=1024)
+
+
+class ConfigSave(Versioned):
+    revision: str = Field(pattern=r'^[a-f0-9]{64}$')
+    content: str = Field(max_length=service_config_file.TEXT_LIMIT)
 
 
 class Mode(Versioned):
@@ -63,17 +72,20 @@ class Mode(Versioned):
 class Workspace:
     method = 'grove.workspace.v1'
     runtime_method = 'grove.workspace.runtime.v1'
+    config_method = WORKSPACE_CONFIG_METHOD
 
     def __init__(self, state, node_id, controller, metrics, docker_socket, groups=None):
         self.state, self.node_id, self.controller = state, node_id, controller
         self.metrics, self.docker_socket = metrics, docker_socket
         self.groups = groups
 
-    def dispatch(self, pair, params, scope='services'):
+    def dispatch(self, pair, params, scope='services', *, config=False):
         if params.keys() != {'identity', 'action', 'body'} or not isinstance(params['action'], str):
             raise PeerError('INVALID_REQUEST', 'Invalid workspace request')
         if scope == grove_authorization.SERVICE_CONTROL and params['action'] not in grove_authorization.SERVICE_WORKSPACE:
             raise PeerError('INVALID_REQUEST', 'Invalid service session request')
+        if config != (params['action'] in CONFIG_ACTIONS):
+            raise PeerError('INVALID_REQUEST', 'Invalid configuration request')
         if params['action'] == 'host':
             with self.state.connect(read_only=True) as db:
                 require_member(db, self.node_id, pair)
@@ -97,6 +109,8 @@ class Workspace:
                 return self.host(body)
             if action == 'detail':
                 return self.detail(actor, Target.model_validate(body).service_id)
+            if action in CONFIG_ACTIONS:
+                return self.config(actor, action, body)
             if action in {'group-save', 'group-delete', 'group-run'} and self.groups is not None:
                 return self.groups.request(actor, action, body)
             if action in {'edit', 'remove', 'mode'}:
@@ -109,7 +123,7 @@ class Workspace:
                         update_service_details(self.state, selection.service_id, identity,
                             name=selection.name, endpoint=selection.endpoint, version=selection.version,
                             access_links=[link.model_dump() for link in links] if links is not None else None,
-                            autostart=selection.autostart)
+                            autostart=selection.autostart, config_path=selection.config_path)
                     elif action == 'remove':
                         unregister(self.state, selection.service_id, actor=identity, version=selection.version)
                         return {'removed': True}
@@ -125,6 +139,28 @@ class Workspace:
         except StateError as error:
             raise PeerError('CONFLICT', str(error)) from error
         raise PeerError('INVALID_REQUEST', 'Unknown workspace action')
+
+    def config(self, actor, action, body):
+        selection = (ConfigSave if action == 'config-save' else Target).model_validate(body)
+        try:
+            with self.state.lock('maintenance.lock', exclusive_now=True):
+                with self.state.connect(write=action == 'config-save', read_only=action == 'config-read') as db:
+                    actor.require(db)
+                    service = get_service(db, selection.service_id)
+                    if service is None:
+                        raise PeerError('NOT_FOUND', '服务已取消登记。')
+                    if action == 'config-read':
+                        return service_config_file.read(service)
+                    if service.version != selection.version:
+                        raise PeerError('CONFIG_CHANGED', '服务配置已变化，请重新打开文件。')
+                    result = service_config_file.save(service, selection.revision, selection.content)
+                    identity = actor.actor if isinstance(actor, LocalAdmin) else actor
+                    audit(db, identity.operation_actor, identity.address, 'service.config.saved', service.id)
+                    return result
+        except FileNotFoundError as error:
+            raise PeerError('FILE_UNAVAILABLE', '目标节点没有找到该配置文件。') from error
+        except OSError as error:
+            raise PeerError('FILE_UNAVAILABLE', '目标节点无法读写该文件，请检查权限或文件占用。') from error
 
     def detail(self, actor, service_id):
         with self.state.connect(read_only=True) as db:
@@ -151,6 +187,7 @@ class Workspace:
                     'controls_only': True}
         return {**described, 'node_id': self.node_id, 'operations': operations, 'command': service.spec.get('command'),
                 'access_links': service.spec.get('access_links', []),
+                'config_path': service.spec.get('config_path'),
                 'autostart': service.spec.get('autostart') is True, 'can_set_autostart': service.managed,
                 'deployment': service.spec.get('deployment'), 'can_deploy': owns_code(service),
                 'resources': resources,

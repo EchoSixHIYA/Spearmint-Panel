@@ -31,13 +31,13 @@ from .peer.approval_format import ENVELOPE_LIMIT
 from .peer import evidence, evidence_exchange, frp_access, grove_service_admin, quarantine, service_setup
 from .peer.operations import change_service_access, service_access
 from .frp_runtime import MAX_TTL, list_exposures
-from .peer.protocol import PeerError, decode_json, parse_b64, wire_b64
+from .peer.protocol import CONFIG_REQUEST, REQUEST, PeerError, decode_json, parse_b64, wire_b64
 from .peer.services import PeerServices, parse_logs
 from .service_details import update_service_details
 from .service_mode import ModeChangeError, change_mode
 from .service_removal import unregister
 from .terminal_service import TerminalService
-from .peer.workspace import Workspace
+from .peer.workspace import CONFIG_ACTIONS, Workspace
 from .service_groups import ServiceGroups
 from . import grove_service_groups, grove_group_runs
 from .service_deployment import BULK_CHUNK, ServiceDeployments
@@ -556,6 +556,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             "DENIED": 403, "CONFLICT": 409, "DIRECTORY_CHANGED": 409, "EXPIRED": 410, "SESSION_REQUIRED": 401,
             "HOST_PERMISSION": 409, "SERVICE_STOPPED": 409, "SERVICE_LOG": 409, "SERVICE_COMMAND": 400,
             "HOST_SERVICE_ACCESS": 409,
+            "CONFIG_CHANGED": 409,
             "DOCKER_MISSING": 409, "DOCKER_UNAVAILABLE": 409, "DOCKER_PERMISSION": 409,
             "SERVICE_DISCOVERY": 409,
             "DEPLOY_FAILED": 409,
@@ -949,12 +950,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                                  'body': {'job': identifier, 'offset': offset, 'data': wire_b64(bytes(data)), 'sha256': digest}}, diagnostic=True)
 
     @app.post('/api/v1/peers/{target}/workspace/{action}')
-    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'mode', 'group-save', 'group-delete', 'group-run'],
-                                body: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
+    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save'],
+                                request: Request, actor: auth.Actor = Depends(require_admin_write)):
+        config_action = action in CONFIG_ACTIONS
+        body = await read_grove_body(request, CONFIG_REQUEST if config_action else REQUEST)
         if target in ('local', node_id):
             return await remote.work(workspace.request, service_setup.LocalAdmin(actor), action, body)
         pair = remote.pair_for(target)
-        method = workspace.method
+        method = workspace.config_method if config_action else workspace.method
         try:
             # Read-only host observations are verified against membership on the target.
             if action == 'host':

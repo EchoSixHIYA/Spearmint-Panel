@@ -557,6 +557,8 @@ class PeerServices:
             return await self.work(self.terminals.dispatch, pair, params, rpc=True)
         if self.workspace is not None and method == self.workspace.method:
             return await self.work(self.workspace.dispatch, pair, params, rpc=True)
+        if self.workspace is not None and method == self.workspace.config_method:
+            return await self.work(partial(self.workspace.dispatch, config=True), pair, params, rpc=True)
         if self.workspace is not None and method == self.workspace.runtime_method:
             return await self.work(self.workspace.dispatch, pair, params, grove_authorization.SERVICE_CONTROL, rpc=True)
         if self.service_deployments is not None and method in self.service_deployments.methods:

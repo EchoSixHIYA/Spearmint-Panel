@@ -13,6 +13,8 @@ FRAME = 512 * 1024
 REQUEST = 16 * 1024
 DEPLOY_REQUEST = 64 * 1024
 DEPLOY_UPLOAD = 384 * 1024
+WORKSPACE_CONFIG_METHOD = 'grove.workspace.config.v1'
+CONFIG_REQUEST = 144 * 1024
 CATALOG = 64 * 1024
 CONTROL = 16 * 1024
 RELAY_FRAME = 32 * 1024
@@ -102,7 +104,13 @@ def validate_frame(frame: dict, size: int, *, mesh: bool = False, relay: bool = 
         case "ping" | "pong":
             valid = frame.keys() == {"type", "nonce"} and matches(RANDOM_ID, frame["nonce"])
         case "request":
-            limit = DEPLOY_UPLOAD if frame.get('method') in {'grove.deploy.upload', 'grove.voters.v1'} else DEPLOY_REQUEST if frame.get('method') == 'grove.deploy.v2' else REQUEST
+            method = frame.get('method')
+            if method in {'grove.deploy.upload', 'grove.voters.v1'}:
+                limit = DEPLOY_UPLOAD
+            elif method == 'grove.deploy.v2':
+                limit = DEPLOY_REQUEST
+            else:
+                limit = CONFIG_REQUEST if method == WORKSPACE_CONFIG_METHOD else REQUEST
             valid = (frame.keys() == {"type", "id", "method", "params"} and size <= limit
                      and matches(RANDOM_ID, frame["id"]) and matches(METHOD, frame["method"])
                      and isinstance(frame["params"], dict))

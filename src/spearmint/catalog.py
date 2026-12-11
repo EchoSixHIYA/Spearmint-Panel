@@ -11,7 +11,7 @@ from .state import State, StateError, audit
 
 ACTIONS = ("start", "stop", "restart")
 MAX_SERVICES = 32
-DISPLAY_FIELDS = ("access_links", "service_groups", *BOOT_SETTINGS)
+DISPLAY_FIELDS = ("access_links", "service_groups", "config_path", *BOOT_SETTINGS)
 
 
 class RegistrationError(StateError):
