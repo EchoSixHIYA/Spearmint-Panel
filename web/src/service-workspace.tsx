@@ -8,7 +8,7 @@ import { GroveServiceSetup } from './remote-service-setup'
 import { ServiceDeployment, deployedBySpearmint } from './service-deployment'
 import { ServiceAccessLinks, type AccessLink } from './service-access-links'
 import { HostServiceAuthorization } from './host-service-authorization'
-import { ServiceGroupActions, ServiceGroupEditor, type GroupTarget, type ServiceGroup } from './service-groups'
+import { ServiceGroupActions, ServiceGroupEditor, type GroveGroups, type GroupTarget, type ServiceGroup } from './service-groups'
 import { allowNavigation } from './navigation-guard'
 import { type Service, actions as actionNames, serviceDriver } from './services'
 import { groveServiceRegistrationHref, localServiceHref, remoteServiceHref } from './grove-navigation'
@@ -73,9 +73,10 @@ export function ServiceWorkspace({ section, segments }: { section?: string; segm
 }
 
 export function ServiceList({ initialNode, embedded = false }: { initialNode?: string; embedded?: boolean }) {
-  const { services, listedNodes, local, localName, onUnauthorized } = useConsole()
+  const { services, listedNodes, local, localName, grove, onUnauthorized } = useConsole()
   const { entries, error, directories } = useRemoteCatalog()
   const localGroups = usePoll<ServiceGroup[]>('/services/groups', onUnauthorized)
+  const sharedGroups = usePoll<GroveGroups>(grove.data?.configured ? '/grove/service-groups' : null, onUnauthorized)
   const now = useRemoteObservationTime(entries.map(entry => entry.service.observation)) / 1000
   const query = new URLSearchParams(location.hash.split('?')[1])
   const [search, setSearch] = useState(query.get('q') || '')
@@ -100,17 +101,24 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
   ].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.node.localeCompare(b.node)
     || a.service.name.localeCompare(b.service.name, 'zh-CN') || a.service.id.localeCompare(b.service.id))
   const targets = [
-    { node: localId, id: 'local', label: localName, available: !!localGroups.data && !localGroups.error && !services.error, canEdit: true, groups: localGroups.data || [] },
-    ...listedNodes.filter(item => !item.local && directories.get(item.id)?.service_groups !== undefined).map(item => {
+    { node: localId, id: 'local', label: localName, readable: !!services.data && !services.error,
+      available: !!localGroups.data && !localGroups.error && !services.error, canEdit: true, groups: localGroups.data || [] },
+    ...listedNodes.filter(item => !item.local).map(item => {
       const directory = directories.get(item.id)
+      const readable = !error && remoteDirectoryCurrent(item, directory)
       return { node: item.id, id: item.id, label: item.name,
-        available: !error && !directory?.catalog_read_only && remoteDirectoryCurrent(item, directory),
+        readable, available: readable && !directory?.catalog_read_only && directory?.service_groups !== undefined,
         canEdit: !directory?.catalog_controls_only,
         groups: directory?.service_groups || [] }
     }),
   ].map(target => ({ ...target, services: rows.filter(row => row.node === target.node).map(row => row.service) }))
   const selectableTargets = targets.filter(target => (!embedded || target.node === initialNode) && target.available && target.canEdit && target.services.length)
   const preferredTarget = selectableTargets.find(target => target.node === node) ?? selectableTargets[0]
+  const sharedTarget: GroupTarget = { id: 'grove', node: '', label: 'Grove', services: [],
+    available: sharedGroups.data?.configured === true && !sharedGroups.error }
+  const defaultTarget = grove.data?.configured
+    ? sharedTarget.available && targets.some(item => item.readable && item.services.length) ? sharedTarget : undefined
+    : preferredTarget
   const searchTerm = search.trim().toLowerCase()
   function statusMatches(row: typeof rows[number]) {
     return !status || (status === 'stale' ? row.stale : row.observation?.status === status)
@@ -118,15 +126,24 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
   function searchMatches(row: typeof rows[number]) {
     return `${row.service.name} ${row.name} ${row.service.id}`.toLowerCase().includes(searchTerm)
   }
-  const assigned = new Set(targets.flatMap(target => target.groups.flatMap(group =>
-    group.members.map(member => `${target.node}/${member.service_id}`))))
-  const groups = targets.filter(target => !node || target.node === node).flatMap(target => target.groups.map(group => {
-    const members = group.members.map(member => ({ ...member,
-      row: rows.find(row => row.node === target.node && row.service.id === member.service_id) }))
+  const superseded = new Set(sharedGroups.data?.superseded)
+  const definitions = [...targets.flatMap(target => target.groups.filter(group => !superseded.has(group.id))
+    .map(group => ({ target, group }))),
+    ...(sharedGroups.data?.groups ?? []).map(group => ({ target: sharedTarget, group }))]
+  const assigned = new Set(definitions.flatMap(({ target, group }) =>
+    group.members.map(member => `${member.node_id ?? target.node}/${member.service_id}`)))
+  const groups = definitions.flatMap(({ target, group }) => {
+    const members = group.members.map(member => {
+      const memberNode = member.node_id ?? target.node
+      return { ...member, memberNode, row: rows.find(row => row.node === memberNode && row.service.id === member.service_id) }
+    })
+    if (node && !members.some(member => member.memberNode === node)) return []
     const named = group.name.toLowerCase().includes(searchTerm)
-    const matching = members.filter(member => member.row && statusMatches(member.row) && (named || searchMatches(member.row)))
-    return { target, group, members, matching }
-  }).filter(item => item.matching.length || (!status && item.group.name.toLowerCase().includes(searchTerm))))
+    const matching = members.filter(member => (!node || member.memberNode === node) && (
+      member.row ? statusMatches(member.row) && (named || searchMatches(member.row))
+        : (!status || status === 'stale') && (named || `${member.name ?? ''} ${member.memberNode}`.toLowerCase().includes(searchTerm))))
+    return [{ target, group, members, matching }]
+  }).filter(item => item.matching.length || (!status && item.group.name.toLowerCase().includes(searchTerm)))
   const visible = rows.filter(row => (!node || row.node === node) && !assigned.has(`${row.node}/${row.service.id}`)
     && statusMatches(row) && searchMatches(row))
   function update(field: 'q' | 'node' | 'status', value: string) {
@@ -137,7 +154,7 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
   function serviceRow(row: typeof rows[number], options?: { statusOnly: boolean; groupRunning: boolean }) {
     const href = withReturn(row.local ? localServiceHref(row.service.id) : remoteServiceHref(row.node, row.service.id))
     const directory = directories.get(row.node)
-    return <tr className={options ? 'service-group-child' : undefined} key={row.service.id}><td>
+    return <tr className={options ? 'service-group-child' : undefined} key={`${row.node}/${row.service.id}`}><td>
       {options?.statusOnly ? <strong>{row.service.name}</strong> : <a className="text-link" href={href}><strong>{row.service.name}</strong></a>}
       <small className="table-secondary">{row.service.driver === 'docker' ? 'Docker 容器' : '系统服务 / 程序'}</small>
     </td><td><a href={withReturn(`#/nodes/${row.node}`)}>{row.name}</a><small className="table-secondary">{row.local ? '当前面板 · 本机' : '通过 Mesh 管理'}</small></td>
@@ -152,12 +169,12 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
     </tr>
   }
   return <>{!embedded && <PageHeading eyebrow="WORKSPACE / SERVICES" title="服务" description="找到程序，控制启停，确认结果。">
-    <button type="button" className="btn btn-secondary" disabled={!preferredTarget} onClick={() => {
-      if (preferredTarget) setEditor({ target: preferredTarget.id })
+    <button type="button" className="btn btn-secondary" disabled={!defaultTarget} onClick={() => {
+      if (defaultTarget) setEditor({ target: defaultTarget.id })
     }}><Icon name="layers" size={16} />新建服务组</button>
     <a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(node || undefined))}><Icon name="plus" size={16} />登记服务</a>
   </PageHeading>}{embedded && <div className="button-row"><a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(initialNode))}>在此节点登记服务</a>
-    {preferredTarget && <button type="button" className="btn btn-secondary" onClick={() => setEditor({ target: preferredTarget.id })}>新建服务组</button>}</div>}
+    {defaultTarget && <button type="button" className="btn btn-secondary" onClick={() => setEditor({ target: defaultTarget.id })}>新建服务组</button>}</div>}
     <div className="workspace-summary"><strong>{rows.length} 个{partialCatalog ? '已显示服务' : '已登记服务'}</strong><span>{rows.filter(row => !row.stale && row.observation?.status === 'running').length} 个运行中</span>
       <span role="status">{services.error || error || partialCatalog ? '部分节点的服务目录暂不可用' : ''}</span></div>
     {upgradeCatalog && <Notice tone="amber">部分节点需要更新后才能使用本次登录的服务操作权限。<a href="#/maintenance">查看群组更新</a></Notice>}
@@ -169,6 +186,10 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
       {!services.data && !services.error ? <Loading /> : visible.length || groups.length ? <div className="table-wrap"><table className="data-table workspace-service-table"><thead><tr><th>服务</th><th>所属节点</th><th>运行状态</th><th>最近检查</th><th>操作</th></tr></thead><tbody>
         {groups.map(({ target, group, members, matching }) => {
           const key = `${target.id}/${group.id}`
+          const shared = target.id === 'grove'
+          const memberNodes = [...new Set(members.map(member => member.memberNode))]
+          const location = memberNodes.length > 1 ? `${memberNodes.length} 个节点`
+            : targets.find(item => item.node === memberNodes[0])?.label ?? 'Grove'
           const open = expanded[key] ?? false
           const running = members.filter(({ row }) => row && !row.stale && row.observation?.status === 'running' && row.observation.health !== 'unhealthy').length
           const unknown = members.some(({ row }) => !row || row.stale)
@@ -180,21 +201,25 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
               <Icon name={open ? 'chevron-down' : 'chevron-right'} size={15} /><Icon name="layers" size={17} />
               <strong>{group.name}</strong><small>{members.length} 项</small>
             </button></td>
-            <td>{target.label}</td>
+            <td>{location}</td>
             <td><Badge tone={failed ? 'red' : running === members.length ? 'green' : 'neutral'}>{running}/{members.length} 运行中</Badge>
               {(unknown || failed) && <small className="table-secondary">{failed ? '成员异常' : '部分状态待确认'}</small>}</td>
             <td>—</td>
-            <td><ServiceGroupActions group={group} target={target satisfies GroupTarget} onEdit={() => setEditor({ target: target.id, group })} /></td>
+            <td><ServiceGroupActions group={group} target={target} shared={shared} onEdit={() => setEditor({ target: target.id, group })} /></td>
           </tr>
-          {open && matching.map(member => member.row && serviceRow(member.row, { statusOnly: member.status_only,
-            groupRunning: group.operation?.status === 'running' }))}
+          {open && matching.map(member => member.row ? serviceRow(member.row, { statusOnly: member.status_only,
+            groupRunning: group.operation?.status === 'running' }) : <tr className="service-group-child" key={`${member.memberNode}/${member.service_id}`}>
+            <td>{member.name || '服务目录暂不可用'}</td><td>{targets.find(item => item.node === member.memberNode)?.label ?? '成员已离开 Grove'}</td>
+            <td><StateBadge state="unknown" stale /></td><td>—</td><td>{member.status_only && '仅显示状态'}</td>
+          </tr>)}
           </Fragment>
         })}
         {visible.map(row => <Fragment key={`${row.node}/${row.service.id}`}>{serviceRow(row)}</Fragment>)}
       </tbody></table></div> : <EmptyState title={partialCatalog ? '所选范围的服务目录尚未读全' : '没有匹配的服务'} />}
     </Panel>
-    {editor && <ServiceGroupEditor targets={editor.group ? targets.filter(target => target.id === editor.target) : selectableTargets}
-      initialTarget={editor.target} group={editor.group} onClose={() => setEditor(undefined)} />}
+    {editor && <ServiceGroupEditor targets={editor.target === 'grove' ? targets
+      : editor.group ? targets.filter(target => target.id === editor.target) : selectableTargets}
+      initialTarget={editor.target} group={editor.group} shared={editor.target === 'grove'} onClose={() => setEditor(undefined)} />}
   </>
 }
 

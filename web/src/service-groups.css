@@ -16,6 +16,7 @@
 .service-group-progress { color: #576f60; font-size: 11px; white-space: normal; }
 .service-group-progress .badge { margin-right: 5px; }
 .service-group-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.service-group-fields > :only-child { grid-column: 1 / -1; }
 .service-group-form .field-label, .service-group-form p { margin: 0; }
 .service-group-order { display: grid; gap: 6px; margin: 8px 0 0; padding-left: 24px; }
 .service-group-order li { padding: 6px 8px; border-radius: 8px; background: #f2f7f2; }

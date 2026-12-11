@@ -49,12 +49,12 @@ def text(value):
     return value
 
 
-def verify(document, kind):
+def verify(document, kind, limit=2048):
     try:
-        unverified = decode_json(parse_b64(document['record'], 2048))
+        unverified = decode_json(parse_b64(document['record'], limit))
         public = parse_b64(unverified['public_key'], 32)
         author = node_id(Ed25519PublicKey.from_public_bytes(public))
-        data = grove.verified(kind, document, public, 2048)
+        data = grove.verified(kind, document, public, limit)
         if data['author'] != author or not isinstance(data['realm'], str):
             raise ValueError
         return data

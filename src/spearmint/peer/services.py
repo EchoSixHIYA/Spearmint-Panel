@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from ..auth import Actor
 from .. import auth, grove, grove_accounts, grove_admission, grove_authorization, grove_availability, grove_continuity, grove_identity_changes, grove_login, grove_metadata, grove_password, grove_revocation, grove_roles, grove_web_join, seed_admission
 from .. import grove_password_session
+from .. import grove_service_groups
 from ..build_info import (DEPLOYMENT_DETAILS_METHOD, DEPLOYMENT_DIRECTORY_METHOD, DEPLOYMENT_HOST_METHOD, DEPLOYMENT_METHOD,
                           DEPLOYMENT_PACKAGE_METHOD, DEPLOYMENT_WEB_METHOD, DeploymentStatus)
 from ..catalog import Service, get_service
@@ -473,6 +474,8 @@ class PeerServices:
             return await self.work(self.grove_reply, pair, params, rpc=True)
         if method == grove_metadata.METHOD:
             return await self.work(grove_metadata.page, self.state, pair, params, rpc=True)
+        if method == grove_service_groups.METHOD and (definitions := getattr(self, 'grove_group_definitions', None)) is not None:
+            return await self.work(definitions.page, pair, params, rpc=True)
         if method == grove_pairing.METHOD:
             return await self.work(grove_pairing.attest,self.state,self.mesh_enrollment_policy,pair,params,rpc=True)
         if method in {grove_login.METHOD, grove_login.STANDBY_METHOD, grove_login.RECOVERY_METHOD}:
@@ -1397,26 +1400,40 @@ class PeerServices:
             except TimeoutError:
                 pass
 
-    async def pull_grove_metadata(self, neighbor: Neighbor, realm: str) -> None:
+    async def pull_grove_metadata(self, neighbor: Neighbor, realm: str, *, method=grove_metadata.METHOD,
+                                  merge=None, pattern=NODE_ID, pages=16) -> None:
         after = ''
+        merge = merge or partial(grove_metadata.merge, self.state)
         try:
-            for _ in range(16):
-                reply = await neighbor.session.call(grove_metadata.METHOD, {'realm':realm,'after':after})
+            for _ in range(pages):
+                reply = await neighbor.session.call(method, {'realm':realm,'after':after})
                 if reply.keys() != {'records','next'} or self.manager.neighbors.get(neighbor.pair.node_id) is not neighbor:
                     return
-                await self.work(grove_metadata.merge, self.state, realm, reply['records'])
+                await self.work(merge, realm, reply['records'])
                 cursor = reply['next']
-                if not isinstance(cursor,str) or cursor <= after or not matches(NODE_ID,cursor):
+                if not isinstance(cursor,str) or cursor <= after or not matches(pattern,cursor):
                     return
                 after = cursor
         except (PeerError, ValueError, OSError, sqlite3.Error) as error:
             logger.debug('Grove metadata synchronization is waiting: %s', error)
 
     async def sync_grove_metadata(self) -> None:
+        imported_realm = None
+        definitions = getattr(self, 'grove_group_definitions', None)
+
+        async def pull(neighbor, realm):
+            await self.pull_grove_metadata(neighbor, realm)
+            if definitions is not None:
+                await self.pull_grove_metadata(neighbor, realm, method=grove_service_groups.METHOD,
+                                               merge=definitions.merge, pattern=RANDOM_ID, pages=256)
+
         while True:
             try:
                 if realm := await self.work(grove_metadata.current_realm, self.state):
-                    await asyncio.gather(*(self.pull_grove_metadata(node, realm)
+                    if definitions is not None and imported_realm != realm:
+                        if await self.work(definitions.import_legacy):
+                            imported_realm = realm
+                    await asyncio.gather(*(pull(node, realm)
                                            for node in self.manager.neighbors.values() if not node.pair.legacy))
             except (PeerError, ValueError, OSError, sqlite3.Error) as error:
                 logger.debug('Grove metadata synchronization is waiting: %s', error)

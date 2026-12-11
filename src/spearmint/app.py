@@ -39,6 +39,7 @@ from .service_removal import unregister
 from .terminal_service import TerminalService
 from .peer.workspace import Workspace
 from .service_groups import ServiceGroups
+from . import grove_service_groups, grove_group_runs
 from .service_deployment import BULK_CHUNK, ServiceDeployments
 from .seeding import SeedDeployments
 from .state import State, StateError
@@ -426,6 +427,9 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     terminals = TerminalService(store, node_id)
     remote.terminals = terminals
     groups = ServiceGroups(store, controller, remote.operations)
+    grove_groups = grove_service_groups.Definitions(store, node_id)
+    group_runs = grove_group_runs.Runs(grove_groups, remote, controller)
+    remote.grove_group_definitions = grove_groups
     workspace = Workspace(store, node_id, controller, metrics, config.docker_socket, groups)
     remote.workspace = workspace
     deployments = ServiceDeployments(store, node_id, controller, config.docker_socket)
@@ -466,6 +470,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     async def lifespan(_app: FastAPI):
         with controller.running(), metrics.running():
             await run_in_threadpool(groups.recover)
+            await run_in_threadpool(group_runs.recover)
             await run_in_threadpool(deployments.recover)
             async with remote.running():
                 task = asyncio.create_task(synchronize_enrollment())
@@ -478,6 +483,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     rollout.cancel()
                     voter_jobs.cancel()
                     await asyncio.gather(task, rollout, voter_jobs, return_exceptions=True)
+                    await group_runs.shutdown()
                     wizard.shutdown()
                     await run_in_threadpool(groups.shutdown)
                     await run_in_threadpool(remote.service_setup.host_authorization.shutdown)
@@ -1571,6 +1577,22 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.get('/api/v1/services/groups')
     def service_groups(_actor: auth.Actor = Depends(require_admin)):
         return groups.public(list_services(store))
+
+    @app.get('/api/v1/grove/service-groups')
+    async def shared_service_groups(actor: auth.Actor = Depends(require_admin)):
+        return await remote.work(grove_groups.public, actor)
+
+    @app.put('/api/v1/grove/service-groups')
+    async def save_shared_service_group(body: grove_service_groups.Edit, actor: auth.Actor = Depends(require_admin_write)):
+        return await group_runs.edit(actor, body, True)
+
+    @app.delete('/api/v1/grove/service-groups')
+    async def remove_shared_service_group(body: grove_service_groups.Ref, actor: auth.Actor = Depends(require_admin_write)):
+        return await group_runs.edit(actor, body, False)
+
+    @app.post('/api/v1/grove/service-groups/run', status_code=202)
+    async def run_shared_service_group(body: grove_group_runs.Run, actor: auth.Actor = Depends(require_admin_write)):
+        return await group_runs.start(actor, body)
 
     @app.get("/api/v1/services/systemd-units")
     def systemd_units(_actor: auth.Actor = Depends(require_admin)):

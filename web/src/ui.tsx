@@ -40,13 +40,13 @@ export const stateNames: Record<string, string> = {
   connecting: '连接中', reconnecting: '等待重连', backoff: '等待重连', listening: '监听中', error: '连接异常', idle: '按需连接',
   unconfigured: '未配置互联',
   running: '运行中', stopped: '已停止', starting: '启动中', stopping: '停止中', failed: '失败',
-  missing: '目标缺失', unknown: '状态未知', queued: '排队中', succeeded: '已完成', uncertain: '结果待确认',
+  missing: '目标缺失', unknown: '状态未知', queued: '排队中', succeeded: '已完成', uncertain: '结果待确认', paused: '已暂停',
 }
 
 export function StateBadge({ state, stale = false }: { state: string; stale?: boolean }) {
   const tone = stale ? 'amber' : ['online', 'running', 'succeeded'].includes(state) ? 'green'
     : ['failed', 'error', 'missing', 'offline', 'unreachable'].includes(state) ? 'red'
-    : ['queued', 'starting', 'stopping', 'probing', 'uncertain', 'backoff', 'reconnecting', 'connecting', 'quarantined'].includes(state) ? 'amber' : 'neutral'
+    : ['queued', 'starting', 'stopping', 'probing', 'uncertain', 'paused', 'backoff', 'reconnecting', 'connecting', 'quarantined'].includes(state) ? 'amber' : 'neutral'
   return <Badge tone={tone}>{stale ? '数据陈旧' : stateNames[state] || state}</Badge>
 }
 
