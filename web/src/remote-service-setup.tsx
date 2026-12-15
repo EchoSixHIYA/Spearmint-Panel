@@ -174,6 +174,11 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
     const name = String(values.get('name') ?? '').trim()
     if (mode === 'take-over' && canTakeOver && candidate && kind) {
       const log_path = String(values.get('log_path') ?? '').trim() || null
+      if (kind === 'windows' && !log_path && !checked?.automatic_logs && !checked?.log_path) {
+        setError('请先更新目标 Windows 节点，更新后可留空日志路径。')
+        return
+      }
+      setError('')
       const chosenName = name || Array.from(candidate.name).slice(0, 80).join('')
       setReview({ action: 'take-over', name: chosenName, body: { kind, target: candidate.target, name: chosenName, log_path,
         ...(checked?.observe_ready ? { mode: registrationMode } : {}) } })
@@ -215,7 +220,7 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
       {!supported ? !error && <Loading label="正在读取目标节点的登记能力…" />
         : supported.workflow !== 2 ? <Notice tone="amber">目标节点需要升级后才能接管运行中的服务或新建服务。</Notice>
         : result ? <>
-          <Notice title={`已登记 ${result.name}`}>{result.managed ? '服务已纳入托管，可以管理启停并查看应用日志。' : '已以观察模式登记，可以查看运行状态及可读取的日志。节点授权完成后可切换为托管。'}</Notice>
+          <Notice title={`已登记 ${result.name}`}>{result.managed ? '服务已纳入托管，可以管理启停并查看可用日志。' : '已以观察模式登记，可以查看运行状态及可读取的日志。节点授权完成后可切换为托管。'}</Notice>
           {result.command && <pre className="command-block">{result.command}</pre>}
           <div className="button-row">
             <a className="btn btn-primary" href={serviceHref(result.id)}>打开服务</a>
@@ -276,7 +281,7 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
             {kind === 'windows' && <>
               <p className="muted">{checked?.log_path ? <>已识别应用日志 <code>{checked.log_path}</code></>
                 : checked?.automatic_logs ? '自动查找应用日志，找不到时显示该服务的 Windows 事件。'
-                : '当前节点版本需要日志文件。更新目标节点后可自动读取 Windows 事件。'}</p>
+                : '目标节点版本较旧。更新后即可自动读取日志，也可以手动指定文件。'}</p>
               <details><summary>指定应用日志文件{checked?.automatic_logs || checked?.log_path ? '（可选）' : ''}</summary>
                 <input className="input" name="log_path" aria-label="应用日志文件" maxLength={420} disabled={busy}
                   placeholder={'C:\\Apps\\MyApp\\logs\\app.log'} />
