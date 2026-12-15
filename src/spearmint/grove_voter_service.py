@@ -7,7 +7,7 @@ import time
 
 from cryptography.hazmat.primitives.serialization import Encoding
 
-from . import grove_continuity, grove_voters as voters, mesh_enrollment, onboarding
+from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
@@ -22,6 +22,7 @@ class VoterService:
         self.lock = asyncio.Lock()
         self.term = 0
         self.wake = asyncio.Event()
+        self.planner = grove_governance.Planner(self)
 
     def authorize_member(self, db, pair):
         if pair is None:
@@ -42,9 +43,22 @@ class VoterService:
             allowed = {'action', 'known'}
         if action not in fields or params.keys() != allowed:
             raise PeerError('INVALID_REQUEST', 'Invalid Grove voter configuration request')
+        survey = (action == 'history' and isinstance(params.get('known'), dict)
+                  and params['known'].get('survey') == grove_governance.SURVEY)
         with self.state.connect(read_only=True) as db:
+            if survey:
+                db.execute('BEGIN')
             self.authorize_member(db, pair)
             if action == 'history':
+                if survey:
+                    # Older peers simply return history to this optional query.
+                    from .peer.grove_service_admin import require_member
+                    if pair:
+                        require_member(db, self.remote.local_id, pair, transport=True)
+                    manager = self.remote.manager
+                    direct = [node for node, link in manager.neighbors.copy().items()
+                              if not link.session.closed and link.pair.enabled and not link.pair.legacy]
+                    return {'survey': grove_governance.local_report(self, db, direct, manager.relay_enabled)}
                 current = grove_continuity.read_anchor(db)
                 known = {'version': current[1].get('_version', 0), 'configuration': voters.current_id(current[1])} if current else None
                 return {'history': None if known is not None and params.get('known') == known else voters.history(db),
@@ -112,35 +126,42 @@ class VoterService:
             except (PeerError, ValueError, OSError, KeyError) as error:
                 logger.debug('Grove voter history is waiting: %s', error)
 
-    def enqueue(self, node, desired, identity, request_id=None, *, recovering=False):
+    def enqueue(self, node, desired, identity, request_id=None, expected=None, *, recovering=False):
         if type(desired) is not bool or not isinstance(node, str) or not voters.NODE_ID.fullmatch(node):
             raise PeerError('INVALID_REQUEST', 'Invalid Grove voter selection')
         request_id = request_id or token_hex(16)
         with self.state.connect(write=True) as db:
             revision = voters.authorize(self.state, db, identity, None, fresh=not recovering)
-            if not db.execute('SELECT 1 FROM grove_member WHERE node_id=? AND enabled=1', (node,)).fetchone():
-                raise PeerError('NOT_FOUND', '此节点尚未完成 Grove 入网。')
             old = voters.local_state(db)['jobs'].get(request_id)
             if old:
-                if old['node_id'] != node or bool(old['desired']) != desired or json.loads(old['identity']) != identity:
+                if (old['node_id'] != node or bool(old['desired']) != desired or json.loads(old['identity']) != identity
+                        or not recovering and old.get('expected') != expected):
                     raise PeerError('CONFLICT', '此请求已用于另一项投票名单变更。')
                 return request_id
+            current = grove_continuity.read_anchor(db)
+            if expected and (not current or voters.current_id(current[1]) != expected):
+                raise PeerError('CONFLICT', '投票名单已变更，请刷新后重新选择。')
+            removing = not desired and current and node in current[1]['voters']
+            if not removing and not db.execute('SELECT 1 FROM grove_member WHERE node_id=? AND enabled=1', (node,)).fetchone():
+                raise PeerError('NOT_FOUND', '此节点尚未完成 Grove 入网。')
             pending = [row for row in voters.local_state(db)['jobs'].values() if row['status'] == 'pending']
             for row in pending:
-                if row['node_id'] == node and bool(row['desired']) == desired and json.loads(row['identity']) == identity:
+                if (row['node_id'] == node and bool(row['desired']) == desired and json.loads(row['identity']) == identity
+                        and (row.get('expected') == expected or recovering and not row.get('expected'))):
                     return row['id']
             if len(pending) >= 32:
                 raise PeerError('BUSY', '已有多项投票资格调整正在等待处理，请稍后重试。')
             voters.put_job(db, {'id': request_id, 'node_id': node, 'desired': int(desired), 'identity': json.dumps(identity),
+                **({'expected': expected} if expected else {}),
                 'status': 'pending', 'reason': '正在等待同步并收集多数确认。', 'updated_at': int(time.time())})
             from .state import audit
             audit(db, revision[1], 'local', 'grove.voter_requested', node, reason='promote' if desired else 'demote')
         self.wake.set()
         return request_id
 
-    async def request(self, actor, node, desired, request_id=None):
+    async def request(self, actor, node, desired, request_id=None, expected=None):
         identity = await self.remote.work(source_grant, self.state, self.remote.local_id, None, actor, 'voters')
-        request_id = await self.remote.work(self.enqueue, node, desired, identity, request_id)
+        request_id = await self.remote.work(self.enqueue, node, desired, identity, request_id, expected)
         return {'id': request_id, 'status': 'pending'}
 
     def outcome(self, job_id, status, reason=None):
@@ -149,7 +170,7 @@ class VoterService:
             if row:
                 voters.put_job(db, {**row, 'status': status, 'reason': reason, 'updated_at': int(time.time())})
 
-    async def change(self, node, desired, identity):
+    async def change(self, node, desired, identity, expected=None):
         async with self.lock:
             await self.synchronize()
             current = await self.remote.work(grove_continuity.local_anchor, self.state)
@@ -158,6 +179,8 @@ class VoterService:
             envelope, anchor = current
             if (node in anchor['voters']) == desired:
                 return await self.distribute_current(anchor)
+            if expected and expected != voters.current_id(anchor):
+                raise PeerError('GROVE_VOTER_STALE', '投票名单已变更，本次调整未执行。请刷新后重新选择。')
             if not voters.MIN_VOTERS <= len(anchor['voters']) + (1 if desired else -1) <= voters.MAX_VOTERS:
                 raise PeerError('GROVE_VOTER_LIMIT', f'投票节点数量须在 {voters.MIN_VOTERS} 至 {voters.MAX_VOTERS} 台之间。')
             with self.state.connect(read_only=True) as db:
@@ -243,7 +266,8 @@ class VoterService:
         if row and row['proposal'] is not None:
             proposal = json.loads(row['proposal'])
             desired = proposal['target'] in {item['node_id'] for item in proposal['policy']['voters']}
-            self.enqueue(proposal['target'], desired, proposal['identity'], voters.digest(proposal)[:32], recovering=True)
+            self.enqueue(proposal['target'], desired, proposal['identity'], voters.digest(proposal)[:32],
+                         expected=proposal['previous'], recovering=True)
 
     async def run(self):
         while True:
@@ -255,11 +279,12 @@ class VoterService:
                     jobs = sorted((row for row in voters.local_state(db)['jobs'].values() if row['status'] == 'pending'), key=lambda row: row['updated_at'])[:4]
                 for job in jobs:
                     try:
-                        completed = await self.change(job['node_id'], bool(job['desired']), json.loads(job['identity']))
+                        completed = await self.change(job['node_id'], bool(job['desired']), json.loads(job['identity']),
+                                                      job.get('expected'))
                         if completed:
                             await self.remote.work(self.outcome, job['id'], 'succeeded')
                     except PeerError as error:
-                        status = 'failed' if error.code in {'DENIED', 'GROVE_VOTER_LIMIT'} else 'pending'
+                        status = 'failed' if error.code in {'DENIED', 'GROVE_VOTER_LIMIT', 'GROVE_VOTER_STALE'} else 'pending'
                         await self.remote.work(self.outcome, job['id'], status, str(error))
                     except (ValueError, OSError, KeyError) as error:
                         logger.debug('Grove voter request is waiting: %s', error)

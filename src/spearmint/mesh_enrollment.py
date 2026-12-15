@@ -1,4 +1,5 @@
 """Issue and install Mesh credentials after a majority of authorized Grove members approve."""
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from ipaddress import ip_address
@@ -65,7 +66,7 @@ class Policy:
         return len(self.voters) // 2 + 1
 
 
-def load_policy(state: State) -> Policy | None:
+def load_policy(state: State, *, db: sqlite3.Connection | None = None) -> Policy | None:
     path = state.directory / POLICY_FILE
     try:
         private_path(path, 0o600)
@@ -76,9 +77,11 @@ def load_policy(state: State) -> Policy | None:
     settings = decode_json(path.read_bytes())
     # The on-disk bootstrap is immutable; committed membership overrides it
     # transactionally, so a crash cannot leave identity and Mesh rosters apart.
-    with state.connect(read_only=True) as db:
+    # A survey already holds a snapshot. A second connection can block behind
+    # a writer waiting for that snapshot to close.
+    with nullcontext(db) if db is not None else state.connect(read_only=True) as reader:
         from . import grove_voters
-        if saved := grove_voters.rows(db):
+        if saved := grove_voters.rows(reader):
             settings['policy'] = saved[-1]['certificate']['proposal']['policy']
     return read_policy(settings)
 

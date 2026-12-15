@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, grove, grove_accounts, grove_authorization, grove_device_login, grove_updates, grove_admission, grove_login, grove_metadata, grove_quorum_join, grove_voters, grove_voter_service, grove_web_join, mesh_enrollment, onboarding, passkeys, seed_admission, seed_wizard
-from . import grove_password_session, grove_initial_accounts
+from . import grove_password_session, grove_initial_accounts, grove_governance
 from .build_info import deployment_host, deployment_web, running_build
 from .catalog import RegistrationError, TargetAlreadyRegistered, get_service, list_services
 from .config import Config
@@ -214,6 +214,7 @@ class VoterChange(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     voting: bool
     request_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+    configuration: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
 
 
 class FrpStart(BaseModel):
@@ -804,11 +805,20 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     def grove_voter_status(_actor: auth.Actor = Depends(require_actor)):
         return grove_voters.status(store)
 
+    @app.post('/api/v1/grove/voters/preview')
+    async def grove_voter_preview(body: grove_governance.Preview, response: Response,
+                                  actor: auth.Actor = Depends(require_write)):
+        require_admin(actor)
+        if not actor.grove:
+            raise PeerError('DENIED', '请使用 Grove 管理员账号查看投票与分裂预检。')
+        response.headers['Cache-Control'] = 'no-store'
+        return await voter_service.planner.preview(body)
+
     @app.post('/api/v1/grove/voters/{member_id}')
     async def change_grove_voter(member_id: str, body: VoterChange, actor: auth.Actor = Depends(require_admin_write)):
         if not re.fullmatch(r'spm1-[a-f0-9]{64}', member_id):
             raise PeerError('INVALID_REQUEST', 'Invalid Grove member')
-        return await voter_service.request(actor, member_id, body.voting, body.request_id)
+        return await voter_service.request(actor, member_id, body.voting, body.request_id, body.configuration)
 
     @app.get('/api/v1/grove/node-notes')
     def grove_node_notes(_actor: auth.Actor = Depends(require_actor)):

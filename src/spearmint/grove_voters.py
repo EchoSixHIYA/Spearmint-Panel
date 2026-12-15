@@ -407,6 +407,23 @@ def authorize(state, db, identity, pair, *, fresh=True):
     return identity
 
 
+def voter_endpoint(config, policy, profile, origin):
+    """Shared by the read-only planner and the actual promotion."""
+    from .peer.pairing import fixed_mesh_ip
+    address = config.mesh_advertise_ip or policy.bind_ip
+    if not config.mesh_advertise_ip:
+        try:
+            public = ip_address(urlsplit(origin).hostname)
+            if public.is_global:
+                address = str(public)
+        except ValueError:
+            pass
+    port = config.mesh_advertise_port or profile['listen_port']
+    if not address or not 1024 <= port <= 65535:
+        raise PeerError('GROVE_VOTER_NOT_READY', '请先为该节点配置可用的 Mesh 端点。')
+    return fixed_mesh_ip(address), port
+
+
 def readiness(state, config, identity, pair=None):
     from . import grove_continuity, mesh_enrollment
     with state.connect(read_only=True) as db:
@@ -428,21 +445,10 @@ def readiness(state, config, identity, pair=None):
         endpoints = names.get_values_for_type(x509.DNSName) or [str(ip) for ip in names.get_values_for_type(x509.IPAddress)]
         if not endpoints:
             raise PeerError('CONFLICT', '此节点的 Mesh 证书没有可用的主机标识。')
+        address, port = voter_endpoint(config, policy, profile, member['origin'])
         entry = {'node_id': local, 'origin': member['origin'], 'host': endpoints[0],
-                 'address': policy.bind_ip, 'port': profile['listen_port'], 'leaf': profile['local_pem'].decode(),
+                 'address': address, 'port': port, 'leaf': profile['local_pem'].decode(),
                  'ca': mesh_enrollment.initialize_signer(state).read_text()}
-        # Prefer an advertised, reachable fixed endpoint for public voter discovery.
-        if config.mesh_advertise_ip:
-            entry['address'] = config.mesh_advertise_ip
-        if config.mesh_advertise_port:
-            entry['port'] = config.mesh_advertise_port
-        if not config.mesh_advertise_ip:
-            try:
-                public = ip_address(urlsplit(member['origin']).hostname)
-                if public.is_global:
-                    entry['address'] = str(public)
-            except ValueError:
-                pass
         key = state.signing_key()
         return grove.signed(READY_KIND, {'previous': current_id(anchor), 'checkpoint': checkpoint(state, db),
             'entry': entry, 'public_key': wire_b64(key.public_key().public_bytes_raw())}, key)

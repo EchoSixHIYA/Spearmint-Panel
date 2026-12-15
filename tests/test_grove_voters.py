@@ -24,7 +24,7 @@ from spearmint.state import State
 
 
 class VoterFixture(GroveFixture):
-    def __init__(self, root):
+    def __init__(self, root, *, new_count=1):
         super().__init__(root)
         self.new = State(root / 'new-member')
         self.new.initialize(lambda: self.password_hash)
@@ -47,6 +47,29 @@ class VoterFixture(GroveFixture):
         with self.new.connect(write=True) as db:
             db.execute('UPDATE grove_login_continuity SET lease_until=?', (self.now + 300,))
         self.all_states = self.states + [self.new]
+        admissions = [ballots]
+        for index in range(1, new_count):
+            more = State(root / f'additional-{index}')
+            member = more.initialize(lambda: self.password_hash)
+            url = f'https://additional-{index}.example:18443'
+            votes = []
+            for state in self.states[:2]:
+                with state.connect(write=True) as db:
+                    votes.append(grove_admission.record_ballot(db, state, member, url,
+                        self.envelope, self.anchor, self.users[0]['id'], 'owned'))
+            for state in self.all_states:
+                with state.connect(write=True) as db:
+                    grove_admission.admit(db, votes, self.anchor, self.envelope, 'owned')
+            with source.connect(read_only=True) as db:
+                bundle = grove_continuity.snapshot(source, db, self.realm['id'], member)
+            grove_admission.join(more, None, url, {'realm': self.realm, 'snapshot': bundle, 'certificate': votes},
+                                 source.identity()[0], lambda db: None, seed_certificate=votes)
+            with more.connect(write=True) as db:
+                for previous in admissions:
+                    grove_admission.admit(db, previous, self.anchor, self.envelope, 'owned')
+                db.execute('UPDATE grove_login_continuity SET lease_until=?', (self.now + 300,))
+            self.all_states.append(more)
+            admissions.append(votes)
         ca_key = Ed25519PrivateKey.generate()
         ca = ca_certificate(ca_key)
         leaves = {}
@@ -58,7 +81,7 @@ class VoterFixture(GroveFixture):
             leaves[local] = leaf
             configure_mesh(state, 'b' * 32, f'192.168.56.{index + 10}', 8766,
                 ca.public_bytes(Encoding.PEM), leaf.public_bytes(Encoding.PEM))
-            if state is not self.new:
+            if state in self.states:
                 authority = mesh_enrollment.initialize_signer(state).read_text()
                 entries.append({'node_id': local, 'origin': self.directory['members'][0]['origin'], 'host': host,
                     'address': f'192.168.56.{index + 10}', 'port': 8766, 'leaf': leaf.public_bytes(Encoding.PEM).decode(), 'ca': authority})
