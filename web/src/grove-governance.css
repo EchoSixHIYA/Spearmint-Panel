@@ -1,0 +1,68 @@
+.vote-page { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); }
+.vote-title, .vote-actions, .vote-intro, .vote-result, .vote-name, .vote-side header, .vote-score {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.vote-title, .vote-intro { justify-content: space-between; }
+.vote-page button.text-link { background: transparent; border: 0; padding: 4px 0; white-space: nowrap; }
+.vote-intro > div { flex: 1; }
+.vote-title h1 { margin: 8px 0 0; font-size: 27px; }
+.vote-page small, .vote-caption, .vote-side p { font-size: 12px; color: var(--muted); }
+.vote-switch { display: flex; gap: 22px; border-bottom: 1px solid var(--edge-strong); }
+.vote-switch a { font-size: 13px; font-weight: 600; color: var(--muted); padding: 7px 2px 12px; border-bottom: 2px solid transparent; }
+.vote-switch a[aria-current] { color: var(--green); border-color: var(--green); }
+.vote-current { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) auto; align-items: center; gap: 16px; }
+.vote-current, .vote-side {
+  background: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius); padding: 17px 21px; box-shadow: var(--shadow);
+}
+.vote-current strong { font-size: 19px; display: block; margin-top: 4px; }
+.vote-sides { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }
+.vote-side { background: linear-gradient(115deg,var(--surface),var(--surface-2)); }
+.vote-side:last-child { background: linear-gradient(115deg,var(--surface),var(--green-soft)); }
+.vote-side header { color: var(--muted); font-size: 12px; }
+.vote-side header strong { color: var(--ink); font-size: 15px; }
+.vote-side .badge { margin-left: auto; }
+.vote-score { font-size: 12px; color: var(--ink-2); margin-top: 10px; gap: 7px; }
+.vote-score b { color: var(--green-dark); font-size: 21px; font-variant-numeric: tabular-nums; }
+.vote-score i { height: 14px; width: 1px; background: var(--edge-strong); margin: 0 7px; }
+.vote-score span { color: var(--muted); }
+.vote-side p { margin: 7px 0 0; overflow-wrap: anywhere; color: var(--ink-2); }
+.vote-intro, .vote-result, .vote-warning { font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+.vote-warning { margin: 0; color: var(--amber); }
+.vote-sides[aria-busy="true"] { opacity: .55; }
+.vote-result { min-height: 24px; }
+.vote-members .vote-actions input { width: 175px; min-height: 32px; height: 32px; }
+.vote-scroll { overflow-x: auto; }
+.vote-members table { margin: 0; width: 100%; white-space: normal; }
+.vote-members th, .vote-members td { text-align: center; padding: 10px 12px; font-size: 12px; }
+.vote-members th:first-child, .vote-members td:first-child { text-align: left; width: 40%; }
+.vote-name { gap: 8px; }
+.vote-name strong { overflow-wrap: anywhere; }
+.vote-name svg { color: var(--green); flex-shrink: 0; }
+.vote-moving td { background: var(--green-soft); }
+.vote-members input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; margin: 0; vertical-align: middle; cursor: pointer; }
+.vote-caption { margin: 14px 0 0; line-height: 1.65; }
+@media(max-width: 780px) {
+  .vote-sides { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .vote-side, .vote-current { padding: 13px; }
+  .vote-current { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .vote-current .badge { justify-self: start; }
+  .vote-members .panel-head { flex-wrap: wrap; gap: 8px; }
+  .vote-members .vote-actions input { width: 110px; }
+  .vote-title h1 { font-size: 22px; }
+  .vote-title .vote-actions { flex-direction: column-reverse; gap: 3px; }
+  .vote-title .vote-actions small { font-size: 10px; }
+}
+@media(max-width: 600px) {
+  .vote-page { gap: 12px; }
+  .vote-members.panel { padding: 12px; }
+  .vote-members table { table-layout: fixed; }
+  .vote-members tr > :first-child { width: auto; }
+  .vote-members tr > :nth-child(2) { width: 24%; }
+  .vote-members tr > :nth-child(3) { width: 17%; }
+  .vote-members tr > :nth-child(4) { width: 23%; }
+  .vote-members th, .vote-members td { padding: 9px 3px; font-size: 11px; overflow-wrap: anywhere; }
+  .vote-name { gap: 3px 6px; }
+  .vote-members .data-table .badge { padding: 2px 4px; white-space: normal; }
+  .vote-members .btn { font-size: 10px; white-space: normal; padding: 5px; }
+  .vote-members input[type="checkbox"] { width: 19px; height: 19px; }
+}

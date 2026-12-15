@@ -37,6 +37,8 @@ Linux seeding over root SSH prepares a dedicated ordinary runtime account, a sys
 
 Select “Participate in Grove voting after joining” during seeding, or open “Voting membership” from a node's topology context menu. New voters first synchronize identity, permissions and membership, then both the old and new rosters automatically confirm the change with a majority. No separate panel approvals or original issuer are needed. Three to seven voters are supported; three or five always-on devices are recommended. Demotion preserves ordinary membership, services and existing connections. Public trust for existing certificates is retained; only current voters approve new enrollment.
 
+Grove administrators can check the voter roster and majority threshold under Nodes → Voting and split. The split preview recommends voters for each side and lets you adjust the selection. It counts only mutually confirmed links within each side and flags single points of failure and service groups spanning both sides. Older nodes need an upgrade before verification. The preview does not split the Grove, change voting rights, or move accounts or services.
+
 Membership requests and certificates are stored as a private extension to the local authorization record and included in backups. The database schema remains compatible with existing group updaters. Another accepting member can resume an interrupted change and offline members can catch up. Ordinary service operations remain available while identity mutations wait for membership confirmation. Roll back an older binary together with a compatible pre-upgrade backup. Upgrade a majority of existing voters and the intended new voter through Grove group updates first.
 
 ## Downloads

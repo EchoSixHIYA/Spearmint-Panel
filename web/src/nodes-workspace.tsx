@@ -112,6 +112,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
         <div><div className="hero-kicker"><span className="pulse-dot" />GROVE / NODES</div><h1 id="page-title" tabIndex={-1}>节点</h1>
           <p>悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放</p></div>
         <div className="overview-network-actions"><button className="btn btn-ghost nodes-refresh" aria-label="刷新节点状态" onClick={refreshConsole}><Icon name="refresh" size={16} /></button>
+          {session.grove && groveDetails?.issuer_retired && <a className="btn btn-ghost" href="#/governance"><Icon name="shield" size={15} />投票与分裂</a>}
           <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? '邀请节点' : '设置 Grove'}</button>
           <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />添加节点</a></div>
       </header>

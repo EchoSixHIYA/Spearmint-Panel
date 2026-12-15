@@ -27,6 +27,7 @@ import './workspace.css'
 import './overview.css'
 
 import { NodesWorkspace, NodeTerminalDialogs } from './nodes-workspace'
+import { Governance } from './grove-governance'
 
 function webAssetId(url: string, extension: 'js' | 'css') {
   const path = new URL(url).pathname
@@ -45,6 +46,7 @@ function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof us
   if (!admin && adminPages.has(page)) return <Panel><EmptyState title="此页面仅对节点管理员开放" action={<a className="btn btn-primary" href="#/operations">查看我获准访问的服务</a>}>你可以提交已授权的远程操作，并管理自己的登录会话。</EmptyState></Panel>
   switch (page) {
     case 'overview': return <OverviewPage />
+    case 'governance': return <Governance key={id} split={id === 'split'} />
     case 'nodes': case 'topology': case 'ssh': case 'seeds': return <NodesWorkspace page={page} nodeId={id} onSave={onSave} />
     case 'services': return <ServiceWorkspace section={id} segments={segments} />
     case 'exposures': return <ExposuresPage />
