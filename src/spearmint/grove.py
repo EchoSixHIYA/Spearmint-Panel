@@ -198,7 +198,9 @@ def describe(state: State, *, private: bool = False) -> dict:
         result = {'configured': True, 'realm': realm_data(row), 'local_issuer': bool(row['is_issuer']),
                   'frozen': row['frozen'], 'issuer_paused': bool(row['issuer_paused'])}
         from . import grove_accounts, grove_availability
-        result['account_management'] = grove_accounts.available(db)
+        from . import grove_initial_accounts
+        initial = grove_initial_accounts.active(db) is not None
+        result['account_management'] = initial or grove_accounts.available(db)
         result['access'] = grove_availability.status(db)
         continuity = db.execute('SELECT sequence,lease_until,anchor,recovery_proof FROM grove_login_continuity').fetchone()
         if continuity and continuity['sequence'] == row['sequence']:
@@ -239,9 +241,12 @@ def describe(state: State, *, private: bool = False) -> dict:
                         result['member_directory'] = member_directory_version(directory)
                     if not row['issuer_paused']:
                         from . import grove_membership
+                        invitations = {item[0] for item in db.execute(
+                            'SELECT username FROM panel_account WHERE enabled=0 AND password_hash=?',
+                            (grove_initial_accounts.PENDING,))} if initial else set()
                         result['users'] = [user | {'person_id': member.person_id, 'enabled': member.enabled,
                                                   'role': member.role,
-                                                  'pending': bool(user.get('account_directory') and not user['enabled']),
+                                                  'pending': user['name'] in invitations or bool(user.get('account_directory') and not user['enabled']),
                                                   'can_suspend': user['role'] == 'remote_operator' and member.role != 'node_admin'}
                                            for user, member in grove_membership.directory(db, row, directory['users'])]
                         if not row['is_issuer'] and result.get('issuer_retired'):

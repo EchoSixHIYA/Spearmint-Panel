@@ -16,6 +16,14 @@
 .grove-account-secret small { color: var(--muted); line-height: 1.5; }
 .grove-account-secret .copy-value { flex-wrap: wrap; }
 .grove-account-secret .copy-value code { overflow-wrap: anywhere; }
+.personal-place { width: 100%; justify-content: space-between; height: auto; text-align: left; }
+.personal-place > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.personal-place > span:last-child { flex-shrink: 0; }
+.personal-place small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; }
+.grove-account-form > small, .grove-account-form details { color: var(--muted); line-height: 1.6; }
+.grove-account-form details summary { cursor: pointer; }
+.grove-account-form details input { margin-top: 6px; }
+.auth-form-card .grove-auth-links { flex-wrap: wrap; gap: 10px; }
 .grove-auth-links { margin-top: 12px; }
 .grove-authorization-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .grove-authorization-scopes label { display: flex; align-items: center; gap: 8px; }

@@ -1,6 +1,6 @@
 """Quorum-certified account credentials layered over the retired issuer snapshot."""
 
-from hashlib import sha256
+from hashlib import pbkdf2_hmac, sha256
 from hmac import compare_digest
 import json
 import re
@@ -184,6 +184,29 @@ def hash_code(value):
     return sha256(value.encode('ascii')).hexdigest()
 
 
+def activation_code(state, name, password):
+    """A single-use invitation, scoped to this name and this Grove."""
+    with state.connect(read_only=True) as db:
+        realm = context(db)[1]['realm_id']
+    if not auth.PASSWORD_SLOTS.acquire(blocking=False):
+        raise auth.LoginLimited(1)
+    try:
+        salt = grove.encoded(['spearmint.activation.v1', realm, name])
+        return wire_b64(pbkdf2_hmac('sha256', password.encode('utf-8'), salt, 600_000, 32))
+    finally:
+        auth.PASSWORD_SLOTS.release()
+
+
+def personal_binding(person, realm_id, name, device_key, ticket_hash):
+    """The personal key can bind an invitation, never authorize a Grove action."""
+    public = parse_b64(person['public_key'], 32)
+    signed = grove.verified('personal-membership', {'record': person['record'], 'signature': person['signature']},
+                            public, 1024)
+    if signed != {'realm_id': realm_id, 'username': name, 'device_key': device_key, 'ticket': ticket_hash}:
+        raise PeerError('DENIED', '个人身份与邀请不匹配。')
+    return 'pid1-' + sha256(b'spearmint.personal.v1\0' + public).hexdigest()[:48]
+
+
 def legacy_profile(db, name):
     realm = db.execute('SELECT manifest,public_key FROM grove_realm').fetchone()
     users = grove.verified('directory', json.loads(realm['manifest']), realm['public_key'])['users']
@@ -300,7 +323,10 @@ def proposal(state, db, change, proof, verify_authorization):
             # binding itself, and signs it with the rest of this account.
             from . import grove_membership
             public_key = db.execute('SELECT public_key FROM grove_realm').fetchone()[0]
-            next_account['profile']['person_id'] = grove_membership.origin_person(public_key, profile['id'], raw.request_id)
+            person = proof.get('person') if operation == 'register' else None
+            next_account['profile']['person_id'] = (
+                personal_binding(person, anchor['realm_id'], name, raw.device_key, hash_code(proof['code']))
+                if person else grove_membership.origin_person(public_key, profile['id'], raw.request_id))
         next_account['credential_revision'] += 1
     if operation in {'create', 'register', 'reset', 'recovery-code'}:
         if not raw.recovery_hash:

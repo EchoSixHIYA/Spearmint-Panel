@@ -146,7 +146,7 @@ class GroveAccountService:
             raise PeerError('CONFLICT', '已有账号操作正在同步，请重试。')
 
     async def run(self, action, username, address, *, actor=None, role=None, current_password=None,
-                  code=None, device_key=None):
+                  code=None, device_key=None, initial_password=None, person=None):
         change = {'username': username, 'action': action, 'request_id': token_hex(16), 'issued': int(time.time())}
         proof, result = {}, {}
         if actor is not None:
@@ -159,22 +159,36 @@ class GroveAccountService:
             await self.remote.work(self.reserve_attempt, address, change['issued'], username)
         if role is not None:
             change['role'] = role
+        if initial_password is not None:
+            code = await self.remote.work(account.activation_code, self.state, username, initial_password)
         if action in {'invite', 'assist'}:
-            token = token_urlsafe(32)
+            token = code if initial_password is not None else token_urlsafe(32)
             change['ticket_hash'] = account.hash_code(token)
-            result['code'] = token
+            if initial_password is None:
+                result['code'] = token
+            else:
+                result['activation_required'] = True
+                code = None
         if action in {'create', 'register', 'reset', 'recovery-code'}:
             recovery = token_urlsafe(32)
             change['recovery_hash'] = account.hash_code(recovery)
             result['recovery_code'] = recovery
         if action in {'create', 'register'}:
             proof['mint_person'] = True
+        if action == 'register' and person is not None:
+            proof['person'] = person
         if device_key is not None:
             change['device_key'] = device_key
         if code is not None:
             proof['code'] = code
         result['confirmed'] = await self.propose(change, proof)
+        if action in {'reset', 'register'}:
+            result['member_id'] = await self.remote.work(self.member_id, username)
         return result
+
+    def member_id(self, username):
+        with self.state.connect(read_only=True) as db:
+            return account.record_for(db, username)['profile']['id']
 
     def reserve_attempt(self, address, now, username):
         with auth.authentication_attempt(self.state, address, now, username=username):

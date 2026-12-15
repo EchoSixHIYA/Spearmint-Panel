@@ -8,10 +8,11 @@ import { CopyGroveInvitation, GroveInvitationField } from './grove-invitation-fi
 import { startBrowserJoin } from './grove-join'
 import { GroveAccountDialog, type AccountAction } from './grove-account-access'
 import { isOwnMembership } from './membership'
+import { personalLogin } from './personal-login'
 import './identity.css'
 
 export type GroveInfo = { configured: boolean; realm?: GroveRealm; local_issuer?: boolean; frozen?: string; issuer_paused?: boolean;
-  local_login?: boolean; account_management?: boolean;
+  local_login?: boolean; account_management?: boolean; node_id?: string;
   access?: { mode: 'online' | 'offline' | 'synchronizing' | 'unavailable'; offline_seconds: number;
     confirmed_at: number | null; offline_until: number | null; identity_changes: boolean };
   member_login?: boolean; issuer_retired?: boolean; continuity_configured?: boolean; operator_revocation?: 'available' | 'awaiting-quorum';
@@ -192,7 +193,8 @@ export function GroveLoginButton({ onSession, authorizeRequest, onIssuer, onInfo
     const fields = new FormData(event.currentTarget)
     setPending(true); setError('')
     try {
-      const session = await api<Session>('/auth/grove/member-login', {
+      const personal = await personalLogin(info, String(fields.get('grove_username')), String(fields.get('grove_password')))
+      const session = personal ?? await api<Session>('/auth/grove/member-login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: fields.get('grove_username'), password: fields.get('grove_password'),
           code: fields.get('grove_code') || null }),
@@ -200,7 +202,8 @@ export function GroveLoginButton({ onSession, authorizeRequest, onIssuer, onInfo
       onSession(session)
     } catch (failure) {
       setError(failure instanceof ApiError && failure.status === 401
-        ? '账号、密码或动态验证码不正确。启用了动态验证码的账号需要填写当前验证码。' : groveError(failure))
+        ? '账号、密码或动态验证码不正确。启用了动态验证码的账号需要填写当前验证码。'
+        : failure instanceof Error && !(failure instanceof ApiError) ? failure.message : groveError(failure))
     } finally { setPending(false) }
   }
   if (authorizeRequest && !info?.local_issuer && !destination) return error
@@ -300,7 +303,7 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
   const [retirementDelivery, setRetirementDelivery] = useState<{ delivered: number; required: number }>()
   const retirementIncomplete = retirementDelivery && retirementDelivery.delivered < retirementDelivery.required
   const [accountAction, setAccountAction] = useState<{ action: AccountAction; username?: string; role?: string }>()
-  const manageAccounts = session.grove && session.role === 'node_admin' && data?.account_management
+  const manageAccounts = (session.grove || data?.local_issuer) && session.role === 'node_admin' && data?.account_management
   const [operatorToRevoke, setOperatorToRevoke] = useState<{ id: string; name: string }>()
   const [roleChange, setRoleChange] = useState<{ id: string; name: string; role: 'node_admin' | 'remote_operator' }>()
   const [revocation, setRevocation] = useState('')
@@ -494,7 +497,7 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
             }}>{data.role_votes?.includes(user.id) ? '重新核对批准' : '调整角色'}</button>}
           {manageAccounts && user.pending && <button className="btn btn-secondary btn-small"
             onClick={() => setAccountAction({ action: 'invite', username: user.name, role: user.role })}>重新邀请</button>}
-          {manageAccounts && user.enabled && !own &&
+          {manageAccounts && !data.local_issuer && user.enabled && !own &&
             <button className="btn btn-secondary btn-small" onClick={() => setAccountAction({ action: 'assist', username: user.name })}>协助重置</button>}
           {(!manageAccounts || !user.pending && (!user.enabled || own)) &&
             (!session.grove || !user.enabled || data.operator_revocation !== 'available' || !(user.can_suspend || data.recovery_admin && data.recovery_admin !== user.id && (user.role === 'node_admin' || user.require_mfa))) && <span className="muted">—</span>}
@@ -510,7 +513,7 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
         onClick={() => void directorySync.sync()}><Icon name="refresh" size={14} />{directorySync.checking ? '正在同步…' : '刷新账号目录'}</button>
         {directorySync.message && <p className={directorySync.message.error ? 'error' : 'muted'} role="status">{directorySync.message.text}</p>}</details>
       </>}
-      {accountAction && <GroveAccountDialog {...accountAction} session={session} onClose={() => setAccountAction(undefined)} onUnauthorized={onUnauthorized} />}
+      {accountAction && <GroveAccountDialog {...accountAction} realmId={data?.realm?.id} session={session} onClose={() => setAccountAction(undefined)} onUnauthorized={onUnauthorized} />}
       {operatorToRevoke && <Modal title={`停用 ${operatorToRevoke.name}`} onClose={() => { if (!pending) setOperatorToRevoke(undefined) }}>
         <p>本 Grove 的节点同步后将注销该成员的会话。此操作无法撤销。</p>
         {message && <p className="error" role="alert">{message}</p>}

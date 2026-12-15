@@ -99,6 +99,8 @@ function GrovePanels({ onClose, onSettings }: { onClose: () => void; onSettings:
   const panels = currentId && !local.error ? [...(otherMembers ?? [])].sort((a, b) => a.name.localeCompare(b.name)) : []
   const meshPending = directoryCurrent && otherMembers?.length && otherMembers.every(node => node.status === 'unconfigured')
   return <Modal title="Grove 节点" onClose={onClose} className="grove-panels">
+    <div className="button-row"><a className="btn btn-secondary btn-small" onClick={onClose} href="#/personal">
+      <Icon name="leaf" size={14} />切换或加入其他 Grove</a></div>
     <div className="grove-panel-entry">
       <span className="service-symbol"><Icon name={nodeIcon(listedNodes.find(node => node.local) ?? { local: true })} size={18} /></span>
       <span className="grove-panel-name"><strong>{localName}</strong>

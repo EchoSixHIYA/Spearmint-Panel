@@ -22,7 +22,7 @@ def profile_for(db, username):
 
 def challenge(state, username, address, *, service_controls=False, session_authorization=False):
     now = int(time.time())
-    with auth.authentication_attempt(state, address, now, username=username) as (db, _):
+    with auth.authentication_attempt(state, address, now, username='grove-device:' + username) as (db, _):
         if grove_login.usable_replica(db, now, operational=True) is None:
             raise PeerError('OFFLINE', '此面板尚未同步 Grove 账号目录。')
         _, anchor = grove_authorization.context(db)
@@ -69,7 +69,7 @@ def finish(state, proof, address):
         raise PeerError('DENIED', '登录请求已过期，请重新生成。') from error
 
     now = int(time.time())
-    with auth.authentication_attempt(state, address, now) as (db, _):
+    with auth.authentication_attempt(state, address, now, username='@' + grant['identity'][1]) as (db, _):
         if grove_login.usable_replica(db, now, operational=True) is None:
             raise PeerError('OFFLINE', '此面板尚未同步 Grove 账号目录。')
         realm_id, user_id, epoch, _, _ = grove_authorization.verify(db, proof, state.identity()[0], 'signin')
@@ -95,6 +95,8 @@ def finish(state, proof, address):
         audit(db, account_id, address, 'grove.device_login', user_id)
         username = db.execute('SELECT username FROM panel_account WHERE id=?', (account_id,)).fetchone()[0]
         account = auth.account_for(db, username)
+        db.execute('DELETE FROM login_attempt WHERE address=? AND account_key=?',
+                   (address, auth.digest('grove-device:' + membership.name)))
         service_session = grove_authorization.timed_session(grant)
         session = auth.issue_session(db, account, address, now, mfa_at=now, method='grove-device', grove_replica=True,
                                      token=pending[1], created_at=grant['issued_at'] if service_session else None)

@@ -269,6 +269,11 @@ def login(state: State, username: str, password: str, address: str, *,
             if totp is None and db.execute(
                 "SELECT 1 FROM panel_recovery_code WHERE account_id=? LIMIT 1", (account["id"],),
             ).fetchone() is None:
+                from .grove_initial_accounts import first_enrollment
+                if first_enrollment(db, account):
+                    factors.initialize_vault(state)
+                    db.execute("DELETE FROM panel_auth_flow WHERE account_id=?", (account["id"],))
+                    return issue_flow(db, account, address, now, "totp_rebind", "totp_rebind")
                 raise FactorReenrollmentRequired
             return issue_flow(db, account, address, now, "login", "totp" if totp else "recovery")
         else:

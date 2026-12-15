@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, grove, grove_accounts, grove_authorization, grove_device_login, grove_updates, grove_admission, grove_login, grove_metadata, grove_quorum_join, grove_voters, grove_voter_service, grove_web_join, mesh_enrollment, onboarding, passkeys, seed_admission, seed_wizard
-from . import grove_password_session
+from . import grove_password_session, grove_initial_accounts
 from .build_info import deployment_host, deployment_web, running_build
 from .catalog import RegistrationError, TargetAlreadyRegistered, get_service, list_services
 from .config import Config
@@ -94,12 +94,15 @@ class GroveAccountInvitation(GroveAccountName):
 
 
 class GroveAccountCreate(GroveAccountInvitation):
-    device_key: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+    device_key: str | None = Field(default=None, pattern=grove_accounts.CODE_PATTERN)
+    password: str | None = Field(default=None, min_length=12, max_length=256)
 
 
 class GroveAccountReset(GroveAccountName):
-    code: str = Field(pattern=grove_accounts.CODE_PATTERN)
-    device_key: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+    code: str | None = Field(default=None, pattern=grove_accounts.CODE_PATTERN)
+    device_key: str | None = Field(default=None, pattern=grove_accounts.CODE_PATTERN)
+    password: str | None = Field(default=None, min_length=12, max_length=256)
+    person: dict[str, str] | None = None
 
 
 class GroveRecoveryCode(BaseModel):
@@ -642,6 +645,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.get('/api/v1/auth/grove/info')
     def grove_info():
         info = grove.describe(store)
+        if info.get('account_management'):
+            info['node_id'] = node_id
         info['local_login'] = auth.local_login_available(store)
         if info['configured'] and not info['local_issuer']:
             info['member_login'] = grove_login.available(store)
@@ -681,7 +686,19 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     async def grove_account_result(action, body, request, response, actor=None):
         require_origin(request)
         response.headers['Cache-Control'] = 'no-store'
-        return await accounts.run(action, address=address_of(request), actor=actor, **body.model_dump())
+        address = address_of(request)
+        if await run_in_threadpool(grove_initial_accounts.available, store):
+            if action == 'register' and (not body.code or not body.password):
+                raise PeerError('INVALID_REQUEST', '请填写账号邀请码和密码。')
+            return await run_in_threadpool(grove_initial_accounts.run, store, action, body, address, actor)
+        fields = body.model_dump(exclude_none=True)
+        if action == 'create' and fields.get('password') and 'device_key' not in fields:
+            action = 'invite'
+            fields['initial_password'] = fields.pop('password')
+        if ('password' in fields or action in {'register', 'reset'} and (not body.device_key or not body.code)
+                or action == 'reset' and body.person):
+            raise PeerError('INVALID_REQUEST', '请核对账号和激活方式。')
+        return await accounts.run(action, address=address, actor=actor, **fields)
 
     @app.post('/api/v1/grove/authorization/challenge')
     def grove_authorization_challenge(body: dict = Depends(grove_body), actor: auth.Actor = Depends(require_write)):

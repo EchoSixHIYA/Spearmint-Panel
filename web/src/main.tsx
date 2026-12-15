@@ -14,6 +14,7 @@ import { AccessPage, OperationsPage } from './security-pages'
 import { Sessions } from './sessions'
 import { SignIn } from './sign-in'
 import { GroveAccountAccess } from './grove-account-access'
+import { PersonalPage, GroveBridge } from './personal-page'
 import { GroveDeviceAccess } from './grove-device-access'
 import { FirstFactor, Setup, takeSetupEntry } from './onboarding'
 import { GroveAuthorize, GroveReturn, takeGroveDestination, takeGroveReturn } from './grove-auth'
@@ -138,8 +139,10 @@ function App() {
       location.hash = completed ? '#/signin' : '#/overview'
     }} />
   if (!session && route.page === 'grove-device-login') return <GroveDeviceAccess onSession={signedIn} />
-  if (!session && (route.page === 'grove-register' || route.page === 'grove-forgot')) return <GroveAccountAccess
-    key={route.page} mode={route.page === 'grove-register' ? 'register' : 'reset'} />
+  if (route.page === 'personal') return <PersonalPage key={route.id} create={route.id === 'new'} signedIn={!!session} />
+  if (route.page === 'personal-bridge') return <GroveBridge signedIn={session || null} />
+  if (['grove-register','grove-forgot','grove-activate'].includes(route.page)) return <GroveAccountAccess
+    key={route.page} mode={route.page === 'grove-register' ? 'register' : route.page === 'grove-activate' ? 'activate' : 'reset'} />
   if (!session || changingFactors) return <SignIn key={changingFactors ? 'factor-change' : route.id ?? route.page} initialError={error}
     authorizeRequest={route.page === 'grove-authorize' ? route.id : undefined}
     mode={route.page === 'auth-enroll' ? 'enroll' : route.page === 'auth-recover' ? 'recover' : 'signin'}
