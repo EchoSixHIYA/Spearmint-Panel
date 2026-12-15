@@ -8,6 +8,7 @@ import { GroveServiceSetup } from './remote-service-setup'
 import { ServiceDeployment, deployedBySpearmint } from './service-deployment'
 import { ServiceAccessLinks, type AccessLink } from './service-access-links'
 import { ServiceConfigEditor, type ConfigBinding } from './service-config'
+import { CloneService } from './service-clone'
 import { HostServiceAuthorization } from './host-service-authorization'
 import { ServiceGroupActions, ServiceGroupEditor, type GroveGroups, type GroupTarget, type ServiceGroup } from './service-groups'
 import { allowNavigation } from './navigation-guard'
@@ -237,6 +238,7 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
   const flow = useServiceOperation(path, session, version, refreshConsole)
   const [confirmRemoval, setConfirmRemoval] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [cloning, setCloning] = useState(false)
   const [configBinding, setConfigBinding] = useState<ConfigBinding>()
   const availableAction = status === 'running' ? 'stop' : status === 'stopped' || status === 'failed' ? 'start' : undefined
   const primary = availableAction ?? 'start'
@@ -260,9 +262,11 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
       canRestart={!actionBlock && !!availableAction && allowed.includes('restart')}
       onClose={() => setDrawerOpen(false)} onRemove={() => { setDrawerOpen(false); setConfirmRemoval(true) }}
       onConfig={binding => { setDrawerOpen(false); setConfigBinding(binding) }}
+      onClone={() => { setDrawerOpen(false); setCloning(true) }}
       onRestart={() => {
         if (confirm(`重启 ${name}？操作由所属节点执行。`)) { setDrawerOpen(false); void flow.submit('restart') }
       }} />}
+    {cloning && <CloneService source={target} serviceId={serviceId} name={name} nodeName={nodeName} onClose={() => setCloning(false)} />}
     {confirmRemoval && <ServiceRowRemoval target={target} serviceId={serviceId} name={name} nodeName={nodeName}
       onClose={() => setConfirmRemoval(false)} />}
     {configBinding && <Modal className="service-config-modal" title={`${name} · 配置文件`}
@@ -272,9 +276,13 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
   </div>
 }
 
-function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, writeBlocked, canRestart, onClose, onRemove, onRestart, onConfig }: {
+function canClone(service?: Detail) {
+  return service?.managed && !service.controls_only && !!service.command && !service.runtime
+}
+
+function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, writeBlocked, canRestart, onClose, onRemove, onRestart, onConfig, onClone }: {
   target: string; serviceId: string; name: string; nodeName: string; detailsHref: string; writeBlocked: boolean; canRestart: boolean;
-  onClose: () => void; onRemove: () => void; onRestart: () => void; onConfig: (service: ConfigBinding) => void
+  onClose: () => void; onRemove: () => void; onRestart: () => void; onConfig: (service: ConfigBinding) => void; onClone: () => void
 }) {
   const { session, onUnauthorized } = useConsole()
   const detail = useWorkspace<Detail>(target, session, 'detail', { service_id: serviceId }, onUnauthorized)
@@ -285,6 +293,7 @@ function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, w
       <a href={detailsHref} onClick={onClose}><Icon name="info" size={17} />服务详情<Icon name="chevron-right" size={15} /></a>
       {service && service.config_path !== undefined && <button type="button" disabled={writeBlocked}
         onClick={() => onConfig(service)}><Icon name="file-text" size={17} />{service.config_path ? '编辑配置文件' : '设置配置文件'}</button>}
+      {canClone(service) && <button type="button" disabled={writeBlocked} onClick={onClone}><Icon name="copy" size={17} />克隆服务</button>}
       <button type="button" disabled={!canRestart} onClick={onRestart}><Icon name="refresh" size={17} />重启服务</button>
     </div>
     {detail.error ? <Notice tone="amber">{detail.error}</Notice> : !detail.data ? <Loading /> :
@@ -383,6 +392,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
   const [tab, setTab] = useState(initialTab === 'logs' || initialTab === 'history' || initialTab === 'links'
     ? initialTab : initialTab === 'access' ? 'settings' : 'overview')
   const [confirmation, setConfirmation] = useState<string>()
+  const [cloning, setCloning] = useState(false)
   const [editing, setEditing] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const local = target === 'local', nodeName = local ? localName : listedNodes.find(node => node.id === target)?.name || target
   const path = local ? `/services/${id}` : `/peers/${target}/services/${id}`
@@ -477,10 +487,12 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
       {current.command && <details className="service-settings-command"><summary>启动命令</summary><pre className="command-block">{current.command}</pre></details>}
       <section className="service-advanced-management" role="group" aria-labelledby="service-advanced-title"><h3 id="service-advanced-title">高级管理</h3>
         <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />打开该节点终端</a>
+          {canClone(current) && <button className="btn btn-secondary btn-small" disabled={writeBlocked} onClick={() => setCloning(true)}><Icon name="copy" size={15} />克隆服务</button>}
           <button className="btn btn-secondary btn-small" onClick={() => setTab('mapping')}><Icon name="globe" size={15} />公网映射<Badge tone="amber">规划中</Badge></button>
           <button className="btn btn-danger btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('remove')}>取消登记</button></div>
       </section>
     </Panel>}
+    {current && cloning && <CloneService source={target} serviceId={id} name={current.name} nodeName={nodeName} onClose={() => setCloning(false)} />}
     {current && tab === 'update' && canUpdateCode && <Panel title="更新服务"><ServiceDeployment target={target} service={current} onChanged={detail.reload} onOpen={() => setTab('overview')} /></Panel>}
     {current && tab === 'mapping' && <div className="stack"><div className="button-row"><button className="btn btn-ghost btn-small" onClick={() => setTab('settings')}><Icon name="arrow-left" size={14} />返回高级管理</button><Badge tone="amber">规划中</Badge></div>
       <FrpMappings path={path} session={session} onUnauthorized={onUnauthorized} stale={unavailable} /></div>}

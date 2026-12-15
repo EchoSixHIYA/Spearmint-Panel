@@ -30,7 +30,7 @@ from .peer.service_setup import LocalAdmin, acting_as
 from .service_artifacts import MAX_UPLOAD, docker_arguments, docker_invocation, ensure_package_executables, unpack
 from .service_command import command_spec
 from .deployment_options import options as deployment_options
-from . import deployment_runtime
+from . import deployment_runtime, service_clone
 from .deployment_location import MARKER, claim, location, owns_code
 from .state import StateError, audit
 
@@ -63,6 +63,7 @@ class ServiceDeployments:
         self.cache.mkdir(mode=0o700, exist_ok=True)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.apps.mkdir(mode=0o700, exist_ok=True)
+        self.exports = service_clone.Exports(self)
 
     def dispatch(self, pair, params):
         if params.keys() != {'identity', 'action', 'body'}:
@@ -112,9 +113,12 @@ class ServiceDeployments:
             with self.lock:
                 if action == 'capabilities' and not body:
                     return {'deployment': 2, 'max_upload': MAX_UPLOAD, 'chunk': BULK_CHUNK, 'window': 2,
+                            'clone': 1, 'platform': service_clone.platform_id(),
                             'bulk_upload': 1, 'options': 1, 'code_ownership': 1, 'managed_directory': 1,
                             'docker_authorization': 1 if sys.platform == 'linux' else 0,
                             'default_directory': str(self.apps), 'formats': ['zip', 'tar', 'tar.gz']}
+                if isinstance(action, str) and action.startswith('clone-'):
+                    return self.exports.request(actor, action, body, BULK_CHUNK)
                 if action == 'list' and not body:
                     jobs = [json.loads(path.read_text(encoding='utf-8')) for path in self.root.glob('*.json')]
                     return {'jobs': [{k: v for k, v in self.view(job).items() if k not in {'command', 'log', 'options', 'received'}}
@@ -183,8 +187,13 @@ class ServiceDeployments:
 
     def begin(self, actor, body):
         expected = {'job', 'kind', 'name', 'command', 'service_id', 'version', 'filename', 'size'}
-        if not expected <= body.keys() or body.keys() - expected - {'options', 'sha256', 'directory'} or not isinstance(body['kind'], str) or body['kind'] not in {'package', 'command', 'docker', 'rollback'} or not isinstance(body['name'], str):
+        if not expected <= body.keys() or body.keys() - expected - {'options', 'sha256', 'directory', 'clone'} or not isinstance(body['kind'], str) or body['kind'] not in {'package', 'command', 'docker', 'rollback'} or not isinstance(body['name'], str):
             raise PeerError('INVALID_REQUEST', 'Invalid deployment configuration')
+        if 'clone' in body:
+            service_clone.validate_clone(body['clone'], self.node_id, body['kind'])
+            if (body['service_id'] is not None or body['version'] is not None or 'directory' in body
+                    or body['kind'] == 'package' and not body.get('sha256')):
+                raise StateError('克隆只能创建独立服务，不能覆盖目标节点的登记或目录。')
         identifier = body['job']
         path = self.path(identifier)
         identity = acting_as(actor)
@@ -233,6 +242,8 @@ class ServiceDeployments:
             raise StateError('请核对程序包摘要。')
         app = app or identifier
         default = self.apps / app
+        if 'clone' in body and default.exists():
+            raise StateError('克隆目标目录已存在，请重新发起。')
         previous_directory = service.spec.get('deployment', {}).get('directory', str(default)) if service else str(default)
         selected = location(body.get('directory', previous_directory), default)
         if service is None and selected != default.resolve() and (selected / MARKER).is_file():
@@ -263,7 +274,7 @@ class ServiceDeployments:
         if digest:
             job.update(received=[], received_bytes=0)
             cached = self.cache / (digest + '.archive')
-            if size and cached.is_file() and cached.stat().st_size == size:
+            if size and 'clone' not in body and cached.is_file() and cached.stat().st_size == size:
                 destination = self.root / (identifier + '.upload')
                 try:
                     os.link(cached, destination)
@@ -471,6 +482,10 @@ class ServiceDeployments:
                     raise StateError('服务当前状态无法确认，请等待启停操作结束后部署。')
                 self.save(job, before=snapshot(before), was_running=observed.status == 'running', old_manifest=self.manifest(job['app']))
                 metadata = {'app': job['app'], 'release': job['id'], 'kind': job['kind'], 'source': 'managed', 'directory': str(app_dir)}
+                clone = job.get('request', {}).get('clone')
+                if clone:
+                    service_clone.validate_clone(clone, self.node_id, job['kind'])
+                    metadata['cloned_from'] = {'node': clone['node'], 'service': clone['service']}
                 settings = deployment_options(job.get('options'))
                 if job['kind'] == 'rollback':
                     desired = self.manifest(job['app'])['previous']
@@ -490,7 +505,8 @@ class ServiceDeployments:
                         metadata['sha256'] = digest.hexdigest()
                         cwd = str(unpack(upload, Path(cwd), job['filename']))
                         cached = self.cache / (digest.hexdigest() + '.archive')
-                        if not cached.exists():
+                        # A live clone can contain edited secrets. Do not keep another archive of them.
+                        if not clone and not cached.exists():
                             temporary = cached.with_suffix('.new')
                             shutil.copyfile(upload, temporary)
                             temporary.replace(cached)
@@ -531,6 +547,8 @@ class ServiceDeployments:
                     template = '{"Id":{{json .Id}},"Os":{{json .Os}},"Config":{"Volumes":{{json .Config.Volumes}}}}'
                     image_info = json.loads(self.docker(job, ['image', 'inspect', '--format', template, image]))
                     metadata['image_id'] = image_info['Id']
+                    if clone and clone['image_id'] != image_info['Id']:
+                        raise StateError('目标节点的镜像与源容器不一致，已停止创建容器。')
                     arguments = docker_arguments(job['command'], image_override=image_info['Id'])
                     mounts = self.docker(job, ['container', 'inspect', '--format', '{{json .Mounts}}', before.target]) if before else '[]'
                     extra = deployment_runtime.container_data(arguments[:arguments.index(image_info['Id'])], json.loads(mounts), image_info, job['app'])
@@ -575,6 +593,8 @@ class ServiceDeployments:
                     rollback_name = self.docker(job, ['container', 'inspect', '--format', '{{.Name}}', target]).splitlines()[-1].lstrip('/')
                     self.save(job, rollback_container=target, rollback_container_name=rollback_name)
                     self.rename_container(job, target, spec.get('container_name') or job['original_name'])
+                if clone:
+                    service_clone.apply_settings(spec, clone)
                 with self.state.connect(read_only=True) as db:
                     actor.require(db)
                 if before:
@@ -591,6 +611,8 @@ class ServiceDeployments:
                 driver = self.controller.drivers[new_service.driver]
                 driver.apply(new_service, 'start', driver.inspect(new_service))
                 self.wait_running(new_service, job=job)
+                if clone and clone['autostart']:
+                    new_service = service_clone.enable_boot(self.state, new_service)
                 manifest = {'current': snapshot(new_service), 'previous': snapshot(before)}
                 write_private(control / 'manifest.json', json.dumps(manifest).encode('utf-8'))
                 self.save(job, status='succeeded', phase='部署完成', error=None)
@@ -717,6 +739,9 @@ class ServiceDeployments:
                 path.unlink(missing_ok=True)
 
     def recover(self):
+        for path in self.root.glob('*.clone'):
+            if ID.fullmatch(path.stem):
+                path.unlink(missing_ok=True)
         for path in self.root.glob('*.json'):
             job = json.loads(path.read_text(encoding='utf-8'))
             if job['status'] == 'deploying':
@@ -737,6 +762,7 @@ class ServiceDeployments:
     def reap(self):
         retries = []
         with self.lock:
+            self.exports.reap()
             self.workers = {key: thread for key, thread in self.workers.items() if thread.is_alive()}
             paths = sorted(self.root.glob('*.json'), key=lambda path: path.stat().st_mtime, reverse=True)
             for index, path in enumerate(paths):
@@ -760,5 +786,6 @@ class ServiceDeployments:
 
     def shutdown(self):
         self.stopping.set()
+        self.exports.shutdown()
         for thread in self.workers.values():
             thread.join(timeout=45)

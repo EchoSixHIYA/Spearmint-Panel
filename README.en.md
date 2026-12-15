@@ -131,6 +131,14 @@ Use Code and updates in service details to replace an archive, edit the startup 
 
 Default readiness checks that the process remains running and waits for Docker HEALTHCHECK when present. Optional local HTTP, TCP and command checks have configurable timeouts and stability periods; container commands execute inside the container. The panel reports readiness, failure reasons and recovery. Rollback restores code, configuration or the old container, without reverting data or database schemas. Back up application data before upgrading.
 
+### Clone a service
+
+Open **Services → More actions → Clone service**, review the source directory and select a different Grove node with the same operating system and CPU architecture. The current panel and both nodes must support cloning. The destination prepares dependencies, registers a separate service, starts it and checks readiness. A duplicate name blocks the clone. The original service keeps running.
+
+- Spearmint snapshots the current code directory. For manually registered code, start the command with a literal absolute `cd` or `cd /d` path. The copy starts from its own managed directory and supports code updates.
+- Archives are limited to 1 GiB compressed, 4 GiB expanded and 100,000 entries. Git metadata, common caches, logs, `.venv` and configured persistent directories are excluded, except for the declared configuration file. Review credentials and unseparated data in the directory. Check ports, database connections and other external dependencies before starting a second instance.
+- Single-container clones pull and verify the same image ID and use independent volumes. External mounts, volume contents, configuration files outside the application and adopted system services or containers are unsupported.
+
 ### Update Grove nodes
 
 Once the nodes run native packages with group update support, sign in as a Grove administrator and open **Deployments → Grove group update**. Check for a signed GitHub release and start the update. Each node first tries to download the archive for its platform from GitHub, then tries other members of the same Grove over Mesh. The installer restarts the panel, and the update page shows each node’s result. Offline nodes receive the update when they reconnect while the job is active.

@@ -41,6 +41,7 @@ from .peer.workspace import CONFIG_ACTIONS, Workspace
 from .service_groups import ServiceGroups
 from . import grove_service_groups, grove_group_runs
 from .service_deployment import BULK_CHUNK, ServiceDeployments
+from .clone_transfer import CloneJobs, CloneRequest
 from .seeding import SeedDeployments
 from .state import State, StateError
 from .platforms import capabilities
@@ -484,6 +485,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     voter_jobs.cancel()
                     await asyncio.gather(task, rollout, voter_jobs, return_exceptions=True)
                     await group_runs.shutdown()
+                    await clones.shutdown()
                     wizard.shutdown()
                     await run_in_threadpool(groups.shutdown)
                     await run_in_threadpool(remote.service_setup.host_authorization.shutdown)
@@ -916,21 +918,35 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                 raise PeerError('SEED_SOURCE_OFFLINE', 'The selected executor is not reachable over Mesh') from error
             raise
 
-    @app.post('/api/v1/peers/{target}/service-deployment/{action}')
-    async def service_deployment_request(target: str, action: Literal['capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history'],
-                                         request: Request, actor: auth.Actor = Depends(require_admin_write)):
-        body = await read_grove_body(request, 64 * 1024)
+    async def deployment_call(target, action, body, actor):
         if target in ('local', node_id):
             return await remote.work(deployments.request, service_setup.LocalAdmin(actor), action, body)
         pair = remote.pair_for(target)
         identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'deployment')
         params = {'identity': identity, 'action': action, 'body': body}
         try:
-            return await remote.call(target, deployments.method, params, diagnostic=True)
+            method = deployments.upload_method if action == 'write' and 'sha256' in body else deployments.method
+            return await remote.call(target, method, params, diagnostic=True)
         except PeerError as error:
             if action != 'capabilities' or error.code != 'UNSUPPORTED_METHOD':
                 raise
             return await remote.call(target, 'grove.deploy.v1', params, diagnostic=True)
+
+    clones = CloneJobs(deployment_call)
+
+    @app.post('/api/v1/service-clones', status_code=202)
+    async def start_clone(body: CloneRequest, actor: auth.Actor = Depends(require_admin_write)):
+        return clones.start(actor, body)
+
+    @app.get('/api/v1/service-clones/{job}')
+    async def clone_status(job: str, actor: auth.Actor = Depends(require_admin)):
+        return clones.status(actor, job)
+
+    @app.post('/api/v1/peers/{target}/service-deployment/{action}')
+    async def service_deployment_request(target: str, action: Literal['capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history', 'clone-plan'],
+                                         request: Request, actor: auth.Actor = Depends(require_admin_write)):
+        body = await read_grove_body(request, 64 * 1024)
+        return await deployment_call(target, action, body, actor)
 
     @app.put('/api/v1/peers/{target}/service-deployment-upload/{identifier}')
     async def service_deployment_upload(target: str, identifier: str, offset: int, request: Request,

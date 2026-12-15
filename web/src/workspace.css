@@ -73,6 +73,20 @@ button.service-action-receipt { border: 0; padding: 0; background: none; color: 
 .service-action-drawer .modal-heading { margin-bottom: 4px; }
 .service-drawer-node { margin: 0 0 18px; }
 .service-drawer-actions { display: grid; gap: 7px; margin-bottom: 12px; }
+.service-clone.console-modal { width: min(560px, calc(100vw - 28px)); white-space: normal; overflow-wrap: anywhere; text-align: left; font-weight: 400; }
+.service-clone .modal-actions { margin-top: 4px; }
+.service-clone .clone-summary > details { min-width: 0; }
+.service-clone .clone-route { display: flex; align-items: center; gap: 9px; overflow-wrap: anywhere; flex-wrap: wrap; }
+.service-clone .clone-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr)); }
+.service-clone .clone-fields label { display: grid; gap: 7px; min-width: 0; font-weight: 600; }
+.service-clone .clone-fields .input { min-width: 0; width: 100%; }
+.service-clone .clone-summary { background: #f5f9f5; border: 1px solid var(--edge); padding: 14px; border-radius: 10px; display: grid; gap: 10px; font-size: 13px; }
+.service-clone .clone-summary > div { display: grid; grid-template-columns: 70px minmax(0,1fr); gap: 10px; }
+.service-clone .clone-summary span { color: var(--muted); }
+.service-clone .clone-summary :is(pre,code) { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
+.service-clone .clone-summary summary { cursor: pointer; font-weight: 600; }
+.service-clone .tiny { line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
+.service-clone progress { display: block; width: 100%; margin-bottom: 6px; accent-color: #237456; }
 .service-drawer-actions > :is(a,button) { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; color: var(--ink); background: #fff; font: inherit; text-align: left; }
 .service-drawer-actions > a > :last-child { margin-left: auto; color: var(--muted); }
 .service-drawer-actions > :is(a,button:enabled):hover { background: #eff5ef; }

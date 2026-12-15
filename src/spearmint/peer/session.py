@@ -244,7 +244,9 @@ class Session:
         self.pending[request_id] = (method, result)
         try:
             self.send({"type": "request", "id": request_id, "method": method, "params": params})
-            bulk_update = method == 'grove.deploy.upload' or method == "grove.update.v1" and params.get("action") == "chunk"
+            bulk_update = (method == 'grove.deploy.upload'
+                           or method == 'grove.deploy.v2' and params.get('action') == 'clone-read'
+                           or method == "grove.update.v1" and params.get("action") == "chunk")
             timeout = 10 if bulk_update or method == WORKSPACE_CONFIG_METHOD else 5 if method == "service.logs" else DEADLINE
             if self.latency.fresh(self.loop.time()):
                 # The responder's handler keeps its own DEADLINE. Leave a
