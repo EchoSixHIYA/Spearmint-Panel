@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { type NodeView } from './console-data'
 import { Icon, nodeConnectionLabel, shortId } from './ui'
 import { NetworkCanvas } from './network-canvas'
@@ -6,6 +6,7 @@ import { useNetworkMemory, type RememberedEdge } from './network-memory'
 import { NodeResourceStats, useNodeResources, type NodeResourceSample } from './node-resources'
 import './network-map.css'
 import { graphLayers, linkGeometry } from './network-geometry'
+import { ringLayout, ringWires } from './network-rings'
 import { nodeIcon, nodeTypes } from './node-types'
 
 type Link = { id: string; from: string; to: string; kind: 'active' | 'selected' | 'alternative'; shared?: boolean; pending?: boolean }
@@ -200,8 +201,57 @@ function MapRelay({ id, alternative }: { id: string; alternative: boolean }) {
   </div>
 }
 
-export function NetworkMap({ mini = false, compact = false, target, alternative, onPick, onNodeMenu }: {
-  mini?: boolean; compact?: boolean; target?: string; alternative?: readonly string[]; onPick?: (id: string) => void
+function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu }: {
+  current: string; depths: Map<string, number>; links: Link[]; byId: Map<string, NodeView>
+  resources: ReadonlyMap<string, NodeResourceSample>; target?: string; onNodeMenu?: NodeMenuHandler
+}) {
+  const [portrait, setPortrait] = useState(false)
+  useLayoutEffect(() => {
+    const query = matchMedia('(max-width: 700px) and (orientation: portrait)')
+    const resize = () => setPortrait(query.matches)
+    resize()
+    query.addEventListener('change', resize)
+    return () => query.removeEventListener('change', resize)
+  }, [])
+  // Metrics and heartbeat changes must not rerun the layout or wire routing.
+  const signature = JSON.stringify([[...depths], links.map(({ from, to }) => [from, to])])
+  const { layout, wires } = useMemo(() => {
+    const layout = ringLayout(current, depths, links, portrait)
+    return { layout, wires: ringWires(layout, links) }
+  }, [current, signature, portrait])
+  const [hover, setHover] = useState<string>()
+  const { cx, cy, width, height, cards, rings } = layout
+  return <div className={portrait ? 'mesh-rings is-portrait' : 'mesh-rings'} role="group" aria-label={`以当前节点为中心，${cards.length} 个节点，${links.length} 条链路`}
+    style={{ width, height }}>
+    <svg className="mesh-connections" aria-hidden="true">
+      {rings.map(({ rx, ry }) => <ellipse key={rx} cx={cx} cy={cy} rx={rx} ry={ry} className="mesh-orbit" />)}
+      {links.map(({ id, from, to, kind, pending }) => {
+        const line = wires.get(from + '/' + to)
+        if (!line) return null
+        const first = line[0], last = line.at(-1)!
+        const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
+        const highlighted = hover === from || hover === to
+        return <g key={id} data-from={from} data-to={to}
+          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}`}>
+          <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
+          <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
+        </g>
+      })}
+    </svg>
+    {cards.map(({ id, left, top, width, height }) => {
+      const node = byId.get(id)
+      return <div key={id} className="mesh-orbit-card" style={{ left, top, width, height }}
+        onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(undefined)}
+        onFocus={() => setHover(id)} onBlur={() => setHover(undefined)}>
+        {node ? <MapNode node={node} sample={resources.get(id)} plotted selected={target === id} onNodeMenu={onNodeMenu} />
+          : <MapRelay id={id} alternative={false} />}
+      </div>
+    })}
+  </div>
+}
+
+export function NetworkMap({ mini = false, compact = false, rings = false, target, alternative, onPick, onNodeMenu }: {
+  mini?: boolean; compact?: boolean; rings?: boolean; target?: string; alternative?: readonly string[]; onPick?: (id: string) => void
   onNodeMenu?: NodeMenuHandler
 }) {
   const { nodes, current, paths, depths: rememberedDepths, edges } = useNetworkMemory()
@@ -221,6 +271,8 @@ export function NetworkMap({ mini = false, compact = false, target, alternative,
     <NetworkCanvas mini={mini} compact={compact} current={current.id}
       label={mini ? '节点关系画布' : compact ? '节点连接拓扑画布' : '网络拓扑画布'}>
       {mini ? <NetworkPreview current={current} levels={levels} byId={byId} links={links} paths={paths} />
+        : rings && !alternative && !onPick ? <NodeRings current={current.id} depths={depths} links={links} byId={byId}
+          resources={resources} target={target} onNodeMenu={onNodeMenu} />
         : <div className="mesh-graph" role="group" aria-label={`已报告的网络拓扑，${depths.size} 个节点，${links.length} 条链路`}
           style={compact ? { '--mesh-level-count': levels.size } as CSSProperties : undefined}>
           <Connections links={links} />

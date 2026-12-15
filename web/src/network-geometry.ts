@@ -24,7 +24,7 @@ type Box = { left: number; top: number; right: number; bottom: number; width: nu
 type Point = { x: number; y: number }
 const padding = 7
 
-function segmentBlocked(a: Point, b: Point, box: Box) {
+export function segmentBlocked(a: Point, b: Point, box: Box) {
   // Slab intersection, including diagonals of a sampled Bezier. Padding keeps
   // both the wire and its halo outside a card even between adjacent samples.
   let low = 0, high = 1

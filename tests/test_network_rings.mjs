@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { graphLayers, segmentBlocked } from '../web/src/network-geometry.ts'
+import { ringLayout, ringWires } from '../web/src/network-rings.ts'
+
+function check(parents, extra = [], portrait = false) {
+  const links = parents.flatMap((p, i) => p == null ? [] : [{ from: String(p), to: String(i + 1) }]).concat(extra)
+  const nodes = Array.from({ length: parents.length + 1 }, (_, i) => String(i))
+  const depths = graphLayers('0', nodes, links, new Map())
+  const layout = ringLayout('0', depths, links, portrait)
+  const { cards, width, height } = layout
+  const byId = new Map(cards.map(c => [c.id, c]))
+  assert.equal(byId.size, nodes.length)
+  assert.equal(byId.get('0').x, width / 2)
+  assert.equal(byId.get('0').y, height / 2)
+  for (const a of cards) {
+    assert.ok(a.left > 0 && a.top > 0 && a.right < width && a.bottom < height)
+    for (const b of cards) if (a !== b) {
+      assert.ok(Math.abs(a.x - b.x) >= a.width + 23 || Math.abs(a.y - b.y) >= a.height + 23)
+    }
+  }
+  const wires = ringWires(layout, links)
+  assert.equal(wires.size, links.length)
+  for (const { from, to } of links) {
+    const points = wires.get(from + '/' + to)
+    for (const [id, p] of [[from, points[0]], [to, points.at(-1)]]) {
+      const c = byId.get(id)
+      const edge = Math.max(Math.abs(c.x - p.x) / c.width, Math.abs(c.y - p.y) / c.height)
+      assert.ok(Math.abs(edge - .5) < 1e-6)
+    }
+    for (let i = 1; i < points.length; i++) {
+      for (const c of cards) if (c.id !== from && c.id !== to) {
+        assert.ok(!segmentBlocked(points[i - 1], points[i], c), from + ' to ' + to + ' crosses ' + c.id)
+      }
+    }
+  }
+  const reversed = graphLayers('0', nodes.reverse(), [...links].reverse(), new Map())
+  assert.deepEqual(ringLayout('0', reversed, [...links].reverse(), portrait), layout)
+  return layout
+}
+
+test('current node stays centered and probes do not invent edges', () => {
+  check([])
+  const map = check([0, 0, 0, 0, 0, null, 0, 0, 0, 1, 1, 9])
+  assert.equal(map.rings.length, 2)
+  for (const { id, x, y } of map.cards.slice(1)) {
+    const ring = map.rings[Number(id) < 10 ? 0 : 1]
+    assert.ok(Math.abs(Math.hypot((x - map.cx) / ring.rx, (y - map.cy) / ring.ry) - 1) < .001)
+  }
+})
+
+test('portrait rings use the vertical space while keeping the local node centered', () => {
+  const map = check([0, 0, 0, 0, 0, null, 0, 0, 0, 1, 1, 9], [], true)
+  assert.ok(map.height > map.width)
+})
+
+test('large star networks preserve every connection around intervening cards', () => {
+  for (const count of [1, 2, 3, 5, 8, 10, 12, 16, 34, 128, 200]) check(Array(count).fill(0))
+})
+
+test('multiple hops and same-ring cross-links avoid every other card', () => {
+  check(Array.from({ length: 65 }, (_, i) => Math.floor(i / 4)), [{ from: '1', to: '3' }, { from: '6', to: '14' }])
+})

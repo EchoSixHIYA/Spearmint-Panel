@@ -120,7 +120,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
           <datalist id="nodes-search-options">{listedNodes.map(node => <option key={node.id} value={node.name}>{shortId(node.id)}</option>)}</datalist></form>
       </div>
       {searchError && <p className="nodes-search-error" role="status">{searchError}</p>}
-      <div className="overview-network-main nodes-network-canvas"><NetworkMap compact target={target} onNodeMenu={(node, anchor) => setMenu({ node, anchor })} /></div>
+      <div className="overview-network-main nodes-network-canvas"><NetworkMap compact rings target={target} onNodeMenu={(node, anchor) => setMenu({ node, anchor })} /></div>
     </section>
     {menu && <NodeMenu {...menu} close={closeMenu} voting={() => setVoterNode(menu.node)} />}
     {voterNode && <VoterDialog node={voterNode} close={() => setVoterNode(undefined)} />}
