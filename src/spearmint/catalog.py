@@ -63,7 +63,7 @@ class Service:
 
     @property
     def logs_available(self) -> bool:
-        return not self.existing_windows_service or bool(self.spec.get('log_path'))
+        return not self.existing_windows_service or bool(self.spec.get('log_path')) or self.spec.get('log_source') == 'auto'
 
     @property
     def host_permissions(self) -> bool:

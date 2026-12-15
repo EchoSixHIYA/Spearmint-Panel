@@ -216,10 +216,23 @@ class WindowsServiceDriver:
 
     def logs(self, service: Service, tail: int) -> LogSnapshot:
         path = service.spec.get('log_path')
-        if not path:
-            raise HostError('No application log file has been configured for this Windows service')
         self.inspect(service)
-        return application_log(path, tail)
+        if path:
+            return application_log(path, tail)
+        if service.spec.get('log_source') != 'auto':
+            raise HostError('No application log file has been configured for this Windows service')
+        if path := self.detect_log(service.target):
+            try:
+                return application_log(path, tail)
+            except HostError:
+                pass  # Log rotation between lookup and read.
+        name, display = service.target, None
+        try:
+            with self.open_service(name, query_config=True, host_permissions=service.host_permissions) as (scm, handle):
+                display = scm.QueryServiceConfig(handle)[8]
+        except HostError:
+            pass
+        return service_events(name, display, tail)
 
     def detect_log(self, target: str) -> str | None:
         import winreg
@@ -310,6 +323,58 @@ def command_arguments(command: str) -> list[str]:
         return [arguments[index] for index in range(count.value)]
     finally:
         free(ctypes.cast(arguments, wintypes.HLOCAL))
+
+
+def service_events(name: str, display: str | None, tail: int) -> LogSnapshot:
+    """Only service-specific Application providers and exact SCM names."""
+    import pywintypes
+    import win32evtlog as events
+
+    lines = []
+    read = False
+    limit = min(max(tail, 1), 200)
+    deadline = time.monotonic() + 2
+    for title in dict.fromkeys((name, display)):
+        if not title or not valid_name(title) or ("'" in title and '"' in title):
+            continue
+        literal = f"'{title}'" if "'" not in title else f'"{title}"'
+        filters = (
+            ('Application', f"*[System[Provider[@Name={literal}]]]"),
+            ('System', "*[System[Provider[@Name='Service Control Manager']] and "
+                       f"EventData[Data[@Name='param1']={literal}]]"),
+        )
+        for channel, query in filters:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                stream = events.EvtQuery(channel, events.EvtQueryChannelPath | events.EvtQueryReverseDirection, query)
+                remaining = limit + 1
+                while remaining and time.monotonic() < deadline:
+                    batch = events.EvtNext(stream, min(remaining, 16), 300)
+                    read = True
+                    if not batch:
+                        break
+                    remaining -= len(batch)
+                    for item in batch:
+                        root = ElementTree.fromstring(events.EvtRender(item, events.EvtRenderEventXml))
+                        system = root.find('{*}System')
+                        if system is None:
+                            continue
+                        stamp = system.find('{*}TimeCreated').get('SystemTime', '')
+                        provider = system.find('{*}Provider').get('Name', '')
+                        number = system.findtext('{*}EventID', '')
+                        parts = [node.text for node in root.findall('{*}EventData/{*}Data') if node.text]
+                        detail = ' · '.join(' '.join(text.split()) for text in parts)[:1500]
+                        lines.append(f'{stamp} [Windows {channel} · {provider} #{number}] {detail}'.rstrip())
+            except (pywintypes.error, OSError, ElementTree.ParseError):
+                continue
+    if not lines:
+        return LogSnapshot('暂无该服务的 Windows 事件，未找到可读的应用日志。' if read else
+                           '未找到可读的应用日志，当前无法读取该服务的 Windows 事件。', False)
+    lines.sort()
+    data = '\n'.join(lines[-limit:]).encode()
+    return format_log_snapshot(Capture(0, data[-LOG_LIMIT:], b'', len(data) > LOG_LIMIT or len(lines) > limit),
+                               tail, 'Cannot read Windows service events')
 
 
 def application_log(path: str, tail: int) -> LogSnapshot:

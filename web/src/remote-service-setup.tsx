@@ -16,7 +16,7 @@ type Candidate = { target: string; name: string }
 type Registered = Candidate & { id: string; managed: boolean; version: number; command?: string }
 type Candidates = { candidates: Candidate[]; registered: Registered[]; truncated: boolean; next_offset?: number | null; previous_offset?: number | null }
 type Capabilities = { kinds: Kind[]; workflow?: number; checks?: boolean; commands?: boolean; scripts?: boolean; host_authorization?: number; docker_authorization?: number }
-type Readiness = { ready: boolean; log_path?: string | null; observe_ready?: boolean; logs_ready?: boolean;
+type Readiness = { ready: boolean; log_path?: string | null; automatic_logs?: boolean; observe_ready?: boolean; logs_ready?: boolean;
   control?: Record<string, boolean>; reason?: string; account?: string; enable_command?: string }
 type SetupProps = { session: Session; onUnauthorized: () => void }
 type Action = 'kinds' | 'running' | 'inspect' | 'take-over' | 'manage'
@@ -273,10 +273,15 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
               <label><input type="radio" name="takeover-mode" checked={registrationMode === 'observe'} disabled={busy} onChange={() => setRegistrationMode('observe')} />观察状态与日志</label>
             </fieldset>}
             <label className="field-label">服务名称<input className="input" name="name" maxLength={80} placeholder={candidate?.name} disabled={busy} /></label>
-            {kind === 'windows' && (checked?.log_path ? <p className="muted">已识别应用日志 <code>{checked.log_path}</code></p>
-              : <label className="field-label">目标 Windows 应用日志的绝对路径
-              <input className="input" name="log_path" maxLength={420} required disabled={busy} placeholder={'C:\\Apps\\MyApp\\logs\\app.log'} />
-            </label>)}
+            {kind === 'windows' && <>
+              <p className="muted">{checked?.log_path ? <>已识别应用日志 <code>{checked.log_path}</code></>
+                : checked?.automatic_logs ? '自动查找应用日志，找不到时显示该服务的 Windows 事件。'
+                : '当前节点版本需要日志文件。更新目标节点后可自动读取 Windows 事件。'}</p>
+              <details><summary>指定应用日志文件{checked?.automatic_logs || checked?.log_path ? '（可选）' : ''}</summary>
+                <input className="input" name="log_path" aria-label="应用日志文件" maxLength={420} disabled={busy}
+                  placeholder={'C:\\Apps\\MyApp\\logs\\app.log'} />
+              </details>
+            </>}
             <div className="button-row registration-submit"><button className="btn btn-primary" disabled={busy}>核对登记信息<Icon name="arrow-right" size={15} /></button></div>
           </form>}
           </div>

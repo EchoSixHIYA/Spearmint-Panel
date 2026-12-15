@@ -241,10 +241,8 @@ class ServiceSetup:
                 raise PeerError('SERVICE_STOPPED', 'The service is no longer running')
             if not management['ready']:
                 raise PeerError('HOST_PERMISSION', 'Require permission to control the Windows service')
-            if log_path is None:
-                log_path = windows.detect_log(target)
-            if log_path is None:
-                return {'ready': True, 'log_path': None}
+            if not log_path:
+                return {'ready': True, 'log_path': windows.detect_log(target), 'automatic_logs': True}
             try:
                 application_log(log_path, 1)
             except HostError as error:
@@ -273,10 +271,12 @@ class ServiceSetup:
         if kind == 'systemd':
             spec.update(runtime='systemd-system', host_permissions=True)
         elif kind == 'windows':
-            if not checked.get('log_path'):
-                raise PeerError('SERVICE_LOG', 'Provide the Windows service application log file')
             target = target.lower()
-            spec.update(runtime='windows-service', host_permissions=True, log_path=checked['log_path'])
+            spec.update(runtime='windows-service', host_permissions=True)
+            if body.log_path:
+                spec['log_path'] = body.log_path
+            else:
+                spec['log_source'] = 'auto'
         else:
             driver = 'docker'
             spec['stop_timeout'] = 8
