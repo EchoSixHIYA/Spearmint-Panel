@@ -27,6 +27,11 @@ class PeerWorkTest(unittest.IsolatedAsyncioTestCase):
             await lane.slots.acquire()
 
     async def test_full_state_pool_does_not_block_identity_or_drop_burst(self):
+        # IsolatedAsyncioTestCase traces every scheduled callback in debug mode.
+        # Run this burst with the server's loop settings and the real queue deadline.
+        loop = asyncio.get_running_loop()
+        self.addCleanup(loop.set_debug, loop.get_debug())
+        loop.set_debug(False)
         lane = self.panel.local_work
         await self.occupy(lane)
         expected = list(range(services.LOCAL_QUEUE_LIMIT))
