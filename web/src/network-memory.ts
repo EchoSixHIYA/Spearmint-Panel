@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useConsole, type NodeView } from './console-data'
+import { sessionScope } from './membership'
 import { shortId } from './ui'
 import { isNodeIcon, isNodeType, type NodeIcon, type NodeType } from './node-types'
 
@@ -36,7 +37,7 @@ function read(key: string): Snapshot | undefined {
 /** A display-only snapshot. Cached nodes never carry live status, peer configuration, or permissions. */
 export function useNetworkMemory() {
   const { listedNodes, local, grove, directoryCurrent, meshCurrent, session, nodeNotesCurrent } = useConsole()
-  const key = `spearmint-network-v1:${JSON.stringify([session.username, session.role ?? 'node_admin'])}`
+  const key = `spearmint-network-v1:${JSON.stringify([sessionScope(session), session.role ?? 'node_admin'])}`
   const memory = useRef<{ key: string; snapshot?: Snapshot; raw?: string } | null>(null)
   if (!memory.current) memory.current = { key, snapshot: read(key) }
   let previous = memory.current.key === key ? memory.current.snapshot : read(key)

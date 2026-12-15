@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { type Session, usePoll } from './api'
+import { sessionScope } from './membership'
 import type { Service } from './services'
 import type { NodeDirectory } from './remote-catalog'
 import { shortId } from './ui'
@@ -188,8 +189,9 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
   }, [directory.directoryExpiresAt])
   // Link health must not wait for every remote service catalog to answer.
   const peers = usePoll<Peer[]>(admin ? '/peers?watch=true' : null, onUnauthorized)
-  const directories = useRemoteDirectoryReads(admin ? peers.data : undefined, session, onUnauthorized, `${session.username}/${realmId ?? ''}`)
-  const catalog = useServiceCatalog(directories.data, peers.data, `${session.username}/${realmId ?? ''}`)
+  const scope = `${sessionScope(session)}/${realmId ?? ''}`
+  const directories = useRemoteDirectoryReads(admin ? peers.data : undefined, session, onUnauthorized, scope)
+  const catalog = useServiceCatalog(directories.data, peers.data, scope)
   const remoteCatalog = { data: catalog, requestedAt: directories.requestedAt, error: directories.error }
   const peerEvidence = usePeerEvidence(peers)
   const services = usePoll<Service[]>(admin ? '/services' : null, onUnauthorized)

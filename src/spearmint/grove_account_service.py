@@ -13,6 +13,23 @@ from .peer.policy import credentials_current, require_pair
 from .peer.protocol import PeerError
 
 
+def mixed_person_formats(proposals, required):
+    """Check whether a majority agrees on everything except the new field."""
+    for group in proposals.values():
+        record = group[0]['record']
+        if not isinstance(record, dict):
+            continue
+        data = record.get('account')
+        profile = data.get('profile') if isinstance(data, dict) else None
+        if not isinstance(profile, dict) or 'person_id' not in profile:
+            continue
+        original = {k: v for k, v in profile.items() if k != 'person_id'}
+        legacy = {**record, 'account': {**data, 'profile': original}}
+        if len(group) + len(proposals.get(account.digest_of(legacy), [])) >= required:
+            return True
+    return False
+
+
 class GroveAccountService:
     def __init__(self, state, remote):
         self.state = state
@@ -94,6 +111,12 @@ class GroveAccountService:
                         self.term = max(self.term, reply['promised'][0])
                 votes = max(proposals.values(), key=len, default=[])
                 if len(votes) <= len(voters) // 2:
+                    # Older voters ignore mint_person. If only the optional
+                    # binding differs, restart prepare with the old format.
+                    # Never combine votes on two different proposal digests.
+                    if proof.get('mint_person') and mixed_person_formats(proposals, len(voters) // 2 + 1):
+                        proof = {k: v for k, v in proof.items() if k != 'mint_person'}
+                        continue
                     for code in ('DENIED', 'CONFLICT', 'INVALID_REQUEST'):
                         errors = [reply for reply in changes if isinstance(reply, PeerError) and reply.code == code]
                         if len(errors) > len(voters) // 2:
@@ -144,6 +167,8 @@ class GroveAccountService:
             recovery = token_urlsafe(32)
             change['recovery_hash'] = account.hash_code(recovery)
             result['recovery_code'] = recovery
+        if action in {'create', 'register'}:
+            proof['mint_person'] = True
         if device_key is not None:
             change['device_key'] = device_key
         if code is not None:

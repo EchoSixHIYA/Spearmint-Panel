@@ -295,6 +295,12 @@ def proposal(state, db, change, proof, verify_authorization):
             raise PeerError('INVALID_REQUEST', '请提供有效的登录设备公钥。')
         next_account['device_key'] = raw.device_key
         next_account['profile'] = {**profile, 'enabled': True}
+        if operation in {'create', 'register'} and proof.get('mint_person') is True:
+            # Only the coordinator supplies a nonce. Each voter computes the
+            # binding itself, and signs it with the rest of this account.
+            from . import grove_membership
+            public_key = db.execute('SELECT public_key FROM grove_realm').fetchone()[0]
+            next_account['profile']['person_id'] = grove_membership.origin_person(public_key, profile['id'], raw.request_id)
         next_account['credential_revision'] += 1
     if operation in {'create', 'register', 'reset', 'recovery-code'}:
         if not raw.recovery_hash:
@@ -418,6 +424,13 @@ def apply(state, db, approved, source):
             raise PeerError('CONFLICT', '该账号变更未包含在已确认的历史权限中。')
     validate_votes(ACCEPTED, votes, roster, {**slot(record), 'term': term, 'proposal': digest_of(record), 'configuration': configuration})
     account, profile = record['account'], record['account']['profile']
+    from . import grove_membership
+    public_key = db.execute('SELECT public_key FROM grove_realm').fetchone()[0]
+    person = grove_membership.person_for(public_key, profile)
+    prior = previous['profile'] if previous else legacy_profile(db, name)
+    if prior and (prior['id'] != profile['id'] or prior['enabled'] and
+                  grove_membership.person_for(public_key, prior) != person):
+        raise PeerError('CONFLICT', '账号更新不能替换已绑定的个人身份。')
     if account.get('password_hash') is not None or account.get('totp') is not None:
         raise PeerError('DENIED', 'Grove 不再接收可复用的登录材料。')
     private = None if account.get('device_key') else login_password(state, db, name)

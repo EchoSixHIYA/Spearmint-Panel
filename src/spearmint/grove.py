@@ -154,6 +154,7 @@ def create(state: State, config: Config, name: str, actor: auth.Actor) -> dict:
 
 
 def user_id(realm: str, account: str) -> str:
+    """Stable Grove-local membership key retained by sessions, grants and audit."""
     return 'usr1-' + sha256((realm + '\0' + account).encode()).hexdigest()[:32]
 
 
@@ -237,14 +238,12 @@ def describe(state: State, *, private: bool = False) -> dict:
                     if not row['frozen'] and not row['issuer_paused'] and directory['expires_at'] > int(time.time()):
                         result['member_directory'] = member_directory_version(directory)
                     if not row['issuer_paused']:
-                        revoked = {item[0] for item in db.execute('SELECT user_id FROM grove_login_revocation')}
-                        roles = {item['user_id']: item['role'] for item in db.execute('SELECT user_id,role FROM grove_login_role')}
-                        users = grove_accounts.profile_overlay(db, directory['users'])
-                        result['users'] = [user | {'enabled': user['enabled'] and user['id'] not in revoked,
-                                                  'role': roles.get(user['id'], user['role']),
+                        from . import grove_membership
+                        result['users'] = [user | {'person_id': member.person_id, 'enabled': member.enabled,
+                                                  'role': member.role,
                                                   'pending': bool(user.get('account_directory') and not user['enabled']),
-                                                  'can_suspend': user['role'] == 'remote_operator' and roles.get(user['id']) != 'node_admin'}
-                                           for user in users]
+                                                  'can_suspend': user['role'] == 'remote_operator' and member.role != 'node_admin'}
+                                           for user, member in grove_membership.directory(db, row, directory['users'])]
                         if not row['is_issuer'] and result.get('issuer_retired'):
                             if result['identity_voter']:
                                 result['operator_revocation'] = 'available' if result.get('member_directory') else 'awaiting-quorum'

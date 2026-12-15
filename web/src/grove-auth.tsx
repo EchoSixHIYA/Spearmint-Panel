@@ -7,6 +7,7 @@ import { isAutomaticQuorumInvitation, isQuorumInvitation, isSignedGroveInvitatio
 import { CopyGroveInvitation, GroveInvitationField } from './grove-invitation-fields'
 import { startBrowserJoin } from './grove-join'
 import { GroveAccountDialog, type AccountAction } from './grove-account-access'
+import { isOwnMembership } from './membership'
 import './identity.css'
 
 export type GroveInfo = { configured: boolean; realm?: GroveRealm; local_issuer?: boolean; frozen?: string; issuer_paused?: boolean;
@@ -18,7 +19,7 @@ export type GroveInfo = { configured: boolean; realm?: GroveRealm; local_issuer?
   identity_voter?: boolean;
   directory_requested_at?: Record<string, number>; directory_mesh_requested_at?: Record<string, number>;
   member_directory?: MemberDirectoryVersion;
-  members?: DirectoryMember[]; users?: { id: string; name: string; role: string; enabled: boolean; require_mfa?: boolean; can_suspend?: boolean; pending?: boolean }[]; valid_until?: number; sequence?: number }
+  members?: DirectoryMember[]; users?: { id: string; person_id?: string | null; name: string; role: string; enabled: boolean; require_mfa?: boolean; can_suspend?: boolean; pending?: boolean }[]; valid_until?: number; sequence?: number }
 
 type DirectorySyncReport = {
   realm_id: string; previous_sequence: string | null; member_directory: MemberDirectoryVersion;
@@ -476,9 +477,11 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
         <button className="btn btn-primary" disabled={pending} onClick={() => void retire()}>{pending ? '正在核对成员…' : '确认退役并下载'}</button>
       </Modal>}
       {mode === 'identity' && <>
-      {data.users ? <div className="table-wrap"><table className="data-table identity-account-table"><thead><tr><th>账号</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>
-        {data.users.map(user => <tr key={user.id}>
-          <td><strong>{user.name}</strong>{session.grove && [session.username, session.display_name].includes(user.name) && <span className="identity-current-account">当前账号</span>}</td>
+      {data.users ? <div className="table-wrap"><table className="data-table identity-account-table"><thead><tr><th>账号</th><th>本 Grove 角色</th><th>成员状态</th><th>操作</th></tr></thead><tbody>
+        {data.users.map(user => {
+          const own = isOwnMembership(session, data.realm?.id, user)
+          return <tr key={user.id}>
+          <td><strong>{user.name}</strong>{own && <span className="identity-current-account">当前账号</span>}</td>
           <td>{user.role === 'node_admin' ? '管理员' : '操作员'}</td>
           <td><Badge tone={user.enabled ? 'green' : user.pending ? 'amber' : 'neutral'}>{user.enabled ? '有效' : user.pending ? '待激活' : '已停用'}</Badge></td>
           <td><div className="identity-account-actions">
@@ -491,16 +494,16 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
             }}>{data.role_votes?.includes(user.id) ? '重新核对批准' : '调整角色'}</button>}
           {manageAccounts && user.pending && <button className="btn btn-secondary btn-small"
             onClick={() => setAccountAction({ action: 'invite', username: user.name, role: user.role })}>重新邀请</button>}
-          {manageAccounts && user.enabled && ![session.username, session.display_name].includes(user.name) &&
+          {manageAccounts && user.enabled && !own &&
             <button className="btn btn-secondary btn-small" onClick={() => setAccountAction({ action: 'assist', username: user.name })}>协助重置</button>}
-          {(!manageAccounts || !user.pending && (!user.enabled || [session.username, session.display_name].includes(user.name))) &&
+          {(!manageAccounts || !user.pending && (!user.enabled || own)) &&
             (!session.grove || !user.enabled || data.operator_revocation !== 'available' || !(user.can_suspend || data.recovery_admin && data.recovery_admin !== user.id && (user.role === 'node_admin' || user.require_mfa))) && <span className="muted">—</span>}
           </div></td>
-        </tr>)}
+        </tr>})}
         {!data.users.length && <tr><td colSpan={4} className="muted">暂无 Grove 账号。</td></tr>}
       </tbody></table></div> : <p className="muted">正在同步 Grove 账号…</p>}
       <details className="identity-metadata"><summary>诊断详情</summary><dl className="facts">
-        <div><dt>身份编号</dt><dd>{data.realm ? <CopyValue value={data.realm.id} short /> : '—'}</dd></div>
+        <div><dt>Grove 编号</dt><dd>{data.realm ? <CopyValue value={data.realm.id} short /> : '—'}</dd></div>
         <div><dt>目录版本</dt><dd>{data.sequence ?? '—'}</dd></div>
         <div><dt>同步状态</dt><dd>{directoryCurrent ? '已同步' : '等待同步'}</dd></div>
       </dl><button className="btn btn-secondary btn-small" disabled={directorySync.checking || !!data.frozen || !!data.issuer_paused && !data.issuer_retired}
@@ -509,7 +512,7 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
       </>}
       {accountAction && <GroveAccountDialog {...accountAction} session={session} onClose={() => setAccountAction(undefined)} onUnauthorized={onUnauthorized} />}
       {operatorToRevoke && <Modal title={`停用 ${operatorToRevoke.name}`} onClose={() => { if (!pending) setOperatorToRevoke(undefined) }}>
-        <p>成员收到停用记录后会注销该账号的会话。此操作无法撤销。</p>
+        <p>本 Grove 的节点同步后将注销该成员的会话。此操作无法撤销。</p>
         {message && <p className="error" role="alert">{message}</p>}
         <button className="btn btn-primary" disabled={pending} onClick={() => void revokeOperator()}>{pending ? '正在同步…' : '确认停用'}</button>
       </Modal>}

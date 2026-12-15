@@ -326,10 +326,11 @@ def idempotency_key(request: Request) -> str:
     return keys[0]
 
 
-def session_data(actor: auth.Actor) -> dict:
+def session_data(store: State, actor: auth.Actor) -> dict:
     result = {"username": actor.username, "csrf_token": actor.csrf_token, "role": actor.role}
     if actor.grove:
-        result.update(grove=True, display_name=actor.display_name)
+        from . import grove_membership
+        result.update(grove=True, display_name=actor.display_name, membership=grove_membership.session_context(store, actor))
     return result
 
 
@@ -339,7 +340,7 @@ def set_session(store: State, request: Request, response: Response, session: tup
     if actor is None:
         raise HTTPException(401, "Sign in required")
     response.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_SECONDS, path="/", secure=True, httponly=True, samesite="strict")
-    return session_data(actor)
+    return session_data(store, actor)
 
 
 async def passkey_body(request: Request) -> PasskeyResponse:
@@ -1241,7 +1242,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     @app.get("/api/v1/session")
     def session_info(actor: auth.Actor = Depends(require_actor)):
-        return session_data(actor)
+        return session_data(store, actor)
 
     @app.delete("/api/v1/session", status_code=204)
     def delete_session(actor: auth.Actor = Depends(require_write)):

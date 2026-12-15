@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, type Session } from './api'
+import { sessionScope } from './membership'
 import { useConsole, refreshConsole } from './console-data'
 import { localServiceHref, remoteServiceHref } from './grove-navigation'
 import { Badge, bytes, Icon, Loading, Modal, Notice } from './ui'
@@ -34,7 +35,7 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
   source: string; serviceId: string; name: string; nodeName: string; onClose: () => void
 }) {
   const { session, local, listedNodes, onUnauthorized } = useConsole()
-  const key = ['spearmint-clone', session.username, source, serviceId].join('/')
+  const key = ['spearmint-clone', sessionScope(session), source, serviceId].join('/')
   const [job, setJob] = useState(() => savedJob(key))
   const [receipt, setReceipt] = useState<Receipt>()
   const [plan, setPlan] = useState<Plan>()

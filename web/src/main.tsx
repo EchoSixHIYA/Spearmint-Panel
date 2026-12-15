@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ApiError, api, type Session } from './api'
+import { sessionScope } from './membership'
 import { ConsoleData, useConsole, usePreferences } from './console-data'
 import { adminPages, ConsoleLayout, useRoute } from './console-layout'
 import { AlertsPage, AuditPage, FuturePage, OverviewPage } from './console-pages'
@@ -148,7 +149,7 @@ function App() {
     signedInForRequest={groveRequestSignIn?.request === route.id && groveRequestSignIn.csrf === session.csrf_token}
     onReauthenticate={() => void signOut(null)} reauthenticating={pending} reauthenticationError={error} />
   const page = ['signin', 'auth-recover', 'grove-register', 'grove-forgot'].includes(route.page) ? 'services' : route.page
-  return <ConsoleData key={session.username} session={session} onUnauthorized={expireSession} preferences={preferences} webBuild={webBuild}>
+  return <ConsoleData key={sessionScope(session)} session={session} onUnauthorized={expireSession} preferences={preferences} webBuild={webBuild}>
     <ConsoleLayout page={page} onSignOut={() => void signOut()} signingOut={pending}>
       {error && <Notice tone="amber">{error}</Notice>}
       {session.grove_management_ready === false && session.role === 'node_admin' &&

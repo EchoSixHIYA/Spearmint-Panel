@@ -67,6 +67,15 @@ class GrovePasswordSessionTest(unittest.TestCase):
                     response = client.post('/api/v1/auth/grove/member-login', headers=headers, json=login)
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertTrue(response.json()['grove_management_ready'])
+                    membership = response.json()['membership']
+                    self.assertRegex(membership['person_id'], r'^pid1-[a-f0-9]{48}$')
+                    self.assertEqual(membership['member_id'], fixture.users[0]['id'])
+                    self.assertEqual(membership['realm_id'], fixture.realm['id'])
+                    self.assertEqual(membership['role'], 'node_admin')
+                    self.assertEqual(client.get('/api/v1/session').json()['membership'], membership)
+                    users = client.get('/api/v1/grove').json()['users']
+                    self.assertEqual(next(u for u in users if u['name'] == 'admin')['person_id'], membership['person_id'])
+                    self.assertNotIn('users', client.get('/api/v1/auth/grove/info').json())
                     headers['X-CSRF-Token'] = response.json()['csrf_token']
                     token = client.cookies.get(auth.COOKIE)
                     response = client.post('/api/v1/grove/updates', headers=headers,

@@ -1,13 +1,11 @@
 """Authenticate a Grove user using a one-use challenge and a device-held key."""
 from hashlib import sha256
-import json
 from secrets import token_urlsafe
 from threading import Lock
 import time
 from types import SimpleNamespace
 
-from . import auth, factors, grove, grove_accounts, grove_authorization, grove_login
-from .peer.grove_service_admin import admin_revision
+from . import auth, factors, grove_accounts, grove_authorization, grove_login, grove_membership
 from .peer.protocol import PeerError
 from .state import audit
 
@@ -31,9 +29,9 @@ def challenge(state, username, address, *, service_controls=False, session_autho
         profile = profile_for(db, username)
         if profile is None or not profile['enabled']:
             raise PeerError('DENIED', 'Grove 账号暂不可用。')
-        identity = admin_revision(db, anchor['realm_id'], profile['id'], require_admin=False)
-        changed_role = db.execute('SELECT role FROM grove_login_role WHERE user_id=?', (profile['id'],)).fetchone()
-        effective_role = changed_role['role'] if changed_role else profile['role']
+        membership = grove_membership.resolve(db, anchor['realm_id'], profile['id'])
+        identity = membership.revision(db)
+        effective_role = membership.role
         if session_authorization:
             scopes = grove_authorization.ADMIN_SIGNIN if effective_role == 'node_admin' else grove_authorization.ACCOUNT_SIGNIN
         else:
@@ -80,11 +78,8 @@ def finish(state, proof, address):
         with _lock:
             if _pending.pop((state.directory, nonce), None) != pending:
                 raise PeerError('DENIED', '此登录请求已经使用。')
-        realm = db.execute('SELECT manifest,public_key FROM grove_realm WHERE id=?', (realm_id,)).fetchone()
-        base = grove.verified('directory', json.loads(realm['manifest']), realm['public_key'])['users']
-        profile = next(profile for profile in grove_accounts.profile_overlay(db, base) if profile['id'] == user_id)
-        changed_role = db.execute('SELECT role FROM grove_login_role WHERE user_id=?', (user_id,)).fetchone()
-        role = changed_role['role'] if changed_role else profile['role']
+        membership = grove_membership.resolve(db, realm_id, user_id)
+        role = membership.role
         linked = db.execute('SELECT account_id,valid_until FROM grove_account WHERE user_id=?', (user_id,)).fetchone()
         account_id = linked['account_id'] if linked else 'acctg-' + sha256((realm_id + '\0' + user_id).encode()).hexdigest()[:32]
         if linked is None:
@@ -96,7 +91,7 @@ def finish(state, proof, address):
             db.execute('UPDATE panel_account SET role=?,enabled=1,require_mfa=1 WHERE id=?', (role, account_id))
         db.execute('''INSERT INTO grove_account VALUES (?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
                       display_name=excluded.display_name,identity_epoch=excluded.identity_epoch,valid_until=-1''',
-                   (account_id, user_id, profile['name'], epoch, -1))
+                   (account_id, user_id, membership.name, epoch, -1))
         audit(db, account_id, address, 'grove.device_login', user_id)
         username = db.execute('SELECT username FROM panel_account WHERE id=?', (account_id,)).fetchone()[0]
         account = auth.account_for(db, username)

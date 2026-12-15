@@ -13,6 +13,7 @@ from spearmint.peer.grove_service_admin import source_identity
 from spearmint.peer.protocol import PeerError
 from spearmint.peer.services import PeerServices
 from spearmint import grove_roles
+from spearmint import grove_membership
 
 
 class Coordinator:
@@ -167,12 +168,25 @@ class GrovePartitionTest(unittest.TestCase):
 
     def test_role_change_collects_votes_automatically(self):
         actor = self.fixture.login()
+        realm, operator = self.fixture.realm['id'], self.fixture.users[1]['id']
+        with self.state.connect(read_only=True) as db:
+            before = grove_membership.resolve(db, realm, operator)
+            with self.assertRaises(PeerError):
+                grove_membership.resolve(db, realm, operator, admin=True)
         coordinator = Coordinator(self.fixture, 1)
         result = asyncio.run(coordinator.approve_grove_role(actor, self.fixture.users[1]['id'], 'node_admin'))
         self.assertTrue(result['applied'])
         with self.state.connect(read_only=True) as db:
             self.assertEqual(db.execute('SELECT role FROM grove_login_role WHERE user_id=?',
                                        (self.fixture.users[1]['id'],)).fetchone()[0], 'node_admin')
+            after = grove_membership.resolve(db, realm, operator, admin=True)
+            self.assertEqual(before.person_id, after.person_id)
+            self.assertEqual(before.member_id, after.member_id)
+            self.assertNotEqual(before.revision(db), after.revision(db))
+            with self.assertRaises(PeerError):
+                grove_membership.resolve(db, realm, after.person_id, admin=True)
+            with self.assertRaises(PeerError):
+                after.require('grv1-' + 'f' * 32, admin=True)
 
     def test_role_update_is_checked_by_each_approving_voter(self):
         actor = self.fixture.login()

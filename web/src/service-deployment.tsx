@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, timestamp } from './api'
+import { sessionScope } from './membership'
 import { refreshConsole, useConsole } from './console-data'
 import { localServiceHref, remoteServiceSyncHref } from './grove-navigation'
 import { useUnsavedChanges } from './navigation-guard'
@@ -25,7 +26,7 @@ function saved(key: string): string | undefined { try { const value = localStora
 
 export function ServiceDeployment({ target, service, onChanged, onOpen }: { target: string; service?: Service; onChanged?: () => void; onOpen?: () => void }) {
   const { session, onUnauthorized } = useConsole()
-  const key = storageKey(target, service) + '/' + session.username
+  const key = storageKey(target, service) + '/' + sessionScope(session)
   const [jobId, setJobId] = useState(() => saved(key))
   const [job, setJob] = useState<Job>()
   const [kind, setKind] = useState(service?.driver === 'docker' ? 'docker' : 'package')

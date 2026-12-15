@@ -9,6 +9,9 @@ from pyotp import TOTP
 
 from spearmint import auth, grove, grove_accounts, grove_authorization, grove_continuity, grove_device_login, grove_login
 from spearmint.grove_account_service import GroveAccountService
+from spearmint import grove_membership
+from spearmint.maintenance import backup, restore, verify_backup
+from spearmint.state import State
 from spearmint.peer.grove_service_admin import source_identity
 from spearmint.peer.pairing import configured
 from spearmint.peer.protocol import PeerError, wire_b64
@@ -76,11 +79,17 @@ class GroveAccountTest(unittest.IsolatedAsyncioTestCase):
         self.network.pop(self.three.local_id)
         invite = await self.one.grove_accounts.run('invite', 'invitee', 'fixture', role='remote_operator', actor=self.admin)
         users = grove.describe(self.two.state, private=True)['users']
-        self.assertTrue(next(user for user in users if user['name'] == 'invitee')['pending'])
+        pending = next(user for user in users if user['name'] == 'invitee')
+        self.assertTrue(pending['pending'])
+        self.assertIsNone(pending['person_id'])
         key = Ed25519PrivateKey.generate()
         registered = await self.two.grove_accounts.run('register', 'invitee', 'fixture', code=invite['code'],
                                                         device_key=public_key(key))
         self.assertIn('recovery_code', registered)
+        with self.one.state.connect(read_only=True) as db:
+            certified = grove_accounts.certificate(self.one.state, db, 'invitee')['proposal']['account']['profile']
+        self.assertEqual(certified['id'], pending['id'])
+        self.assertRegex(certified['person_id'], grove_membership.PERSON_ID)
         with self.assertRaises(PeerError) as error:
             await self.two.grove_accounts.run('register', 'invitee', 'fixture', code=invite['code'],
                                               device_key=public_key(key))
@@ -91,6 +100,9 @@ class GroveAccountTest(unittest.IsolatedAsyncioTestCase):
         self.network[self.three.local_id] = self.three
         self.assertTrue(await self.three.sync())
         self.assertTrue(await self.member.sync())
+        for link in self.links:
+            users = grove.describe(link.state, private=True)['users']
+            self.assertEqual(next(user for user in users if user['name'] == 'invitee')['person_id'], certified['person_id'])
         self.assertIsNotNone(device_login(self.member.state, 'invitee', key))
         with self.one.state.connect(read_only=True) as db:
             snapshot = grove_continuity.snapshot(self.one.state, db, self.fixture.realm['id'], self.member.local_id)
@@ -106,9 +118,40 @@ class GroveAccountTest(unittest.IsolatedAsyncioTestCase):
             db.execute('UPDATE grove_login_continuity SET lease_until=lease_until-900')
             self.assertEqual(db.execute('SELECT count(*) FROM grove_login_verifier').fetchone()[0], 0)
         offline_session = device_login(self.member.state, 'invitee', key)
-        self.assertEqual(auth.actor_for(self.member.state, offline_session[0], 'fixture').role, 'remote_operator')
+        actor = auth.actor_for(self.member.state, offline_session[0], 'fixture')
+        self.assertEqual(actor.role, 'remote_operator')
+        self.assertEqual(grove_membership.session_context(self.member.state, actor)['person_id'], certified['person_id'])
+
+    async def test_mixed_voter_rollout_retries_a_single_compatible_format(self):
+        # One new voter, one older voter and one offline. Older voters ignore
+        # unknown proof metadata, but must still sign the exact same proposal.
+        self.network.pop(self.three.local_id)
+        original = self.two.grove_accounts.dispatch
+        rounds = []
+
+        def old_voter(pair, params):
+            if params['action'] == 'prepare':
+                rounds.append(params['term'])
+                params = {**params, 'proof': {k: v for k, v in params['proof'].items() if k != 'mint_person'}}
+            return original(pair, params)
+
+        self.two.grove_accounts.dispatch = old_voter
+        key = Ed25519PrivateKey.generate()
+        receipt = await self.one.grove_accounts.run('create', 'mixed', 'fixture', role='remote_operator',
+                                                   device_key=public_key(key), actor=self.admin)
+        self.assertEqual(receipt['confirmed'], 2)
+        self.assertEqual(len(rounds), 2)
+        self.assertLess(rounds[0], rounds[1])
+        with self.two.state.connect(read_only=True) as db:
+            self.assertNotIn('person_id', grove_accounts.record_for(db, 'mixed')['profile'])
+        users = grove.describe(self.one.state, private=True)['users']
+        person = next(user for user in users if user['name'] == 'mixed')['person_id']
+        token, _ = device_login(self.two.state, 'mixed', key)
+        actor = auth.actor_for(self.two.state, token, 'fixture')
+        self.assertEqual(grove_membership.session_context(self.two.state, actor)['person_id'], person)
 
     async def test_admin_creation_assisted_and_self_service_reset(self):
+        before = grove_membership.session_context(self.one.state, self.admin)
         second_key = Ed25519PrivateKey.generate()
         await self.one.grove_accounts.run('create', 'second-admin', 'fixture', role='node_admin',
                                           device_key=public_key(second_key), actor=self.admin)
@@ -127,11 +170,34 @@ class GroveAccountTest(unittest.IsolatedAsyncioTestCase):
         own_reset = await self.three.grove_accounts.run('reset', 'admin', 'fixture', code=reset['recovery_code'],
                                                          device_key=public_key(key))
         self.assertNotEqual(reset['recovery_code'], own_reset['recovery_code'])
-        self.assertIsNotNone(device_login(self.three.state, 'admin', key))
+        token, _ = device_login(self.three.state, 'admin', key)
+        after = auth.actor_for(self.three.state, token, 'fixture')
+        self.assertEqual(grove_membership.session_context(self.three.state, after), before)
         for code in (assistance['code'], reset['recovery_code']):
             with self.assertRaises(PeerError) as error:
                 await self.one.grove_accounts.run('reset', 'admin', 'fixture', code=code, device_key=public_key(key))
             self.assertEqual(error.exception.code, 'DENIED')
+
+    async def test_restore_preserves_both_legacy_and_new_identity_bindings(self):
+        state = self.one.state
+        result = await self.one.grove_accounts.run('create', 'new-person', 'fixture', role='remote_operator',
+            device_key=public_key(Ed25519PrivateKey.generate()), actor=self.admin)
+        before = grove.describe(state, private=True)['users']
+        binding = next(u['person_id'] for u in before if u['name'] == 'new-person')
+        await self.two.grove_accounts.run('reset', 'new-person', 'fixture', code=result['recovery_code'],
+                                         device_key=public_key(Ed25519PrivateKey.generate()))
+        folder = state.directory.parent / 'verified-snapshot'
+        self.assertEqual(backup(state, folder), self.one.local_id)
+        self.assertEqual(verify_backup(folder)['node_id'], self.one.local_id)
+        destination = State(state.directory.parent / 'restored')
+        destination.prepare_directory()
+        restore(destination, folder, None)
+        self.assertEqual(destination.verify_schema()[1], state.verify_schema()[1])
+        with destination.connect(read_only=True) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM session').fetchone()[0], 0)
+            self.assertEqual(grove_accounts.record_for(db, 'new-person')['profile']['person_id'], binding)
+        users = grove.describe(destination, private=True)['users']
+        self.assertEqual({u['id']: u['person_id'] for u in users}, {u['id']: u['person_id'] for u in before})
 
     async def test_recovery_code_can_be_generated_for_existing_grove_account(self):
         code = await self.one.grove_accounts.run('recovery-code', 'admin', 'fixture',

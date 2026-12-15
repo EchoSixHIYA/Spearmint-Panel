@@ -295,6 +295,11 @@ def login(state: State, username: str, password: str, code: str | None, address:
             return None
         now = int(time.time())
         realm = db.execute('SELECT id FROM grove_realm').fetchone()
+        from . import grove_membership
+        membership = grove_membership.resolve(db, realm['id'], verifier['user_id'])
+        if (membership.epoch != verifier['epoch'] or membership.role != verifier['effective_role']
+                or membership.name != verifier['username']):
+            raise PeerError('CONFLICT', 'Grove 成员信息正在同步，请稍后重试。')
         linked = db.execute('SELECT * FROM grove_account WHERE user_id=?', (verifier['user_id'],)).fetchone()
         if linked and verifier['epoch'] < linked['identity_epoch']:
             raise PeerError('DENIED', 'Grove credential version is older than the current identity')
