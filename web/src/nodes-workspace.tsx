@@ -76,6 +76,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
   const { listedNodes, local, session, onUnauthorized, groveDetails, groveError, directoryCurrent } = useConsole()
   const [nodeAccess, setNodeAccess] = useState(() => new URLSearchParams(location.hash.split('?')[1]).get('join') === '1')
   const [menu, setMenu] = useState<Menu>()
+  const [statsSlot, setStatsSlot] = useState<HTMLDivElement | null>(null)
   const [voterNode, setVoterNode] = useState<NodeView>()
   const [query, setQuery] = useState('')
   const [searchError, setSearchError] = useState('')
@@ -109,18 +110,19 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
     <section className="hero-garden overview-network nodes-network" aria-labelledby="page-title">
       <header className="overview-network-heading">
         <div><div className="hero-kicker"><span className="pulse-dot" />GROVE / NODES</div><h1 id="page-title" tabIndex={-1}>节点</h1>
-          <p>右键节点打开操作菜单 · 拖动画布 · Ctrl + 滚轮缩放</p></div>
+          <p>悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放</p></div>
         <div className="overview-network-actions"><button className="btn btn-ghost nodes-refresh" aria-label="刷新节点状态" onClick={refreshConsole}><Icon name="refresh" size={16} /></button>
           <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? '邀请节点' : '设置 Grove'}</button>
           <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />添加节点</a></div>
       </header>
       <div className="nodes-network-tools"><span>{listedNodes.length ? `${listedNodes.length} 个节点 · ${listedNodes.filter(node => node.status === 'online').length} 个当前连通` : 'Grove 网络'}</span>
+        <div className="nodes-ring-stats" ref={setStatsSlot} />
         <form onSubmit={find} className="nodes-network-search"><Icon name="search" size={15} /><input ref={search} type="search" aria-label="查找节点" list="nodes-search-options"
           value={query} onChange={event => { setQuery(event.target.value); setSearchError('') }} placeholder="查找节点，回车打开操作…" />
           <datalist id="nodes-search-options">{listedNodes.map(node => <option key={node.id} value={node.name}>{shortId(node.id)}</option>)}</datalist></form>
       </div>
       {searchError && <p className="nodes-search-error" role="status">{searchError}</p>}
-      <div className="overview-network-main nodes-network-canvas"><NetworkMap compact rings target={target} onNodeMenu={(node, anchor) => setMenu({ node, anchor })} /></div>
+      <div className="overview-network-main nodes-network-canvas"><NetworkMap compact rings statsSlot={statsSlot} target={target} onNodeMenu={(node, anchor) => setMenu({ node, anchor })} /></div>
     </section>
     {menu && <NodeMenu {...menu} close={closeMenu} voting={() => setVoterNode(menu.node)} />}
     {voterNode && <VoterDialog node={voterNode} close={() => setVoterNode(undefined)} />}

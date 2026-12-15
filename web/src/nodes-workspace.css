@@ -11,70 +11,89 @@
 .mesh-rings .mesh-orbit { fill: none; stroke: #cfebd83d; stroke-width: 1.3; stroke-dasharray: 4 6; }
 .mesh-rings .mesh-orbit-card { position: absolute; }
 .mesh-rings .mesh-node-shell { height: 100%; }
-.nodes-network .mesh-rings .mesh-node {
-  height: 100%; min-height: 0; border-color: #b1e4c74d; background: #29614e;
-  gap: 8px; padding: 8px 9px; box-shadow: 0 4px 12px #042f2326;
+.nodes-ring-stats {
+  display: flex; align-items: center; gap: 14px; min-width: 0; width: min(420px,100%);
+  padding: 7px 14px; border-radius: 18px; background: #0b352840; font-size: 12px; color: #f1fff5;
 }
-.nodes-network .mesh-rings .mesh-node.is-local { background: #e1f4db; border-color: #f1ffeb; box-shadow: 0 0 0 6px #b4e0b51c, 0 6px 25px #10342755; }
+.nodes-ring-stats > strong { width: 116px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nodes-ring-stats .mesh-node-resources { flex: 1; align-items: center; min-width: 0; }
+.nodes-ring-stats .mesh-resource { gap: 5px; }
+.nodes-network .nodes-ring-stats .mesh-resource > span { font-size: 11px; color: #c2dfcc; }
+.nodes-ring-stats .mesh-resource b { font-size: 12px; }
+@media (min-width: 1201px) {
+  .nodes-network .nodes-network-tools { display: grid; grid-template-columns: 1fr minmax(320px,420px) 1fr; }
+  .nodes-network .nodes-network-search { justify-self: end; }
+}
+@media (max-width: 1200px) {
+  .nodes-ring-stats { order: 3; width: 100%; justify-content: center; }
+  .nodes-ring-stats .mesh-node-resources { max-width: 275px; }
+}
+@media (max-width: 560px) {
+  .nodes-ring-stats { gap: 8px; padding: 6px 10px; }
+  .nodes-ring-stats > strong { width: 30%; }
+  .nodes-ring-stats .mesh-resource { flex-direction: column; gap: 0; }
+}
+.nodes-network .mesh-rings .mesh-node {
+  height: 100%; min-height: 0; flex-direction: row; align-items: center; gap: 6px; padding: 6px 11px 6px 8px;
+  border-radius: 999px; border-color: #a7d8bc66; background: #225a48; box-shadow: 0 3px 8px #042f2324;
+}
+.nodes-network .mesh-rings .mesh-node-icon { width: 32px; height: 32px; border-radius: 50%; background: #bcf8cc1c; color: #c2f2cf; }
+.nodes-network .mesh-rings .mesh-node.is-local { background: #e1f4db; border-color: #f1ffeb; box-shadow: 0 0 0 6px #c0f2af2e, 0 0 0 13px #b4e0b510; }
+.nodes-network .mesh-rings .mesh-node.is-local .mesh-node-icon { background: #296448; color: #e6f6dd; }
 .nodes-network .mesh-rings .mesh-node:not(.is-online) { background: #345e52; color: #bed3ca; border-style: dashed; }
+.nodes-network .mesh-rings .mesh-node.is-online:not(.is-local):hover { background: #2c7057; }
 .nodes-network .mesh-rings .mesh-node.is-target,
-.nodes-network .mesh-orbit-card:is(:hover, :focus-within) .mesh-node { border-color: #d0efc2; box-shadow: 0 0 0 3px #b4e0b527, 0 4px 16px #042f233d; }
-.nodes-network .mesh-rings .mesh-node-info strong { font-size: 14px; }
-.nodes-network .mesh-rings .mesh-node-connection small { font-size: 11px; }
-.nodes-network .mesh-rings .mesh-node-header { gap: 6px; }
+.nodes-network .mesh-orbit-card:is(:hover, :focus-within) .mesh-node { border-color: #d0efc2; box-shadow: 0 0 0 4px #b4e0b527, 0 4px 16px #042f233d; }
+.nodes-network .mesh-rings .mesh-node-info { gap: 2px; }
+.nodes-network .mesh-rings .mesh-node-info strong { font-size: 13px; }
+.nodes-network .mesh-rings .mesh-node-info small { font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .nodes-network .mesh-rings .mesh-node.is-online .mesh-status-dot { background: #90dba3; }
 .nodes-network .mesh-rings .mesh-node.is-local .mesh-status-dot { background: #398453; }
-.nodes-network .mesh-rings .mesh-node-resources { gap: 3px; }
-.nodes-network .mesh-rings .mesh-resource > span { font-size: 10px; }
-.nodes-network .mesh-rings .mesh-resource b { font-size: 12px; }
-.nodes-network .mesh-rings .mesh-wire { stroke-width: 1.9; }
+.nodes-network .mesh-rings .mesh-relay .mesh-node-resources,
+.nodes-network .mesh-rings .mesh-relay .mesh-node-connection { display: none; }
+.nodes-network .mesh-rings .mesh-wire { stroke-width: 1.6; }
+.nodes-network .mesh-rings .mesh-wire-halo { stroke-width: 4; }
 .nodes-network .mesh-rings .is-lit .mesh-wire,
-.nodes-network .mesh-rings .mesh-link-selected .mesh-wire { stroke: #e1ffb7; stroke-width: 3; }
+.nodes-network .mesh-rings .mesh-link-selected .mesh-wire { stroke: #e1ffb7; stroke-width: 2.5; }
 .nodes-network .mesh-rings .is-lit circle { fill: #f1ffcf; }
-/* Make names legible when fitting large networks. Zooming in restores the full card. */
+.nodes-network .mesh-rings .mesh-node-menu-button { top: 68%; right: 9px; transform: translateY(-50%); border-radius: 50%; }
+@media (hover: hover) {
+  .mesh-rings .mesh-node-shell:not(:hover,:focus-within) .mesh-node-menu-button { opacity: 0; pointer-events: none; }
+}
 .nodes-network [data-density]:not([data-density="full"]) .mesh-rings {
-  .mesh-node-resources, .mesh-node-connection .mesh-latency { display: none; }
-  .mesh-node { justify-content: center; padding: 5px 10px; }
-  .mesh-node-header { padding: 0; gap: 9px; }
-  .mesh-node-icon { width: 40px; height: 40px; border-radius: 11px; }
-  .mesh-node-icon .icon { width: 27px; height: 27px; }
-  .mesh-node-info strong { font-size: 24px; }
-  .mesh-node-connection small { font-size: 0; gap: 0; }
-  .mesh-status-dot { width: 13px; height: 13px; }
-  .mesh-node-menu-button { display: grid; width: 41px; height: 100%; top: 0; right: 0; }
-  .mesh-node-menu-button .icon { width: 28px; height: 28px; }
-  .mesh-node-connection { margin-right: 34px; }
-  .mesh-wire { stroke-width: 3; }
-}
-.nodes-network [data-density="micro"] .mesh-rings {
+  .mesh-node { justify-content: center; padding: 6px 12px; }
   .mesh-node-icon { display: none; }
-  .mesh-node-info strong { font-size: 32px; }
-  .mesh-node-connection { margin-right: 38px; }
-  .mesh-status-dot { width: 17px; height: 17px; }
-  .mesh-node-menu-button .icon { width: 34px; height: 34px; }
+  .mesh-node-info { display: flex; align-items: center; gap: 8px; flex-direction: row-reverse; justify-content: end; }
+  .mesh-node-info strong { font-size: 21px; }
+  .mesh-node-info small { flex: none; font-size: 0; column-gap: 0; }
+  .mesh-status-dot { width: 12px; height: 12px; }
+  .mesh-wire { stroke-width: 2.6; }
+  .mesh-node-menu-button { top: 50%; right: 4px; }
+  &:not(.is-portrait) .mesh-node-shell:is(:hover,:focus-within) .mesh-node { padding-right: 30px; }
+  @media (hover: none) {
+    &:not(.is-portrait) .mesh-node-shell .mesh-node { padding-right: 30px; }
+  }
 }
+.nodes-network [data-density="micro"] .mesh-rings .mesh-node-info strong { font-size: 27px; }
 .nodes-network .mesh-rings.is-portrait {
-  .mesh-node { align-items: center; justify-content: center; border-radius: 24px; }
-  .mesh-node-header { flex-direction: column; width: 100%; padding: 0; }
-  .mesh-node-info { max-width: 100%; flex: none; }
-  .mesh-node-info strong { font-size: 22px; }
-  .mesh-node-icon { width: 46px; height: 46px; border-radius: 12px; }
+  .mesh-node {
+    flex-direction: column; align-items: center; justify-content: center; padding: 10px; gap: 5px;
+  }
+  .mesh-node-info { max-width: 100%; flex: none; justify-items: center; }
+  .mesh-node-info strong { font-size: 20px; }
+  .mesh-node-icon { width: 48px; height: 48px; }
   .mesh-node-icon .icon { width: 32px; height: 32px; }
-  .mesh-node-connection { display: flex; gap: 8px; }
-  .mesh-node-connection small { font-size: 15px; }
-  .mesh-node-menu-button { width: 46px; height: 46px; }
-  .mesh-node-menu-button .icon { width: 26px; height: 26px; }
-  .mesh-node-resources { grid-template-columns: repeat(2, 1fr); column-gap: 24px; }
-  .mesh-resource > span, .mesh-resource b { font-size: 15px; }
+  .mesh-node-info small { font-size: 15px; }
+  .mesh-node-menu-button { top: 35%; width: 40px; height: 40px; }
+  .mesh-node-menu-button .icon { width: 24px; height: 24px; }
 }
 .nodes-network [data-density]:not([data-density="full"]) .mesh-rings.is-portrait {
-  .mesh-node-icon { display: grid; width: 76px; height: 76px; border-radius: 22px; }
-  .mesh-node-icon .icon { width: 54px; height: 54px; }
-  .mesh-node-info strong { font-size: 34px; }
-  .mesh-node-connection { position: absolute; left: 15px; top: 19px; }
-  .mesh-status-dot { width: 24px; height: 24px; }
-  .mesh-node-menu-button { top: 0; width: 65px; height: 65px; }
-  .mesh-node-menu-button .icon { width: 44px; height: 44px; }
+  .mesh-node-menu-button { top: 35%; right: 9px; }
+  .mesh-node-icon { display: grid; width: 54px; height: 54px; }
+  .mesh-node-icon .icon { width: 40px; height: 40px; }
+  .mesh-node-info { max-width: 90%; }
+  .mesh-node-info strong { font-size: 26px; }
+  .mesh-status-dot { width: 16px; height: 16px; }
 }
 .nodes-network .mesh-node-menu-button { color: #c5e2cf; }
 .nodes-network .mesh-node-menu-button:hover, .nodes-network .mesh-node-menu-button:focus-visible { background: #316c50; }

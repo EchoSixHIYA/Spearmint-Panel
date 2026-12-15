@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { type NodeView } from './console-data'
 import { Icon, nodeConnectionLabel, shortId } from './ui'
 import { NetworkCanvas } from './network-canvas'
@@ -152,7 +153,8 @@ function NetworkPreview({ current, levels, byId, links, paths }: {
   </div>
 }
 
-function MapNode({ node, sample, plotted = false, selected = false, selectTarget = false, onPick, onNodeMenu }: {
+function MapNode({ node, sample, marker = false, plotted = false, selected = false, selectTarget = false, onPick, onNodeMenu }: {
+  marker?: boolean
   node: NodeView; sample?: NodeResourceSample; plotted?: boolean; selected?: boolean; selectTarget?: boolean
   onPick?: (id: string) => void
   onNodeMenu?: NodeMenuHandler
@@ -160,8 +162,15 @@ function MapNode({ node, sample, plotted = false, selected = false, selectTarget
   const online = node.status === 'online'
   const latency = online ? node.peer?.rtt_ms : null
   const props = { className: `mesh-node${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
-    'data-mesh-node': plotted ? node.id : undefined, title: node.name }
-  const card = <>
+    'data-mesh-node': plotted ? node.id : undefined, title: marker ? undefined : node.name,
+    'aria-label': marker ? [node.name, node.local && '当前节点', nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
+  const card = marker ? <>
+    <span className="mesh-node-icon"><Icon name={nodeIcon(node)} size={19} /></span>
+    <span className="mesh-node-info"><strong>{node.name}</strong>
+      <small><span className="mesh-status-dot" />{node.local ? '当前节点'
+        : latency != null ? `${latency.toFixed(1)} ms` : nodeConnectionLabel(node)}</small>
+    </span>
+  </> : <>
     <span className="mesh-node-header">
     <span className="mesh-node-icon" title={nodeTypes[node.nodeType ?? 'generic'].label}><Icon name={nodeIcon(node)} size={21} /></span>
     <span className="mesh-node-info"><strong>{node.name}</strong></span>
@@ -201,7 +210,8 @@ function MapRelay({ id, alternative }: { id: string; alternative: boolean }) {
   </div>
 }
 
-function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu }: {
+function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu, statsSlot }: {
+  statsSlot?: HTMLElement | null
   current: string; depths: Map<string, number>; links: Link[]; byId: Map<string, NodeView>
   resources: ReadonlyMap<string, NodeResourceSample>; target?: string; onNodeMenu?: NodeMenuHandler
 }) {
@@ -220,9 +230,16 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
     return { layout, wires: ringWires(layout, links) }
   }, [current, signature, portrait])
   const [hover, setHover] = useState<string>()
+  const [focus, setFocus] = useState<string>()
+  const active = hover ?? focus
+  const inspected = byId.get(active ?? current) ?? byId.get(current)
   const { cx, cy, width, height, cards, rings } = layout
   return <div className={portrait ? 'mesh-rings is-portrait' : 'mesh-rings'} role="group" aria-label={`以当前节点为中心，${cards.length} 个节点，${links.length} 条链路`}
     style={{ width, height }}>
+    {statsSlot && inspected && createPortal(<>
+      <strong title={inspected.name}>{inspected.name}</strong>
+      <NodeResourceStats sample={resources.get(inspected.id)} online={inspected.status === 'online'} />
+    </>, statsSlot)}
     <svg className="mesh-connections" aria-hidden="true">
       {rings.map(({ rx, ry }) => <ellipse key={rx} cx={cx} cy={cy} rx={rx} ry={ry} className="mesh-orbit" />)}
       {links.map(({ id, from, to, kind, pending }) => {
@@ -230,7 +247,7 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
         if (!line) return null
         const first = line[0], last = line.at(-1)!
         const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
-        const highlighted = hover === from || hover === to
+        const highlighted = active === from || active === to
         return <g key={id} data-from={from} data-to={to}
           className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}`}>
           <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
@@ -242,15 +259,16 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
       const node = byId.get(id)
       return <div key={id} className="mesh-orbit-card" style={{ left, top, width, height }}
         onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover(undefined)}
-        onFocus={() => setHover(id)} onBlur={() => setHover(undefined)}>
-        {node ? <MapNode node={node} sample={resources.get(id)} plotted selected={target === id} onNodeMenu={onNodeMenu} />
+        onFocus={() => setFocus(id)} onBlur={() => setFocus(undefined)}>
+        {node ? <MapNode node={node} marker plotted selected={target === id} onNodeMenu={onNodeMenu} />
           : <MapRelay id={id} alternative={false} />}
       </div>
     })}
   </div>
 }
 
-export function NetworkMap({ mini = false, compact = false, rings = false, target, alternative, onPick, onNodeMenu }: {
+export function NetworkMap({ mini = false, compact = false, rings = false, statsSlot, target, alternative, onPick, onNodeMenu }: {
+  statsSlot?: HTMLElement | null
   mini?: boolean; compact?: boolean; rings?: boolean; target?: string; alternative?: readonly string[]; onPick?: (id: string) => void
   onNodeMenu?: NodeMenuHandler
 }) {
@@ -272,7 +290,7 @@ export function NetworkMap({ mini = false, compact = false, rings = false, targe
       label={mini ? '节点关系画布' : compact ? '节点连接拓扑画布' : '网络拓扑画布'}>
       {mini ? <NetworkPreview current={current} levels={levels} byId={byId} links={links} paths={paths} />
         : rings && !alternative && !onPick ? <NodeRings current={current.id} depths={depths} links={links} byId={byId}
-          resources={resources} target={target} onNodeMenu={onNodeMenu} />
+          resources={resources} target={target} onNodeMenu={onNodeMenu} statsSlot={statsSlot} />
         : <div className="mesh-graph" role="group" aria-label={`已报告的网络拓扑，${depths.size} 个节点，${links.length} 条链路`}
           style={compact ? { '--mesh-level-count': levels.size } as CSSProperties : undefined}>
           <Connections links={links} />

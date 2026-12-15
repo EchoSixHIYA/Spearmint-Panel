@@ -25,8 +25,9 @@ function check(parents, extra = [], portrait = false) {
     const points = wires.get(from + '/' + to)
     for (const [id, p] of [[from, points[0]], [to, points.at(-1)]]) {
       const c = byId.get(id)
-      const edge = Math.max(Math.abs(c.x - p.x) / c.width, Math.abs(c.y - p.y) / c.height)
-      assert.ok(Math.abs(edge - .5) < 1e-6)
+      const radius = c.height / 2
+      const edge = Math.hypot(Math.max(0, Math.abs(c.x - p.x) - (c.width / 2 - radius)), c.y - p.y)
+      assert.ok(Math.abs(edge - radius) < 1e-6)
     }
     for (let i = 1; i < points.length; i++) {
       for (const c of cards) if (c.id !== from && c.id !== to) {

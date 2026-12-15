@@ -3,8 +3,8 @@ import { segmentBlocked } from './network-geometry.ts'
 type Point = { x: number; y: number }
 type Link = { from: string; to: string }
 const turn = Math.PI * 2
-const cardWidth = 232, cardHeight = 70
-const dx = cardWidth + 24, dy = cardHeight + 24
+const cardWidth = 168, cardHeight = 52
+const dx = cardWidth + 44, dy = cardHeight + 32
 
 // Use card-sized units so the angular spacing also clears wide horizontal labels.
 function innerRing(count: number) {
@@ -57,8 +57,8 @@ export function ringLayout(current: string, depths: ReadonlyMap<string, number>,
     let offset = 0
     while (offset < members.length) {
       const first = !rings.length
-      const rx = inner.rx + rings.length * dx
-      const ry = inner.ry + rings.length * (dy + 18)
+      const rx = inner.rx + rings.length * (dx + 24)
+      const ry = inner.ry + rings.length * (dy + 25)
       const capacity = first ? Math.min(members.length, 12) : Math.floor(5 * rx / dx)
       rings.push({ rx, ry })
       const count = first ? capacity : capacity * 8
@@ -92,7 +92,11 @@ export function ringLayout(current: string, depths: ReadonlyMap<string, number>,
 
 function port(card: Card, toward: Point) {
   const x = toward.x - card.x, y = toward.y - card.y
-  const t = .5 / Math.max(Math.abs(x) / card.width, Math.abs(y) / card.height)
+  // Intersect the ray with the flat edge or the circular end of the capsule.
+  const r = card.height / 2, half = card.width / 2 - r
+  const length = x * x + y * y
+  const t = Math.abs(x) * r <= half * Math.abs(y) ? r / Math.abs(y)
+    : (Math.abs(x) * half + Math.sqrt(r * r * length - half * half * y * y)) / length
   return { x: card.x + t * x, y: card.y + t * y }
 }
 
