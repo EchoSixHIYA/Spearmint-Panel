@@ -1,6 +1,8 @@
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string, readonly serviceId?: string) {
-    super(message)
+    super(code === 'BUSY' && message === 'Local Peer state work is busy' ? '当前面板请求较多，请稍后重试。'
+      : code === 'BUSY' && message === 'Inbound Peer RPC slots are full' ? '目标节点请求较多，请稍后重试。'
+      : message)
   }
 }
 

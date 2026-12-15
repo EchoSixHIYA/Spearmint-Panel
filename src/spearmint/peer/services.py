@@ -37,7 +37,7 @@ from .directory import (
 )
 from .discovery import INTERVAL as PEX_INTERVAL, METHOD as PEX_METHOD, Discovery
 from .grove_endpoints import METHOD as GROVE_ENDPOINT_METHOD, GroveEndpoints, literal_endpoint, trusted_members
-from .grove_service_admin import GroveServiceAdmin, require_member, source_grant
+from .grove_service_admin import GroveServiceAdmin, require_member, source_grant, source_identity
 from .manager import Neighbor, PeerManager, diagnostic_rpc
 from . import evidence_exchange, frp_access, grove_pairing, mesh_policy, quarantine
 from .operations import (
@@ -58,13 +58,41 @@ from .adaptive import IDLE, AdaptiveRoutes, Binding, SwitchDeferred
 
 
 logger = logging.getLogger(__name__)
-LOCAL_WORKERS = 4
-LOCAL_SLOTS = 8
+LOCAL_WORKERS = 8
+IDENTITY_WORKERS = 2
+CATALOG_WORKERS = 4
+LOCAL_QUEUE_LIMIT = 128
+LOCAL_QUEUE_SECONDS = 2.0
 CATALOG_REFRESH_INTERVAL = 2
 RECOVERABLE = {"NO_ROUTE", "ROUTE_LOST", "OFFLINE", "TIMEOUT"}
 HEALTH_METHODS = {"catalog.sync": CATALOG_HEALTH_METHOD, "service.status": STATUS_HEALTH_METHOD}
 GROVE_SERVICE = 'service.grove_admin'
 GROVE_SERVICE_RUNTIME = 'service.grove_runtime.v1'
+
+
+class LocalWork:
+    """Bound admission before submitting work to the executor's unbounded queue."""
+
+    def __init__(self, workers: int, prefix: str):
+        self.pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix=prefix)
+        self.slots = asyncio.BoundedSemaphore(workers)
+        self.waiting = 0
+
+    async def acquire(self, wait: bool):
+        # Existing catalog workers and receipt commits must finish in order.
+        if wait or not self.slots.locked():
+            await self.slots.acquire()
+            return
+        if self.waiting >= LOCAL_QUEUE_LIMIT:
+            raise PeerError('BUSY', 'Local Peer state work is busy')
+        self.waiting += 1
+        try:
+            async with asyncio.timeout(LOCAL_QUEUE_SECONDS):
+                await self.slots.acquire()
+        except TimeoutError as error:
+            raise PeerError('BUSY', 'Local Peer state work is busy') from error
+        finally:
+            self.waiting -= 1
 
 
 class PreparedDirectory(NamedTuple):
@@ -239,8 +267,8 @@ class PeerServices:
 
     @asynccontextmanager
     async def running(self):
-        self.local_pool = ThreadPoolExecutor(max_workers=LOCAL_WORKERS, thread_name_prefix="peer-local")
-        self.local_slots = asyncio.Semaphore(LOCAL_SLOTS)
+        self.local_work = LocalWork(LOCAL_WORKERS, 'peer-local')
+        self.identity_work = LocalWork(IDENTITY_WORKERS, 'peer-identity')
         self.rpc_pool = ThreadPoolExecutor(max_workers=IN_FLIGHT, thread_name_prefix="peer-rpc")
         self.rpc_slots = asyncio.Semaphore(IN_FLIGHT)
         try:
@@ -267,7 +295,8 @@ class PeerServices:
                     self.prepared.clear()
         finally:
             await asyncio.gather(
-                asyncio.to_thread(self.local_pool.shutdown, cancel_futures=True),
+                asyncio.to_thread(self.local_work.pool.shutdown, cancel_futures=True),
+                asyncio.to_thread(self.identity_work.pool.shutdown, cancel_futures=True),
                 asyncio.to_thread(self.rpc_pool.shutdown, cancel_futures=True),
             )
 
@@ -285,10 +314,17 @@ class PeerServices:
 
     async def work(self, function, *args, rpc: bool = False, optional: tuple[str, str] | None = None,
                    wait: bool = False):
-        pool, slots = (self.rpc_pool, self.rpc_slots) if rpc else (self.local_pool, self.local_slots)
-        if slots.locked() and not wait:
-            raise PeerError("BUSY", "Inbound Peer RPC slots are full" if rpc else "Local Peer state work is busy")
-        await slots.acquire()
+        if rpc:
+            pool, slots = self.rpc_pool, self.rpc_slots
+            if slots.locked() and not wait:
+                raise PeerError("BUSY", "Inbound Peer RPC slots are full")
+            await slots.acquire()
+        else:
+            # An outbound request needs a fresh identity even when all state workers
+            # are busy. Do not cache grants or replay the requested operation.
+            work = self.identity_work if function is source_grant or function is source_identity else self.local_work
+            pool, slots = work.pool, work.slots
+            await work.acquire(wait)
         reservation = None
         try:
             if optional is not None:
@@ -1732,7 +1768,7 @@ class PeerServices:
                 finally:
                     queued.discard(pair.node_id)
 
-        workers = [asyncio.create_task(refresh()) for _ in range(LOCAL_WORKERS)]
+        workers = [asyncio.create_task(refresh()) for _ in range(CATALOG_WORKERS)]
         try:
             while True:
                 try:
@@ -2061,9 +2097,9 @@ class PeerServices:
     async def visible_directories(self, actor: Actor) -> list[dict]:
         directories = await self.directories()
         result = []
-        for start in range(0, len(directories), LOCAL_WORKERS):
+        for start in range(0, len(directories), CATALOG_WORKERS):
             result.extend(await asyncio.gather(*(self.grove_directory(actor, entry)
-                                                for entry in directories[start:start + LOCAL_WORKERS])))
+                                                for entry in directories[start:start + CATALOG_WORKERS])))
         return result
 
     def cached(self, pair: Pair) -> tuple[dict, dict, dict]:

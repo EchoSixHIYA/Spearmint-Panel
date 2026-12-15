@@ -1,6 +1,5 @@
 """Functional catalog refresh and unchanged identity-lease renewal regressions."""
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,7 +20,7 @@ from spearmint.peer.directory import GROVE_CATALOG_METHOD
 from spearmint.peer.pairing import configured
 from spearmint.peer.grove_service_admin import source_grant
 from spearmint.peer.protocol import PeerError, wire_b64
-from spearmint.peer.services import GROVE_SERVICE, GROVE_SERVICE_RUNTIME, LOCAL_WORKERS, PeerServices
+from spearmint.peer.services import CATALOG_WORKERS, GROVE_SERVICE, GROVE_SERVICE_RUNTIME, LocalWork, PeerServices
 from spearmint.peer.workspace import Workspace
 from test_grove_voters import VoterFixture
 
@@ -379,7 +378,7 @@ class CatalogSchedulingTest(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(others_done.wait(), 2)
                 self.assertEqual(finished, set(ids[1:]))
-                self.assertLessEqual(max(concurrency), LOCAL_WORKERS)
+                self.assertLessEqual(max(concurrency), CATALOG_WORKERS)
                 self.assertEqual(duplicates, [])
             finally:
                 release.set()
@@ -388,16 +387,13 @@ class CatalogSchedulingTest(unittest.IsolatedAsyncioTestCase):
                     await task
 
     async def test_catalog_read_waits_for_state_slot(self):
-        slots = asyncio.Semaphore(0)
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            panel = SimpleNamespace(local_slots=slots, local_pool=pool)
-            with self.assertRaises(PeerError) as busy:
-                await PeerServices.work(panel, lambda: 1)
-            self.assertEqual(busy.exception.code, 'BUSY')
+        panel = SimpleNamespace(local_work=LocalWork(1, 'catalog-test'))
+        with panel.local_work.pool, patch('spearmint.peer.services.LOCAL_QUEUE_LIMIT', 0):
+            await panel.local_work.slots.acquire()
             queued = asyncio.create_task(PeerServices.work(panel, lambda: 2, wait=True))
             await asyncio.sleep(0)
             self.assertFalse(queued.done())
-            slots.release()
+            panel.local_work.slots.release()
             self.assertEqual(await asyncio.wait_for(queued, 1), 2)
 
 
