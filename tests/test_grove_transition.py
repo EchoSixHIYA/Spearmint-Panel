@@ -1,0 +1,84 @@
+import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from pyotp import TOTP
+
+from test_grove_governance import connected_fixture
+from spearmint import (grove_continuity, grove_governance, grove_login, grove_transition as transition,
+                       mesh_enrollment)
+from spearmint.peer.protocol import PeerError
+
+
+class TransitionTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.f = f = connected_fixture(Path(self.temp.name))
+        for state in f.all_states:
+            with state.connect(write=True) as db:
+                db.execute('INSERT INTO grove_member_departure VALUES (?,?)', (f.owner.identity()[0], '{}'))
+                db.execute('UPDATE grove_member SET enabled=0 WHERE node_id=?', (f.owner.identity()[0],))
+        self.request = transition.Split(configuration=grove_governance.inventory(f.states[0])['configuration'],
+            name='Orchard', moving=[f.states[0].identity()[0]], selected=f.voters, compact=True, confirm=True)
+
+    def test_cutover_after_all_members_rehearse(self):
+        f = self.f
+        result = asyncio.run(transition.coordinate(f.service(), self.request, f.identity))
+        self.assertFalse(result['waiting'])
+        for state in f.all_states:
+            self.assertEqual(transition.status(state)['phase'], 'committing')
+            self.assertEqual(grove_governance.inventory(state)['roster'], f.voters)
+        for state in f.all_states:
+            transition.tick(state, now=result['at'] + 1)
+            self.assertEqual(transition.status(state)['phase'], 'done')
+        for state in f.all_states:
+            moving = state == f.states[0]
+            with state.connect(read_only=True) as db:
+                envelope, anchor = grove_continuity.read_anchor(db)
+                self.assertEqual(len(anchor['voters']), 1 if moving else 2)
+                self.assertEqual(anchor['realm_id'] != f.realm['id'], moving)
+                self.assertEqual(len(anchor['founders']), 1 if moving else 5)
+                self.assertEqual(db.execute('SELECT count(*) FROM peer').fetchone()[0], 0 if moving else 4)
+                self.assertEqual(len(mesh_enrollment.load_policy(state, db=db).voters), len(anchor['voters']))
+            if moving:
+                self.assertTrue(grove_continuity.renew(state, envelope, 'nonce', {}))
+            if state in f.states:
+                self.assertTrue(grove_login.login(state, 'admin', f.password, TOTP(f.secret).now(), '127.0.0.1'))
+
+    def test_stale_request_and_missing_receipt_do_not_change_members(self):
+        f = self.f
+        with self.assertRaises(PeerError):
+            asyncio.run(transition.coordinate(f.service(), self.request.model_copy(update={'configuration':'0'*64}), f.identity))
+        service = f.service(2)
+        original = service.handle
+        def lost(pair, params):
+            if params.get('phase') == 'stage':
+                raise PeerError('OFFLINE', 'Not connected')
+            return original(pair, params)
+        service.handle = lost
+        with self.assertRaises(PeerError):
+            asyncio.run(transition.coordinate(f.service(), self.request, f.identity))
+        for state in f.all_states:
+            self.assertEqual(transition.status(state)['phase'], 'idle')
+            self.assertEqual(grove_governance.inventory(state)['roster'], f.voters)
+
+    def test_lost_commit_recovers_only_with_same_signed_decision(self):
+        f = self.f
+        service = f.service(4)
+        original = service.handle
+        def lose_commit(pair, params):
+            if params.get('phase') == 'commit':
+                raise PeerError('OFFLINE', 'Interrupted')
+            return original(pair, params)
+        service.handle = lose_commit
+        result = asyncio.run(transition.coordinate(f.service(), self.request, f.identity))
+        self.assertEqual(result['waiting'], [service.remote.local_id])
+        transition.tick(f.states[0], now=result['at'] + 1)
+        proof = transition.recovery(f.states[0])['proof']
+        with self.assertRaises(PeerError):
+            transition.recovery(service.state, proof[:10])
+        self.assertEqual(transition.status(service.state)['phase'], 'preparing')
+        transition.recovery(service.state, proof)
+        transition.tick(service.state, now=result['at'] + 1)
+        self.assertEqual(transition.status(service.state)['phase'], 'done')

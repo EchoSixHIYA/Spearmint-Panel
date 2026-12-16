@@ -2,16 +2,20 @@
 import asyncio
 import json
 import logging
+import sqlite3
 from secrets import token_hex
 import time
+import zlib
 
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
+from . import grove_transition
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
 from .peer.protocol import PeerError
+from .state import StateError
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +38,13 @@ class VoterService:
 
     def handle(self, pair, params):
         action = params.get('action')
+        if action == 'transition':
+            try:
+                return grove_transition.handle(self, pair, params)
+            except (KeyError, TypeError, ValueError, zlib.error) as exc:
+                raise PeerError('INVALID_REQUEST', '分裂计划无效，请重新预检。') from exc
+            except (StateError, sqlite3.Error) as exc:
+                raise PeerError('CONFLICT', '本机未能完成分裂事务，请检查本机状态和存储。') from exc
         fields = {'history': {'action'}, 'ready': {'action', 'identity'},
                   'prepare': {'action', 'identity', 'previous', 'version', 'term'},
                   'accept': {'action', 'identity', 'proposal', 'term', 'bootstrap'},
@@ -274,6 +285,10 @@ class VoterService:
         while True:
             self.wake.clear()
             try:
+                pending = await self.remote.work(grove_transition.tick, self.state)
+                if pending and pending['source'] == self.remote.local_id:
+                    await self.gather(set(pending['nodes']) - {pending['source']}, {
+                        'action': 'transition', 'phase': 'commit', 'proof': pending['decision']})
                 await self.synchronize()
                 await self.remote.work(self.recover_request)
                 with self.state.connect(read_only=True) as db:
@@ -290,7 +305,7 @@ class VoterService:
                     except (ValueError, OSError, KeyError) as error:
                         logger.debug('Grove voter request is waiting: %s', error)
                         await self.remote.work(self.outcome, job['id'], 'pending', '正在等待 Grove 同步恢复。')
-            except (PeerError, OSError, ValueError) as error:
+            except (PeerError, OSError, ValueError, sqlite3.Error, StateError) as error:
                 logger.debug('Grove voter synchronization is waiting: %s', error)
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=15)

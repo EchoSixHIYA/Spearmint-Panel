@@ -205,6 +205,9 @@ def describe(state: State, *, private: bool = False) -> dict:
         continuity = db.execute('SELECT sequence,lease_until,anchor,recovery_proof FROM grove_login_continuity').fetchone()
         if continuity and continuity['sequence'] == row['sequence']:
             result['issuer_retired'] = True
+            from . import grove_voters
+            if predecessor := grove_voters.local_state(db).get('login_predecessor'):
+                result['login_predecessor'] = predecessor
         if private:
             result['members'] = [dict(member) for member in db.execute('SELECT * FROM grove_member ORDER BY node_id')]
             if row['is_issuer']:
@@ -404,7 +407,16 @@ def browser_proof(state: State, db, realm, data: dict, profile: dict, mfa_at: in
 def profile_valid(user: dict) -> bool:
     import re
     from .accounts import USERNAME
-    return (isinstance(user, dict) and user.keys() == {'id', 'name', 'role', 'enabled', 'epoch', 'require_mfa'}
+    fields = {'id', 'name', 'role', 'enabled', 'epoch', 'require_mfa'}
+    if isinstance(user, dict) and 'person_id' in user:
+        if not isinstance(user['person_id'], str) or not re.fullmatch(r'pid1-[a-f0-9]{48}', user['person_id']):
+            return False
+        fields.add('person_id')
+        if 'device_key' in user:
+            if not isinstance(user['device_key'], str) or not re.fullmatch(r'[a-zA-Z0-9_-]{43}', user['device_key']):
+                return False
+            fields.add('device_key')
+    return (isinstance(user, dict) and user.keys() == fields
             and isinstance(user['id'], str) and re.fullmatch(r'usr1-[a-f0-9]{32}', user['id']) is not None
             and isinstance(user['name'], str) and USERNAME.fullmatch(user['name']) is not None
             and user['role'] in {'node_admin', 'remote_operator'} and type(user['enabled']) is bool

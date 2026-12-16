@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, grove, grove_accounts, grove_authorization, grove_device_login, grove_updates, grove_admission, grove_login, grove_metadata, grove_quorum_join, grove_voters, grove_voter_service, grove_web_join, mesh_enrollment, onboarding, passkeys, seed_admission, seed_wizard
-from . import grove_password_session, grove_initial_accounts, grove_governance
+from . import grove_password_session, grove_initial_accounts, grove_governance, grove_transition
 from .build_info import deployment_host, deployment_web, running_build
 from .catalog import RegistrationError, TargetAlreadyRegistered, get_service, list_services
 from .config import Config
@@ -813,6 +813,22 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             raise PeerError('DENIED', '请使用 Grove 管理员账号查看投票与分裂预检。')
         response.headers['Cache-Control'] = 'no-store'
         return await voter_service.planner.preview(body)
+
+    @app.post('/api/v1/grove/split')
+    async def split_grove(body: grove_transition.Split, actor: auth.Actor = Depends(require_admin_write)):
+        return await grove_transition.split(voter_service, body, actor)
+
+    @app.get('/api/v1/grove/split')
+    def split_status(actor: auth.Actor = Depends(require_actor)):
+        require_admin(actor)
+        return grove_transition.status(store)
+
+    @app.post('/api/v1/grove/split/recovery')
+    async def split_recovery(request: Request, actor: auth.Actor = Depends(require_admin_write)):
+        data = await read_grove_body(request, 128 * 1024)
+        result = await remote.work(grove_transition.recovery, store, data.get('proof'))
+        voter_service.wake.set()
+        return result
 
     @app.post('/api/v1/grove/voters/{member_id}')
     async def change_grove_voter(member_id: str, body: VoterChange, actor: auth.Actor = Depends(require_admin_write)):

@@ -35,13 +35,14 @@ _lock = Lock()
 
 def http_scope(path):
     parts = path.removeprefix('/api/v1/').split('/')
-    if parts[0] == 'service-clones':
+    if parts[0] in ('service-clones', 'service-exports'):
         return 'deployment'
     if parts[:2] == ['grove', 'sync-directory'] or parts[:1] == ['peers'] and parts[2:] == ['workspace', 'host']:
         return None
     if parts[0] == 'grove':
         section = parts[1] if len(parts) > 1 else None
         return {'updates': 'updates', 'seed-wizard': 'seed', 'seed-targets': 'seed', 'voters': 'voters',
+                'split': 'voters', 'merge': 'voters',
                 'accounts': 'accounts'}.get(section, 'identity')
     if parts[0] == 'services' and len(parts) == 3 and parts[2] == 'actions':
         return SERVICE_CONTROL

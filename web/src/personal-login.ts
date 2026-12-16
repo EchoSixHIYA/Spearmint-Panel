@@ -23,10 +23,14 @@ export async function enter(account: Unlocked, place: Place, info: GroveInfo) {
 
 export async function personalLogin(info: GroveInfo | undefined, name: string, password: string) {
   if (!info?.realm) return null
-  const personal = personalName(info.realm.id, name)
+  const personal = personalName(info.realm.id, name) || (info.login_predecessor && personalName(info.login_predecessor, name))
   if (!personal) return null
   const account = await unlock(personal, password)
-  const place = account.profile.places.find(p => p.realm === info.realm!.id && p.username === name)
+  let place = account.profile.places.find(p => p.realm === info.realm!.id && p.username === name)
+  if (!place && info.login_predecessor) {
+    const old = account.profile.places.find(p => p.realm === info.login_predecessor && p.username === name)
+    if (old) place = { ...old, keyRealm: old.keyRealm || old.realm, realm: info.realm.id, label: info.realm.name, role: undefined }
+  }
   if (!place) throw Error('这个个人账号还没有加入本 Grove。请先接受账号邀请。')
   return enter(account, { ...place, origin: location.origin }, info)
 }

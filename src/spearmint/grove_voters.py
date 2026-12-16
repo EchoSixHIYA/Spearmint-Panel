@@ -192,7 +192,14 @@ def unstamp(record):
     return {key: value for key, value in record.items() if key != 'configuration'}
 
 
+def require_no_transition(db):
+    pending = local_state(db).get('transition')
+    if pending and (pending.get('decision') or pending['expires'] > time.time()):
+        raise PeerError('GROVE_CONFIGURATION_PENDING', 'Grove 正在切换成员目录，请稍后再试。')
+
+
 def require_unlocked(db):
+    require_no_transition(db)
     latest = len(configurations(db))
     pending = ballot_for(db, latest + 1)
     if pending and pending['proposal'] is not None:
@@ -325,7 +332,10 @@ def restore_checkpoint(db, checkpoint):
             saved['jobs'][key] = row
     if 'account_book' in checkpoint:
         saved['account_book'] = grove_accounts.merge_checkpoint(grove_accounts.storage(db), checkpoint['account_book'])
-    if not any(saved.get(key) for key in ('configurations', 'ballots', 'jobs', 'account_book')):
+    for key in ('bootstrap_policy', 'login_predecessor', 'last_transition', 'transition'):
+        if key in checkpoint:
+            saved[key] = checkpoint[key]
+    if not any(saved.get(key) for key in ('configurations', 'ballots', 'jobs', 'account_book', 'bootstrap_policy', 'transition')):
         return
     save_local_state(db, saved)
     refresh_mesh_roots(db)
@@ -462,6 +472,7 @@ def prepare(state, identity, previous, version, term, pair=None):
     validate_term(term)
     with state.connect(write=True) as db:
         authorize(state, db, identity, pair, fresh=False)
+        require_no_transition(db)
         anchor = grove_continuity.read_anchor(db)[1]
         if (current_id(anchor) != previous or version != anchor.get('_version', 0) + 1
                 or state.identity()[0] not in anchor['voters']):
@@ -483,6 +494,7 @@ def accept(state, identity, proposal, term, bootstrap, pair=None):
     validate_term(term)
     with state.connect(write=True) as db:
         identity = authorize(state, db, identity, pair, fresh=False)
+        require_no_transition(db)
         grove_accounts.require_no_accepted_changes(db)
         current = grove_continuity.read_anchor(db)
         anchor = current[1]

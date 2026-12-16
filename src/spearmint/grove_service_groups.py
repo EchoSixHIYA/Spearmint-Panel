@@ -62,8 +62,10 @@ def clean_definition(definition: Definition) -> dict:
 
 
 class Definitions:
-    def __init__(self, state, local_id):
+    def __init__(self, state, local_id, *, initialize=True):
         self.state, self.local_id = state, local_id
+        if not initialize:
+            return
         # These optional tables are additive and are preserved in existing SQLite backups.
         # Nodes can install this release through the same-schema Grove updater.
         with state.connect(write=True) as db:

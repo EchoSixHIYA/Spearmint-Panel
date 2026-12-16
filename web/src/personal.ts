@@ -14,7 +14,7 @@ const encoded = (data: unknown) => enc.encode(JSON.stringify(data))
 const hash = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
 const hex = (bytes: Uint8Array) => Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('')
 
-export type Place = { realm: string; label: string; origin: string; username: string; role?: string; memberId?: string; rotation?: string }
+export type Place = { realm: string; label: string; origin: string; username: string; role?: string; memberId?: string; rotation?: string; keyRealm?: string }
 type Envelope = { salt: string; iv: string; body: string }
 type Profile = { root: string; places: Place[] }
 export type Unlocked = { name: string; profile: Profile; key: CryptoKey; salt: string; previous: string | null }
@@ -128,14 +128,15 @@ export type Challenge = { identity: unknown[]; scopes: string[]; source: string;
 export function challengeRecord(challenge: Challenge) { return url64(encoded(challenge)) }
 
 export async function loginProof(account: Unlocked, place: Place, challenge: Challenge, node: string) {
-  const member = place.memberId || 'usr1-' + hex(await hash(enc.encode(place.realm + '\0account:' + place.username))).slice(0, 32)
+  const keyRealm = place.keyRealm || place.realm
+  const member = place.memberId || 'usr1-' + hex(await hash(enc.encode(keyRealm + '\0account:' + place.username))).slice(0, 32)
   if (challenge.identity[0] !== place.realm || challenge.identity[1] !== member ||
       challenge.source !== node || !/^spm1-[a-f0-9]{64}$/.test(node) ||
       !challenge.scopes.includes('signin') || !challenge.session_until || challenge.seed_executor !== null ||
       challenge.joining !== null || challenge.expires_at - challenge.issued_at !== 300) {
     throw Error('登录请求与目标 Grove 或账号不一致。')
   }
-  const { key } = await keyFor(account, ['login', place.realm, place.username, place.rotation || ''])
+  const { key } = await keyFor(account, ['login', keyRealm, place.username, place.rotation || ''])
   return { grant: await sign(key, 'administrator-delegation', challenge), approvals: [] }
 }
 

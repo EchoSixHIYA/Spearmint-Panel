@@ -74,7 +74,14 @@ def credential_version(db, user_id):
 
 
 def device_key(db, user_id):
-    return next((entry.get('device_key') for entry in storage(db)['records'].values() if entry['profile']['id'] == user_id), None)
+    for entry in storage(db)['records'].values():
+        if entry['profile']['id'] == user_id:
+            return entry.get('device_key')
+    realm = db.execute('SELECT manifest,public_key FROM grove_realm').fetchone()
+    if realm and realm['manifest']:
+        users = grove.verified('directory', json.loads(realm['manifest']), realm['public_key'])['users']
+        return next((p.get('device_key') for p in users if p['id'] == user_id), None)
+    return None
 
 
 def versions(db):
@@ -280,6 +287,8 @@ def proposal(state, db, change, proof, verify_authorization):
         'profile': profile, 'password_hash': None, 'totp': None, 'recovery_hash': None,
         'ticket': None, 'credential_revision': 0,
     }
+    if not record and 'device_key' in profile:
+        next_account['device_key'] = profile.pop('device_key')
     if operation in {'invite', 'assist'}:
         if not raw.ticket_hash or (operation == 'assist' and profile['id'] == admin[1]):
             raise PeerError('DENIED', '请由另一位管理员为该账号签发重置码。')

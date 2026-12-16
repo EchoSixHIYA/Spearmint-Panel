@@ -12,6 +12,7 @@ import { personalLogin } from './personal-login'
 import './identity.css'
 
 export type GroveInfo = { configured: boolean; realm?: GroveRealm; local_issuer?: boolean; frozen?: string; issuer_paused?: boolean;
+  login_predecessor?: string;
   local_login?: boolean; account_management?: boolean; node_id?: string;
   access?: { mode: 'online' | 'offline' | 'synchronizing' | 'unavailable'; offline_seconds: number;
     confirmed_at: number | null; offline_until: number | null; identity_changes: boolean };
