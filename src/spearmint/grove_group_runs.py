@@ -93,6 +93,8 @@ class Runs:
     def prepare(self, actor, intent):
         with self.state.connect(write=True) as db:
             LocalAdmin(actor).require(db)
+            from .grove_voters import require_no_transition
+            require_no_transition(db)
             realm = self.definitions.realm(db)
             group = self.definitions.view(self.definitions.record(db, realm, intent.id))
             if not group or group['version'] != intent.version:

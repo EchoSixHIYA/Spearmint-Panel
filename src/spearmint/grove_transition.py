@@ -71,7 +71,8 @@ def backup(state, identifier):
 
 
 def verify_ballots(ballots, job):
-    check(isinstance(ballots, dict) and sorted(ballots) == job['nodes'], '尚未收到全部节点的预演回执。')
+    check(isinstance(ballots, dict) and sorted(ballots) == job['nodes'] and all(ballots.values()),
+          '尚未收到全部节点的预演回执。')
     for node, envelope in ballots.items():
         signer, data = voters.verified_node(PREPARED, envelope)
         check(node == signer and data['id'] == job['id'], '节点预演回执与本次计划不一致。')
@@ -81,7 +82,7 @@ def release(db, saved, proof):
     job = saved.get('transition')
     check(job, '此节点没有等待提交的计划。')
     signer, decision = voters.verified_node(RELEASE, proof['release'])
-    check(signer == job['source'] and decision['id'] == job['id']
+    check(signer == job.get('signer', job['source']) and decision['id'] == job['id']
           and decision['ballots'] == voters.digest(proof['ballots'])
           and decision['at'] <= job['expires'] and decision['at'] >= job['expires'] - WINDOW)
     verify_ballots(proof['ballots'], job)
@@ -117,21 +118,30 @@ def handle(service, pair, params):
             check(local in origins and params['configuration'] == voters.current_id(grove_continuity.read_anchor(db)[1]))
             material = founding.member_material(service, db, params['selected'], origins[local])
             return {'material': material, 'admin': actor}
-        check(phase == 'stage')
+        check(phase in ('stage', 'merge'))
         plan = voters.unpack(params['plan'])
-        check(plan['source'] == source)
-        nodes = validate(state, db, plan, actor)
-        side = plan['moving_group'] if local in plan['moving'] else plan['remaining']
+        if phase == 'merge':
+            from . import grove_merge
+            own, first, second = grove_merge.validate(state, db, plan, source, actor)
+            side = plan['merged']
+            nodes = sorted(side['leaves'])
+            extra = {'signer': second['source'], 'merge': True, 'local_nodes': sorted(own['origins'])}
+            installed_actor = first['actor']
+        else:
+            check(plan['source'] == source)
+            nodes = validate(state, db, plan, actor)
+            side = plan['moving_group'] if local in plan['moving'] else plan['remaining']
+            own, extra, installed_actor = plan, {}, actor
         identifier = voters.digest(plan)
-        receipt = {'id': identifier, 'actor': actor, 'name': side['realm']['name']}
+        receipt = {'id': identifier, 'actor': installed_actor, 'name': side['realm']['name']}
         db.execute('SAVEPOINT rehearsal')
-        founding.install(state, db, side, plan['old'], receipt)
+        founding.install(state, db, side, own['old'], receipt)
         db.execute('ROLLBACK TO rehearsal')
         db.execute('RELEASE rehearsal')
         backup(state, identifier)
-        saved['transition'] = {**receipt, 'source': source, 'nodes': nodes, 'side': side, 'old': plan['old'],
-                               'expires': plan['expires'], 'checkpoint': plan['checkpoint'],
-                               'configuration': plan['configuration']}
+        saved['transition'] = {**receipt, **extra, 'source': source, 'nodes': nodes, 'side': side, 'old': own['old'],
+                               'expires': plan['expires'], 'checkpoint': own['checkpoint'],
+                               'configuration': own['configuration']}
         voters.save_local_state(db, saved)
         audit(db, actor, source, 'grove.transition_prepared', identifier)
         return sign(state, PREPARED, {'id': identifier})

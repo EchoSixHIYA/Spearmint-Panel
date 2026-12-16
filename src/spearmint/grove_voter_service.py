@@ -287,7 +287,7 @@ class VoterService:
             try:
                 pending = await self.remote.work(grove_transition.tick, self.state)
                 if pending and pending['source'] == self.remote.local_id:
-                    await self.gather(set(pending['nodes']) - {pending['source']}, {
+                    await self.gather(set(pending.get('local_nodes', pending['nodes'])) - {pending['source']}, {
                         'action': 'transition', 'phase': 'commit', 'proof': pending['decision']})
                 await self.synchronize()
                 await self.remote.work(self.recover_request)

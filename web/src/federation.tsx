@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useConsole } from './console-data'
 import { Badge, Modal, Notice, PageHeading, Panel, StateBadge } from './ui'
 import { timestamp } from './api'
+import { Merge } from './grove-merge'
 import { errorText, Graft, panel, post, type Endpoint, type Offer, type Shared } from './graft'
 
 function invitation() {
@@ -197,6 +198,7 @@ export function Federation() {
           <Panel title="对方共享">{rows.length ? rows.map(r => <div className="vote-intro" key={r.id}>
             <span>{r.name} · {timestamp(r.at)}</span><StateBadge state={r.state} /></div>) : <span className="muted">对方尚未共享服务。</span>}</Panel>
         </div>}
+        {other && !outgoing && !offer && <Merge link={link} other={other} />}
       </div>}
     {message && <Notice>{message}</Notice>}
     {sending && <Modal title="确认发送服务副本" onClose={() => { if (!busy) sendingTo(undefined) }}>

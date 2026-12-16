@@ -144,6 +144,8 @@ class Definitions:
     def save(self, actor, reference, definition):
         with self.state.connect(write=True) as db:
             LocalAdmin(actor).require(db)
+            from .grove_voters import require_no_transition
+            require_no_transition(db)
             realm = self.realm(db)
             old = self.record(db, realm, reference.id)
             before = self.view(old)

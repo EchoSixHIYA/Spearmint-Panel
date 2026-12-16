@@ -118,21 +118,31 @@ def move_groups(state, db, previous, realm, nodes):
             grove_metadata.store_note(db, realm, grove.signed(grove_metadata.NOTE, data, state.signing_key()))
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='grove_service_group'").fetchone():
         return
+    check(not db.execute("""SELECT 1 FROM grove_service_group_run
+                            WHERE realm=? AND json_extract(job,'$.status')='running'""", (previous,)).fetchone(),
+          '服务组正在执行操作，请等待回执后再切换。')
     groups = db.execute('SELECT * FROM grove_service_group WHERE realm=? AND definition IS NOT NULL', (previous,)).fetchall()
     db.execute('DELETE FROM grove_service_group_run WHERE realm=?', (previous,))
     db.execute('DELETE FROM grove_service_group WHERE realm=?', (previous,))
     definitions = grove_service_groups.Definitions(state, local, initialize=False)
     for row in groups:
         definition = json.loads(row['definition'])
-        definition['members'] = [m for m in definition['members'] if m['node_id'] in nodes]
+        original = definition['members']
+        definition['members'] = [m for m in original if m['node_id'] in nodes]
         if definition['members']:
-            definitions.store(db, realm, definitions.signed(realm, row['id'], row['revision'] + 1, definition))
+            # A group straddling a split becomes two independent groups. They
+            # must not overwrite each other if both Groves are later reunited.
+            group_id = row['id']
+            if previous != realm and len(original) != len(definition['members']):
+                group_id = voters.digest([realm, group_id])[:32]
+            definitions.store(db, realm, definitions.signed(realm, group_id, row['revision'] + 1, definition))
 
 
 def replace_mesh(db, local, policy, leaves):
     # Retain existing same-side neighbor settings. No trust or grants cross the boundary.
     db.execute('PRAGMA defer_foreign_keys=ON')
     db.execute('DELETE FROM peer WHERE node_id NOT IN (SELECT key FROM json_each(?))', (json.dumps(leaves),))
+    existing = {row[0] for row in db.execute('SELECT node_id FROM peer')}
     for table in ('mesh_enrollment_local', 'peer_grant', 'peer_challenge', 'peer_address_cache'):
         db.execute('DELETE FROM ' + table)
     db.execute('''UPDATE mesh_profile SET mesh_id=?,ca_pem=?,local_pem=?,address_generation=lower(hex(randomblob(16))),
@@ -148,6 +158,11 @@ def replace_mesh(db, local, policy, leaves):
                       fingerprint=excluded.fingerprint,remote_pem=excluded.remote_pem,write_epoch=excluded.write_epoch''',
                    (node, policy.mesh, mesh.subject_name(node), credentials.fingerprint(leaf), pem.encode()))
         db.execute('INSERT OR IGNORE INTO peer_directory(peer_id) VALUES (?)', (node,))
+        if node not in existing and node in policy.voters:
+            endpoint = policy.voters[node]
+            db.execute('INSERT INTO peer_neighbor(node_id,source_ip,port) VALUES(?,?,?)',
+                       (node, endpoint.address, endpoint.port))
+            audit(db, 'grove', endpoint.address, 'mesh.voter_endpoint_added', node)
     check(not db.execute('PRAGMA foreign_key_check').fetchone(), '本机仍有未完成的成员引用。')
 
 

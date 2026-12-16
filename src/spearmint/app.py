@@ -818,6 +818,12 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     async def split_grove(body: grove_transition.Split, actor: auth.Actor = Depends(require_admin_write)):
         return await grove_transition.split(voter_service, body, actor)
 
+    @app.post('/api/v1/grove/merge/{action}')
+    async def merge_groves(action: Literal['offer', 'plan', 'review', 'prepare', 'accept', 'finish'],
+                           request: Request, actor: auth.Actor = Depends(require_admin_write)):
+        from . import grove_merge
+        return await grove_merge.request(voter_service, actor, action, await read_grove_body(request, 384 * 1024))
+
     @app.get('/api/v1/grove/split')
     def split_status(actor: auth.Actor = Depends(require_actor)):
         require_admin(actor)
