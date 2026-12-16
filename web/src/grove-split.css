@@ -1,0 +1,83 @@
+.split-wizard, .split-panel, .split-confirm { display: grid; min-width: 0; gap: 18px; grid-template-columns: minmax(0,1fr); }
+.split-wizard { font-size: 13px; gap: 15px; }
+.split-wizard .notice, .split-wizard p { margin: 0; }
+.split-progress { display: flex; justify-content: center; gap: 0; list-style: none; margin: 5px 0; padding: 0; }
+.split-progress li, .split-tools, .split-panel footer, .split-list header, .split-row, .split-row label,
+.split-list header div, .split-advanced summary, .split-suggestions, .split-advanced label { display: flex; align-items: center; gap: 9px; }
+.split-progress li { font-weight: 650; color: var(--muted); }
+.split-progress li + li::before { content: ''; width: clamp(30px,8vw,122px); height: 1px; background: var(--edge-strong); margin: 0 10px; }
+.split-progress .complete + li::before { background: #84b89a; }
+.split-progress b { border-radius: 50%; display: grid; place-items: center; background: var(--surface); width: 26px; height: 26px;
+  border: 1px solid var(--edge-strong); font-size: 12px; }
+.split-progress li[aria-current], .split-progress .complete { color: var(--green-dark); }
+.split-progress li[aria-current] b { background: var(--green); color: white; border-color: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
+.split-progress .complete b { color: var(--green); background: var(--green-soft); }
+.split-tools { justify-content: space-between; flex-wrap: wrap; }
+.split-tools h2 { font-size: 17px; letter-spacing: 0; margin: 0 0 4px; }
+.split-tools p, .split-panel footer span, .split-list header > span:not(.badge) { font-size: 12px; color: var(--muted); }
+.split-tools .search-box { max-width: 228px; height: 35px; }
+.split-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; }
+.split-list { border-radius: 12px; border: 1px solid var(--edge-strong); display: flex; flex-direction: column; min-width: 0; }
+.split-list.moving { background: linear-gradient(145deg,#f5faf5,#fff 80%); }
+.split-list.drop { outline: 2px dashed var(--green); outline-offset: -2px; background: var(--green-soft); }
+.split-list header { border-radius: 11px 11px 0 0; min-height: 48px; padding: 9px 15px; background: var(--surface-2); border-bottom: 1px solid var(--edge); flex-wrap: wrap; }
+.split-list.moving header { background: var(--green-soft); color: var(--green-dark); }
+.split-list header strong { overflow-wrap: anywhere; }
+.split-list header .icon, .split-row .icon, .split-advanced summary .icon { color: var(--green); }
+.split-list header div, .split-list header .badge { margin-left: auto; }
+.split-list header div { gap: 14px; }
+.split-items { min-height: 205px; max-height: clamp(280px, 43vh, 540px); overflow: auto; border-radius: 0 0 12px 12px; flex: 1 1 auto; display: flex; flex-direction: column; }
+.split-row { padding: 4px 11px 4px 15px; border-bottom: 1px solid var(--edge); min-height: 45px; flex-shrink: 0; }
+.split-row:last-child { border-bottom: 0; }
+.split-row:hover, .split-row.picked { background: #eaf5ed; }
+.split-row label { flex: 1; min-width: 0; min-height: 36px; cursor: grab; gap: 10px; }
+.split-row strong { font-size: 12.5px; overflow-wrap: anywhere; font-weight: 600; }
+.split-row small { white-space: nowrap; }
+.split-row .icon-button { flex-shrink: 0; background: #ffffffcc; border: 1px solid var(--edge); border-radius: 8px; }
+.split-row .icon-button:hover { border-color: var(--green); }
+.split-row input, .split-advanced input { width: 15px; height: 15px; flex-shrink: 0; margin: 0; cursor: pointer; }
+.split-empty { margin: auto; padding: 25px 15px; display: grid; justify-items: center; gap: 6px; color: var(--muted); }
+.split-empty .icon { margin-bottom: 6px; color: #70a78b; }
+.split-empty strong { color: var(--ink-2); }
+.split-panel footer { border-top: 1px solid var(--edge); padding-top: 15px; gap: 14px; }
+.split-panel footer span { margin-left: auto; text-align: right; }
+.split-diagnosis { padding: 16px; overflow-wrap: anywhere; font-size: 12px; color: var(--ink-2); }
+.split-diagnosis small { margin-left: 12px; }
+.split-diagnosis p { display: flex; align-items: flex-start; gap: 7px; margin-bottom: 12px; }
+.split-diagnosis p:last-child { margin: 12px 0 0; }
+.split-diagnosis p .icon { margin-top: 2px; }
+.split-diagnosis .blocked, .split-panel [role=alert] { color: var(--red); }
+.split-diagnosis .fragile { color: #94601c; }
+.split-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.split-chips:not(:first-child) { margin-top: 9px; }
+.split-chips span { padding: 4px 9px; background: var(--surface-2); border: 1px solid var(--edge); border-radius: 7px; }
+.split-suggestions { flex-wrap: wrap; color: var(--ink-2); font-size: 12px; }
+.split-advanced summary { list-style: none; color: var(--green); font-weight: 650; cursor: pointer; width: fit-content; }
+.split-advanced summary::after { content: ''; width: 6px; height: 6px; border-right: 1px solid; border-bottom: 1px solid; transform: rotate(45deg); }
+.split-advanced[open] summary::after { transform: rotate(225deg); }
+.split-advanced .vote-intro { margin: 12px 0; }
+.split-advanced label { margin-top: 9px; font-size: 12px; overflow-wrap: anywhere; }
+.split-confirm label { display: grid; gap: 8px; font-weight: 650; max-width: 460px; }
+.split-confirm .input { font-weight: 400; font-size: 14px; }
+.split-confirm ul { padding-left: 18px; margin: 0; color: var(--ink-2); line-height: 1.9; font-size: 12px; overflow-wrap: anywhere; }
+.split-wizard > details { color: var(--muted); font-size: 12px; }
+.split-wizard summary { cursor: pointer; }
+@media (max-width: 780px) {
+  .split-columns { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .split-panel { padding: 14px; gap: 14px; }
+  .split-items { min-height: 84px; max-height: 240px; }
+  .split-empty { padding: 12px 8px; gap: 4px; }
+  .split-empty .icon { display: none; }
+  .split-tools .search-box { max-width: none; }
+  .split-progress li { font-size: 12px; gap: 5px; }
+  .split-progress b { width: 21px; height: 21px; }
+  .split-progress li + li::before { width: 5vw; margin: 0 3px; }
+  .split-panel footer { flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+  .split-panel footer span { order: -1; width: 100%; margin: 0; text-align: left; }
+  .split-list header { padding: 8px 10px; min-height: 40px; gap: 6px; }
+  .split-row { padding-inline: 10px; }
+  .split-row label { gap: 7px; }
+  .split-row input, .split-advanced input { width: 18px; height: 18px; }
+  .split-row .icon-button .icon { transform: rotate(90deg); }
+  .split-diagnosis { padding: 12px; }
+}

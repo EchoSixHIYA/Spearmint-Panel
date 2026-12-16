@@ -1,0 +1,288 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, usePoll } from './api'
+import { useConsole } from './console-data'
+import { nodeIcon } from './node-types'
+import { Badge, Icon, Loading, Notice } from './ui'
+import './grove-split.css'
+
+type Member = { id: string; status: string; public: boolean; neighbors: number; can_vote: boolean | null }
+type Side = { members: number; voters: string[]; votes: number; required: number; minimum: number
+  isolated: string[]; critical: string[]; unready: string[]; issues: string[]; unavailable: string[]
+  unknown: string[]; limited: boolean; disconnected: string[] }
+export type Summary = { configuration: string; checked_at: number; roster: string[]; required: number; ready: number
+  admins: number; current: boolean; pending: boolean; members: Member[]; min_voters: number; max_voters: number }
+export type Simulation = Summary & { moving: Side; remaining: Side; groups: string[]; issues: string[]; passed: boolean
+  alternatives: string[]; review: string }
+export type Choice = { moving: string[]; selected?: string[] }
+type Label = (id: string) => string
+type Transition = { id?: string; phase: 'preparing' | 'committing' | 'done' | 'expired' | 'idle'; name?: string }
+export const state: Record<string, string> = { ready: '已就绪', upgrade: '待升级核实', mesh: '检查 Mesh 配置',
+  sync: '等待目录同步', pending: '变更确认中', offline: '未连接', unknown: '未收到回执', departed: '已离开' }
+const blockers: Record<string, string> = { current_quorum: '当前 Grove 还无法确认多数票，请先恢复现有投票节点的连接。',
+  no_admin: '请先设置有效的 Grove 管理员。', pending: '请等待正在进行的名单或账号变更完成。' }
+const sides = ['remaining', 'moving'] as const
+const title = { remaining: '原 Grove', moving: '新 Grove' }
+const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(n => n !== id) : [...ids, id]
+const voters = (plan: Simulation) => [...plan.remaining.voters, ...plan.moving.voters]
+
+function Allocation({ members, label, moving, change }: {
+  members: Member[]; label: Label; moving: string[]; change: (moving: string[]) => void
+}) {
+  const { listedNodes } = useConsole()
+  const nodes = new Map(listedNodes.map(n => [n.id, n]))
+  const [query, search] = useState('')
+  const [checked, select] = useState<string[]>([])
+  const [drag, setDrag] = useState<string[]>([])
+  const source = drag[0] && moving.includes(drag[0]) ? 'moving' : 'remaining'
+  const move = (ids: string[], toNew: boolean) => {
+    const next = members.filter(n => ids.includes(n.id) ? toNew : moving.includes(n.id))
+    change(next.map(n => n.id))
+    select([]); setDrag([]); search('')
+  }
+  return <>
+    <div className="split-tools">
+      <div><h2>选择要分出去的节点</h2><p>点击箭头或拖动节点，也可以勾选后批量移动。</p></div>
+      <label className="search-box"><Icon name="search" size={15} />
+        <input type="search" aria-label="搜索节点" placeholder="搜索节点" value={query}
+          onChange={e => { search(e.target.value); select([]) }} /></label>
+    </div>
+    <div className="split-columns">
+      {sides.map(key => {
+        const right = key === 'moving'
+        const group = members.filter(n => moving.includes(n.id) === right)
+        const visible = group.filter(n => (label(n.id)+' '+n.id).toLowerCase().includes(query.trim().toLowerCase()))
+          .sort((a,b) => label(a.id).localeCompare(label(b.id), 'zh-CN'))
+        const picked = visible.filter(n => checked.includes(n.id)).map(n => n.id)
+        const action = right ? '移回原 Grove' : '移入新 Grove'
+        const target = drag.length > 0 && source !== key
+        return <section key={key} className={'split-list '+key+(target ? ' drop' : '')} aria-label={title[key]}
+          onDragOver={e => { if (target) e.preventDefault() }}
+          onDrop={e => { e.preventDefault(); if (target) move(drag, right) }}>
+          <header><Icon name={right ? 'sprout' : 'leaf'} size={17} /><strong>{title[key]}</strong>
+            <span>{group.length} 台</span>
+            {visible.length > 0 && <div>
+              {!!picked.length && <button className="text-link" onClick={() => move(picked, !right)}>
+                {right ? '移回' : '移入'} {picked.length} 台 <Icon name={right ? 'arrow-left' : 'arrow-right'} size={14} /></button>}
+              <button className="text-link" onClick={() => select(picked.length === visible.length ? [] : visible.map(n => n.id))}>
+                {picked.length === visible.length ? '取消全选' : query ? '全选结果' : '全选'}</button></div>}
+          </header>
+          <div className="split-items">
+            {visible.map(n => <div key={n.id} className={'split-row'+(picked.includes(n.id) ? ' picked' : '')}
+              draggable onDragStart={e => {
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', label(n.id))
+                setDrag(picked.includes(n.id) ? picked : [n.id])
+              }} onDragEnd={() => setDrag([])}>
+              <label><input type="checkbox" aria-label={'选择 '+label(n.id)} checked={picked.includes(n.id)}
+                onChange={() => select(toggle(picked, n.id))} />
+                <Icon name={nodeIcon(nodes.get(n.id) || {})} size={17} /><strong>{label(n.id)}</strong>
+                {nodes.get(n.id)?.local && <small>本机</small>}</label>
+              {n.status !== 'ready' && <Badge tone="amber">{state[n.status] || '待核实'}</Badge>}
+              <button className="icon-button" aria-label={label(n.id)+' '+action} title={action} onClick={() => move([n.id], !right)}>
+                <Icon name={right ? 'arrow-left' : 'arrow-right'} size={16} /></button>
+            </div>)}
+            {!visible.length && <div className="split-empty"><Icon name={query ? 'search' : right ? 'sprout' : 'leaf'} size={30} />
+              <strong>{query ? '没有匹配的节点' : right ? '把节点移到这里' : '原 Grove 至少保留一台节点'}</strong>
+              {!query && right && <small>系统会自动为两边安排投票节点</small>}</div>}
+          </div>
+        </section>
+      })}
+    </div>
+  </>
+}
+
+function outcome(side: Side, label: Label) {
+  const { issues, voters, critical, unready, disconnected } = side
+  if (unready.length) return '请先恢复连接或完成同步。'
+  if (issues.includes('login')) return side.unknown.length
+    ? '请先在「平台维护」更新以下节点，再重新核对管理员登录能力。'
+    : '本组缺少能验证当前管理员登录的投票节点，请调整分组。'
+  if (issues.includes('duplicate_origin')) return '投票节点的面板地址重复，请选择不同地址的节点。'
+  if (issues.includes('size')) return voters.length < side.minimum
+    ? '还需 '+(side.minimum-voters.length)+' 台具有独立面板地址的投票节点。' : '投票节点过多，请减少投票人数。'
+  if (disconnected.length) return disconnected.map(label).join('、')+' 在组内没有双向连接，请保留可用的中继节点。'
+  if (side.limited) return '暂未找到合适的投票组合。可在高级设置中指定名单后重新验证。'
+  if (issues.includes('quorum')) return '分开后最多可联系 '+side.votes+' 票，需要 '+side.required+' 票。请加入能连接两端的节点。'
+  if (issues.includes('isolated')) return side.isolated.map(label).join('、')+' 无法联系组内多数投票节点。'
+  if (voters.length < 3) return '需要全部 '+voters.length+' 台投票节点在线，任一离线都无法续期或变更成员。'
+  if (critical.length) return critical.map(label).join('、')+' 中任一台离线，组内就无法形成多数。'
+  return '任意一台节点离线后，仍能形成多数票。'
+}
+
+function Planning({ plan, choice, label, choose, disabled }: {
+  plan: Simulation; choice: Choice; label: Label; choose: (c: Choice) => void; disabled: boolean
+}) {
+  const proposed = choice.selected ?? voters(plan)
+  return <>
+    <div className="split-tools"><div><h2>{plan.passed && !plan.remaining.unready.length
+      ? '两边都可以独立运行' : '还需要调整分裂方案'}</h2>
+      <p>只计算各自组内的连接。{choice.selected ? '当前使用手动名单。' : '已自动规划投票名单。'}</p></div></div>
+    {plan.issues.filter(code => blockers[code]).map(code => <Notice key={code} tone="amber">{blockers[code]}</Notice>)}
+    <div className="split-columns">{sides.map(key => {
+      const side = plan[key]
+      const blocked = !!(side.issues.length || side.unready.length)
+      const fragile = !!side.critical.length
+      const affected = side.unready.length ? side.unready : side.issues.includes('login') ? side.unknown : []
+      return <section className={'split-list split-result '+key} key={key}>
+        <header><Icon name={key === 'moving' ? 'sprout' : 'leaf'} size={17} /><strong>{title[key]}</strong>
+          <span>{side.members} 台</span><Badge tone={blocked ? 'red' : fragile ? 'amber' : 'green'}>
+            {blocked ? '需调整' : fragile ? '存在单点风险' : '可独立运行'}</Badge></header>
+        <div className="split-diagnosis">
+          <p className={blocked ? 'blocked' : fragile ? 'fragile' : ''}>
+            <Icon name={blocked || fragile ? 'alert-triangle' : 'check-circle'} size={16} />{outcome(side, label)}</p>
+          {affected.length > 0 && <p>{affected.map(id => label(id)+' · '+(side.unready.length
+            ? state[plan.members.find(n => n.id === id)!.status] : '待升级')).join('、')}</p>}
+          <strong>{blocked ? '候选投票节点' : '投票节点'} · {side.voters.length} 台</strong>
+          {!!side.voters.length && <small>至少需要 {side.required} 票</small>}
+          <div className="split-chips">{side.voters.map(id => <span key={id}>{label(id)}</span>)}</div>
+        </div>
+      </section>
+    })}</div>
+    {plan.alternatives.length > 0 && <div className="split-suggestions"><strong>以下任一调整都能通过当前预检</strong>
+      {plan.alternatives.map(id => <button key={id} className="btn btn-secondary btn-small" disabled={disabled}
+        onClick={() => choose({ moving: toggle(choice.moving, id) })}>
+        将{label(id)}{choice.moving.includes(id) ? '移回原 Grove' : '移入新 Grove'}</button>)}</div>}
+    {!!plan.groups.length && <p>服务组「{plan.groups.join('」「')}」会按节点归属拆分，服务留在原机器上。</p>}
+    <details className="split-advanced"><summary><Icon name="sliders" size={15} />高级设置 · 调整投票名单</summary>
+      <div className="vote-intro">每侧最多 {plan.max_voters} 台。不能验证管理员登录的节点仍可作为普通成员和中继。
+        <button className="text-link" disabled={disabled || !choice.selected}
+          onClick={() => choose({ moving: choice.moving })}>恢复自动规划</button></div>
+      <div className="split-columns">{sides.map(key => <section key={key}><strong>{title[key]}</strong>
+        {plan.members.filter(n => choice.moving.includes(n.id) === (key === 'moving')).map(n =>
+          <label key={n.id}><input type="checkbox" disabled={disabled || (!proposed.includes(n.id) && (!n.can_vote || n.status !== 'ready'))}
+            checked={proposed.includes(n.id)} onChange={() => choose({ ...choice, selected: toggle(proposed, n.id) })} />
+            {label(n.id)} {n.status !== 'ready' ? state[n.status] : n.can_vote === null ? '待升级' : !n.can_vote ? '仅普通成员' : ''}</label>)}
+      </section>)}</div>
+    </details>
+  </>
+}
+
+export function SplitWizard({ members, label, choice, choose, plan, stale, busy }: {
+  members: Member[]; label: Label; choice?: Choice; choose: (c?: Choice) => void; plan?: Simulation; stale: boolean; busy: boolean
+}) {
+  const { session, onUnauthorized, groveDetails } = useConsole()
+  const { data: job, error } = usePoll<Transition>('/grove/split', onUnauthorized, 5000)
+  const [draft, setDraft] = useState<string[]>([])
+  const [review, setReview] = useState<string>()
+  const [name, setName] = useState('')
+  const [notice, setNotice] = useState('')
+  const [submitting, submit] = useState(false)
+  const [accepted, setAccepted] = useState('')
+  const [proof, setProof] = useState('')
+  const lastStep = useRef(1)
+  const top = useRef<HTMLOListElement>(null)
+  const step = !choice ? 1 : review ? 3 : 2
+  const remaining = members.filter(n => !draft.includes(n.id))
+  const waiting = job?.phase === 'preparing' || job?.phase === 'committing'
+  const locked = submitting || waiting || !!accepted
+  const disabled = stale || busy || locked
+  const valid = plan?.passed && !plan.remaining.unready.length
+  const mismatch = review && plan && (review !== plan.review || !valid)
+  const target = name.trim()
+  const sameName = target === groveDetails?.realm?.name
+  const validAllocation = remaining.length > 0 && remaining.length < members.length &&
+    remaining.length + draft.length === members.length
+
+  useEffect(() => {
+    if (lastStep.current !== step) {
+      if (top.current && top.current.getBoundingClientRect().top < 70) top.current.scrollIntoView({ block: 'start' })
+      lastStep.current = step
+    }
+  }, [step])
+  useEffect(() => {
+    if (mismatch && !locked && !stale) {
+      setReview(undefined)
+      setNotice('方案已变化，请重新核对两边的投票名单和风险。')
+    }
+  }, [mismatch, stale, locked])
+  function allocate(ids: string[]) {
+    setDraft(ids); setNotice('')
+  }
+  function propose(next: Choice) {
+    allocate(next.moving); choose(next)
+  }
+  const post = <T,>(path: string, values: object) => api<T>('/grove/split' + path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token }, body: JSON.stringify(values) })
+  async function run(action: () => Promise<string>) {
+    if (submitting) return
+    submit(true); setNotice('')
+    try { setNotice(await action()) }
+    catch (e) { setNotice(e instanceof Error ? e.message : '请重新核对进度。') }
+    finally { submit(false) }
+  }
+  function execute() {
+    if (disabled || !valid || mismatch || !review || !choice || !plan || !target || sameName || !job || error) return
+    void run(async () => {
+      const receipt = await post<{waiting:string[]}>('', { moving: choice.moving, selected: voters(plan),
+        compact: sides.some(key => plan[key].voters.length < 3), configuration: plan.configuration, review,
+        name: target, confirm: true })
+      setAccepted(receipt.waiting.length ? '正在补发回执 · '+receipt.waiting.map(label).join('、') : '全部节点已确认，切换后请重新登录。')
+      return ''
+    })
+  }
+  return <div className="split-wizard">
+    {notice && <Notice tone="amber">{notice}</Notice>}
+    {waiting || accepted ? <Notice title="正在分裂 Grove">{accepted || (job?.phase === 'preparing'
+      ? '正在逐台备份并预演…' : '已确认切换至 '+job?.name+'，完成后请重新登录。')}</Notice> : <>
+      <ol ref={top} className="split-progress" aria-label="分裂步骤">
+        {['分配节点','自动规划','确认分裂'].map((text,i) => <li key={text} aria-current={step === i+1 ? 'step' : undefined}
+          className={step > i+1 ? 'complete' : ''}><b>{step > i+1 ? <Icon name="check" size={14} /> : i+1}</b>{text}</li>)}
+      </ol>
+      <section className="panel split-panel" aria-busy={busy}>
+        {step === 1 && <Allocation members={members} label={label} moving={draft} change={allocate} />}
+        {step === 2 && choice && (plan ? <Planning label={label} plan={plan} choice={choice} choose={propose}
+          disabled={disabled} /> : busy ? <Loading label="正在核对内部路径和投票名单…" /> : <p>未取得方案，请重新核对。</p>)}
+        {step === 3 && choice && plan && <div className="split-confirm">
+          <label>新 Grove 名称<input className="input" maxLength={40} autoFocus value={name} placeholder="输入名称"
+            disabled={locked} onChange={e => setName(e.target.value)} /></label>
+          {sameName && <p role="alert">请使用与原 Grove 不同的名称。</p>}
+          <div className="split-columns">{sides.map(key => {
+            const side = plan[key]
+            return <section className={'split-list '+key} key={key}>
+              <header><Icon name={key === 'moving' ? 'sprout' : 'leaf'} size={17} />
+                <strong>{key === 'moving' ? target || title[key] : groveDetails?.realm?.name || title[key]}</strong><span>{side.members} 台</span></header>
+              <div className="split-diagnosis">
+                <div className="split-chips">{(key === 'moving' ? choice.moving : remaining.map(n => n.id))
+                  .map(id => <span key={id}>{label(id)}</span>)}</div>
+                <p>投票节点 · {side.voters.map(label).join('、')}</p>
+                {!!side.critical.length && <p className="fragile">{outcome(side,label)}</p>}
+              </div>
+            </section>
+          })}</div>
+          <ul>
+            <li>新 Grove 只保留管理员 <strong>{session.display_name || session.username}</strong>，其他用户需要重新邀请。</li>
+            <li>服务留在当前机器。{plan.groups.length ? '服务组「'+plan.groups.join('」「')+'」将按节点归属拆分。' : ''}</li>
+            <li>双方使用独立的成员目录和证书。现有会话、旧邀请和恢复码将失效，切换后请重新登录并配置恢复码。</li>
+          </ul>
+          {error && <p role="alert">暂时无法确认分裂任务状态，正在重试。</p>}
+        </div>}
+        <footer>
+          {step === 1 ? <button className="text-link" disabled={!draft.length} onClick={() => allocate([])}>重置分配</button>
+            : <button className="btn btn-secondary" disabled={locked} onClick={() => {
+              setNotice(''); if (step === 3) setReview(undefined); else choose(undefined)
+            }}><Icon name="arrow-left" size={14} />{step === 3 ? '返回规划' : '调整分组'}</button>}
+          <span role="status">{step === 1 ? !remaining.length ? '原 Grove 至少保留一台节点' :
+            draft.length ? '将分出 '+draft.length+' 台节点' : '请将节点移入新 Grove'
+            : busy ? '正在核对…' : step === 2 ? '确认前不会修改任何节点' : '执行前将自动备份并预演'}</span>
+          {step === 1 && <button className="btn btn-primary" disabled={!validAllocation || busy || locked}
+            onClick={() => propose({ moving: draft })}>自动规划 <Icon name="arrow-right" size={15} /></button>}
+          {step === 2 && <button className="btn btn-primary" disabled={disabled || !valid}
+            onClick={() => { setNotice(''); setReview(plan?.review) }}>下一步 <Icon name="arrow-right" size={15} /></button>}
+          {step === 3 && <button className="btn btn-primary"
+            disabled={disabled || !target || sameName || !!mismatch || !valid || !job || !!error} onClick={execute}>
+            {submitting ? '正在核对全部节点…' : '确认并分裂'}</button>}
+        </footer>
+      </section>
+    </>}
+    {job?.phase === 'done' && !accepted && <details><summary>上次已切换至 {job.name}</summary>
+      <button className="text-link" disabled={submitting} onClick={() => void run(async () => {
+        await navigator.clipboard.writeText((await post<{proof:string}>('/recovery', {})).proof)
+        return '已复制签名回执，仅可用于本次预演后失联的节点。'
+      })}>复制恢复回执</button></details>}
+    {job?.phase === 'expired' && <details><summary>预演已过期，未切换。若其他节点已完成，可补交同次回执。</summary>
+      <input className="input" aria-label="恢复回执" value={proof} onChange={e => setProof(e.target.value)} />
+      <button className="text-link" disabled={submitting || !proof} onClick={() => void run(async () => {
+        await post('/recovery', { proof: proof.trim() }); return '已核实签名回执，等待本机切换。'
+      })}>恢复切换</button></details>}
+  </div>
+}

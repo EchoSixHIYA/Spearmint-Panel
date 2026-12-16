@@ -40,7 +40,7 @@ export function VoterDialog({ node, configuration, close }: { node: { id: string
       <p>投票节点参与 Grove 身份确认、成员加入及节点证书签发。调整资格保留此节点的服务和普通成员身份。</p>
       {changed && !submitted && <Notice tone="amber">投票名单已变更，请关闭后重新选择。</Notice>}
       {!limit && data?.available && !pending && !changed && !submitted && <p>调整后共 {after} 台投票节点，需 {Math.floor(after / 2) + 1} 票通过。变更需要新旧名单分别过半确认。</p>}
-      {session.grove && data?.available && !location.hash.startsWith('#/governance') && <a className="text-link" href="#/governance">查看投票名单与分裂预检 ↗</a>}
+      {session.grove && data?.available && !location.hash.startsWith('#/governance') && <a className="text-link" href="#/governance">查看投票名单与分裂方案 ↗</a>}
       {(pending || submitted && !job) && <Notice title="正在自动处理投票资格">{job?.reason || '正在等待节点同步和多数确认。关闭此窗口后仍会继续。'}</Notice>}
       {job?.status === 'succeeded' && submitted && <Notice>投票资格已同步到 Grove。</Notice>}
       {job?.status === 'failed' && <p className="error" role="alert">{job.reason || '未能调整投票资格。'}</p>}
