@@ -1152,6 +1152,8 @@ class PeerServices:
             except (PeerError, ValueError, OSError):
                 return node_id, None
 
+        if not standby and anchor['voters'] == [self.local_id]:
+            return await self.work(grove_continuity.renew, self.state, envelope, nonce, {})
         requests = [asyncio.create_task(request(node)) for node in anchor['voters'] if node != self.local_id]
         votes = {}
         try:

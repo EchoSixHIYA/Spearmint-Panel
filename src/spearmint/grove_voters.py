@@ -96,6 +96,8 @@ def base_policy(state):
         first = saved[0] if saved else None
         if first:
             return json.loads(first['document'])['bootstrap']
+        if policy := local_state(db).get('bootstrap_policy'):
+            return policy
     path = state.directory / mesh_enrollment.POLICY_FILE
     return mesh_enrollment.read_policy(json.loads(path.read_bytes())).core
 
@@ -120,6 +122,7 @@ def effective(anchor, bootstrap, changes):
         new = mesh_enrollment.read_policy({'policy': proposal['policy'], 'bind_ip': None, 'trusted_proxy': False})
         changed = set(voters) ^ new.voters.keys()
         if (new.realm != policy.realm or new.mesh != policy.mesh or len(changed) != 1
+                or len(new.voters) < min(MIN_VOTERS, len(voters))
                 or proposal['target'] not in changed
                 or not {root.public_bytes(Encoding.PEM) for root in policy.roots} <=
                        {root.public_bytes(Encoding.PEM) for root in new.roots}):

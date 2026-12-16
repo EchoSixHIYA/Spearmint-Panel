@@ -83,6 +83,8 @@ def load_policy(state: State, *, db: sqlite3.Connection | None = None) -> Policy
         from . import grove_voters
         if saved := grove_voters.rows(reader):
             settings['policy'] = saved[-1]['certificate']['proposal']['policy']
+        elif core := grove_voters.local_state(reader).get('bootstrap_policy'):
+            settings['policy'] = core
     return read_policy(settings)
 
 
@@ -92,7 +94,7 @@ def read_policy(data: dict) -> Policy:
     core = data['policy']
     if (not isinstance(core, dict) or core.keys() not in (POLICY_FIELDS, POLICY_FIELDS | {'retired_ca'}) or not RANDOM_ID.fullmatch(core['mesh_id'])
             or not core['realm_id'].startswith('grv1-') or not RANDOM_ID.fullmatch(core['realm_id'][5:])
-            or not isinstance(core['voters'], list) or not 3 <= len(core['voters']) <= 7):
+            or not isinstance(core['voters'], list) or not 1 <= len(core['voters']) <= 7):
         raise ValueError('Invalid Mesh enrollment policy')
     old_ca = certificate(core['legacy_ca'].encode())
     validate_ca(old_ca)

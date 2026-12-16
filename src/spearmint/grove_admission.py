@@ -42,7 +42,7 @@ def read_invitation(code: str) -> tuple[dict, list[str]]:
             raise ValueError
         data = decode_json(parse_b64(code[len(INVITATION_PREFIX):], INVITATION_LIMIT))
         members = data['members']
-        if (data.keys() != {'realm', 'members'} or not isinstance(members, list) or not 2 <= len(members) <= 64
+        if (data.keys() != {'realm', 'members'} or not isinstance(members, list) or not 1 <= len(members) <= 64
                 or any(not isinstance(node, str) or NODE_ID.fullmatch(node) is None for node in members)
                 or len(set(members)) != len(members)):
             raise ValueError

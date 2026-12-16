@@ -24,6 +24,7 @@ SURVEY = 'voter-health-v1'
 class Preview(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     split: bool = False
+    compact: bool = False
     moving: list[Node] = Field(default_factory=list, max_length=64)
     selected: list[Node] | None = Field(default=None, max_length=64)
     refresh: bool = False
@@ -161,7 +162,7 @@ def suggest(members, roster, reports, edges):
     return set(proposed[:count])
 
 
-def evaluate(members, selected, edges, relay):
+def evaluate(members, selected, edges, relay, minimum=voters.MIN_VOTERS):
     """Test the proposed electorate with the other side removed from every path."""
     nodes = set(members)
     active = nodes & edges.keys()
@@ -169,7 +170,7 @@ def evaluate(members, selected, edges, relay):
     required = majority(len(selected))
     missing = selected - ready
     issues = []
-    if not voters.MIN_VOTERS <= len(selected) <= voters.MAX_VOTERS:
+    if not minimum <= len(selected) <= voters.MAX_VOTERS:
         issues.append('size')
     if missing:
         issues.append('unready')
@@ -198,7 +199,7 @@ def evaluate(members, selected, edges, relay):
 def plan(catalog, reports, request):
     members, roster = catalog['nodes'], set(catalog['roster'])
     moving = set(request.moving)
-    if not request.split and (moving or request.selected is not None):
+    if not request.split and (moving or request.selected is not None or request.compact):
         raise PeerError('INVALID_REQUEST', '请先选择分裂预检。')
     for ids in (request.moving, request.selected or []):
         if len(set(ids)) != len(ids) or not set(ids) <= members.keys():
@@ -207,7 +208,7 @@ def plan(catalog, reports, request):
     ready = roster & edges.keys()
     required = majority(len(roster))
     result = {'configuration': catalog['configuration'], 'roster': sorted(roster),
-              'min_voters': voters.MIN_VOTERS, 'max_voters': voters.MAX_VOTERS,
+              'min_voters': 1 if request.compact else voters.MIN_VOTERS, 'max_voters': voters.MAX_VOTERS,
               'required': required, 'ready': len(ready), 'admins': catalog['admins'],
               'pending': catalog['pending'], 'current': catalog['current'],
               'members': [{'id': n, 'status': reports[n]['status'], 'public': reports[n].get('public', False),
@@ -220,7 +221,7 @@ def plan(catalog, reports, request):
     for name, ids in [('remaining', members.keys() - moving), ('moving', moving)]:
         origins = {n: members[n] for n in ids}
         chosen = suggest(origins, roster, reports, edges) if request.selected is None else ids & proposed
-        result[name] = evaluate(origins, chosen, edges, relay)
+        result[name] = evaluate(origins, chosen, edges, relay, result['min_voters'])
     issues = []
     if len(ready) < required or not catalog['current']:
         issues.append('current_quorum')

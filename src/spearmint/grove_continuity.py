@@ -120,6 +120,8 @@ def verified_anchor(db, envelope: dict, *, kind: str = 'login-continuity') -> di
 
 
 def admitted(db, anchor: dict, node: str) -> bool:
+    if node in anchor.get('founders', ()):
+        return not db.execute('SELECT 1 FROM grove_member_departure WHERE node_id=?', (node,)).fetchone()
     historical = any(node in context['voters'] for context in anchor.get('_contexts', {}).values())
     return historical or node in anchor.get('_base_voters', anchor['voters']) or node in anchor['voters'] or db.execute('''SELECT 1 FROM grove_member_admission a
         WHERE a.node_id=? AND NOT EXISTS (SELECT 1 FROM grove_member_departure d WHERE d.node_id=a.node_id)''',
@@ -127,14 +129,19 @@ def admitted(db, anchor: dict, node: str) -> bool:
 
 
 def snapshot_authorization(realm, directory: dict, envelope: dict, kind: str) -> dict:
+    from . import grove_voters
     data = grove.verified(kind, envelope, realm['public_key'])
     members = grove_login.active_non_issuer_members(directory)
     voters = data.get('voters')
-    if (not isinstance(data, dict) or data.keys() != ANCHOR_FIELDS or data['realm_id'] != realm['id']
+    founding = kind == 'login-continuity' and 'founders' in data
+    fields = ANCHOR_FIELDS | {'founders'} if founding else ANCHOR_FIELDS
+    if (not isinstance(data, dict) or data.keys() != fields or data['realm_id'] != realm['id']
+            or founding and data['founders'] != members
             or type(data['sequence']) is not int or data['sequence'] != directory['sequence']
             or data['directory_sha256'] != grove_login.snapshot_digest(directory)
             or not isinstance(data['verifiers_sha256'], str) or ANCHOR_DIGEST.fullmatch(data['verifiers_sha256']) is None
-            or not isinstance(voters, list) or not 2 <= len(voters) <= len(members)
+            or not isinstance(voters, list) or not (1 if founding else 2) <= len(voters) <= len(members)
+            or founding and len(voters) > grove_voters.MAX_VOTERS
             or any(not isinstance(voter, str) or voter not in members for voter in voters)
             or voters != sorted(set(voters))
             or kind == 'login-recovery' and voters != members):
@@ -347,7 +354,7 @@ def import_snapshot(state: State, bundle: dict, source: str, origin: str, author
         baseline_match = any(member['enabled'] and member['node_id'] == local and member['origin'] == origin
                              for member in directory['members'])
         pending_admission = False
-        if local in anchor['voters']:
+        if local in anchor['voters'] or local in anchor.get('founders', ()):
             matches_local = baseline_match
         else:
             admission = db.execute('SELECT certificate FROM grove_member_admission WHERE node_id=?', (local,)).fetchone()

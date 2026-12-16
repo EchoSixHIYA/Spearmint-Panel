@@ -26,6 +26,20 @@ def scenario(count=8):
 
 
 class SplitPlan(unittest.TestCase):
+    def test_compact_split_is_explicit_and_has_no_failure_tolerance(self):
+        nodes, catalog, reports = scenario(3)
+        request = Preview(split=True, moving=nodes[:1])
+        self.assertFalse(governance.plan(catalog, reports, request)['passed'])
+        request.compact = True
+        plan = governance.plan(catalog, reports, request)
+        self.assertTrue(plan['passed'])
+        self.assertEqual(plan['moving']['required'], 1)
+        self.assertEqual(plan['remaining']['required'], 2)
+        self.assertEqual(plan['remaining']['critical'], nodes[1:])
+        self.assertEqual(plan['moving']['critical'], nodes[:1])
+        request.selected = nodes[:1]
+        self.assertFalse(governance.plan(catalog, reports, request)['passed'])
+
     def test_shared_service_groups_and_disjoint_majorities(self):
         nodes, catalog, reports = scenario()
         catalog['groups'] = [('Mixed', {nodes[0], nodes[-1]}), ('Local', set(nodes[:2]))]

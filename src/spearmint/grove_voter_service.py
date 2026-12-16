@@ -181,7 +181,8 @@ class VoterService:
                 return await self.distribute_current(anchor)
             if expected and expected != voters.current_id(anchor):
                 raise PeerError('GROVE_VOTER_STALE', '投票名单已变更，本次调整未执行。请刷新后重新选择。')
-            if not voters.MIN_VOTERS <= len(anchor['voters']) + (1 if desired else -1) <= voters.MAX_VOTERS:
+            minimum = min(voters.MIN_VOTERS, len(anchor['voters']))
+            if not minimum <= len(anchor['voters']) + (1 if desired else -1) <= voters.MAX_VOTERS:
                 raise PeerError('GROVE_VOTER_LIMIT', f'投票节点数量须在 {voters.MIN_VOTERS} 至 {voters.MAX_VOTERS} 台之间。')
             with self.state.connect(read_only=True) as db:
                 revision = voters.authorize(self.state, db, identity, None, fresh=False)

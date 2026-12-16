@@ -12,7 +12,7 @@ type Side = { members: number; voters: string[]; votes: number; required: number
 type Summary = { configuration: string; checked_at: number; roster: string[]; required: number; ready: number;
   admins: number; current: boolean; pending: boolean; members: Member[]; min_voters: number; max_voters: number }
 type Simulation = Summary & { moving: Side; remaining: Side; groups: string[]; issues: string[]; passed: boolean }
-type Choice = { moving: string[]; selected?: string[] }
+type Choice = { moving: string[]; selected?: string[]; compact?: boolean }
 const state: Record<string, string> = { ready: '已就绪', upgrade: '待升级核实', mesh: '检查 Mesh 配置',
   sync: '等待目录同步', pending: '变更确认中', offline: '未连接', unknown: '未收到回执', departed: '已离开' }
 const blockers: Record<string, string> = { current_quorum: '当前 Grove 尚未核实多数票。', no_admin: '缺少有效管理员。',
@@ -119,6 +119,9 @@ export function Governance({ split }: { split: boolean }) {
       </div> : <>
         <div className="vote-intro"><div><Badge tone="green">仅模拟</Badge> 选择分到新 Grove 的节点。两边各需 {data.min_voters} 至 {data.max_voters} 台投票节点，按内部路径分别计算。</div>
           <button className="text-link" onClick={() => choose({ moving: [] })}>重置选择</button></div>
+        <label><input type="checkbox" checked={!!choice.compact}
+          onChange={e => choose({ ...choice, compact: e.target.checked })} /> 允许小规模 Grove（1 或 2 台投票节点）</label>
+        {choice.compact && <p className="vote-warning">单节点需要 1 票，双节点需要 2 票。任一投票节点离线，所在一侧就无法续期或更改成员。</p>}
         {simulation && <div className="vote-sides" aria-busy={recalculating || !!error}>
           <SideCard title="原 Grove" side={simulation.remaining} label={label} min={data.min_voters} max={data.max_voters} />
           <SideCard title="新 Grove" side={simulation.moving} label={label} min={data.min_voters} max={data.max_voters} />
@@ -136,7 +139,7 @@ export function Governance({ split }: { split: boolean }) {
       </>}
       {missing > 0 && <p className="vote-warning">{missing} 台成员需要升级后才能核实。它们仍保留原有投票资格。</p>}
       <Panel className="vote-members" title={split ? '分配节点' : 'Grove 成员'} action={<div className="vote-actions">
-        {split && <button className="text-link" disabled={!choice.selected} onClick={() => choose({ moving: choice.moving })}>恢复推荐名单</button>}
+        {split && <button className="text-link" disabled={!choice.selected} onClick={() => choose({ ...choice, selected: undefined })}>恢复推荐名单</button>}
         <input type="search" className="input" aria-label="搜索成员" placeholder="搜索节点" value={query} onChange={e => setQuery(e.target.value)} />
       </div>}>
         <div className="vote-scroll"><table className="data-table"><thead><tr><th>节点</th><th>核对结果</th>
