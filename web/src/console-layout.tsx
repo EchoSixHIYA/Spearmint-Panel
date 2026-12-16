@@ -11,8 +11,8 @@ import { nodeIcon } from './node-types'
 
 export const navigation = [
   { group: '工作台', items: [{ id: 'overview', title: '总览', icon: 'layout-dashboard' }, { id: 'services', title: '服务', icon: 'layers', admin: true }, { id: 'nodes', title: '节点', icon: 'server', admin: true }, { id: 'operations', title: '操作中心', icon: 'activity' }] },
-  { group: '管理', items: [{ id: 'identity', title: '身份与安全', icon: 'shield' }, { id: 'maintenance', title: '平台维护', icon: 'package', admin: true }] },
-  { group: '待实现', items: [{ id: 'pollen', title: '移动节点', icon: 'wind', admin: true, planned: true }, { id: 'federation', title: '跨 Grove 连接', icon: 'git-merge', admin: true, planned: true }] },
+  { group: '管理', items: [{ id: 'identity', title: '身份与安全', icon: 'shield' }, { id: 'maintenance', title: '平台维护', icon: 'package', admin: true }, { id: 'federation', title: '跨 Grove 连接', icon: 'git-merge', admin: true }] },
+  { group: '待实现', items: [{ id: 'pollen', title: '移动节点', icon: 'wind', admin: true, planned: true }] },
 ]
 export const adminPages = new Set([...navigation.flatMap((group) => group.items).filter((item) => 'admin' in item && item.admin).map((item) => item.id), 'topology', 'ssh', 'seeds', 'deployments', 'exposures', 'audit', 'governance'])
 const area: Record<string, string> = { topology: 'nodes', governance: 'nodes', ssh: 'nodes', seeds: 'nodes', alerts: 'operations', audit: 'identity', access: 'identity', deployments: 'maintenance', exposures: 'services' }

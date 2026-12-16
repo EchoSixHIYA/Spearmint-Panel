@@ -28,6 +28,7 @@ import './overview.css'
 
 import { NodesWorkspace, NodeTerminalDialogs } from './nodes-workspace'
 import { Governance } from './grove-governance'
+import { Federation } from './federation'
 
 function webAssetId(url: string, extension: 'js' | 'css') {
   const path = new URL(url).pathname
@@ -47,6 +48,7 @@ function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof us
   switch (page) {
     case 'overview': return <OverviewPage />
     case 'governance': return <Governance key={id} split={id === 'split'} />
+    case 'federation': return <Federation />
     case 'nodes': case 'topology': case 'ssh': case 'seeds': return <NodesWorkspace page={page} nodeId={id} onSave={onSave} />
     case 'services': return <ServiceWorkspace section={id} segments={segments} />
     case 'exposures': return <ExposuresPage />

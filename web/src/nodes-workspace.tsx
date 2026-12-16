@@ -29,7 +29,7 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
     ...(!node.local ? [{ label: '路径诊断', icon: 'route', route: `#/topology/${node.id}` }] : []),
     { label: '版本与更新', icon: 'package', route: `#/maintenance/${node.id}` },
     { label: '移动节点', icon: 'wind', route: '#/pollen', planned: true, section: true },
-    { label: '跨 Grove 连接', icon: 'git-merge', route: '#/federation', planned: true },
+    { label: '跨 Grove 连接', icon: 'git-merge', route: '#/federation' },
   ]
   useLayoutEffect(() => {
     const menu = ref.current
