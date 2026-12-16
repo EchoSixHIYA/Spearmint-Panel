@@ -3,6 +3,7 @@
 import sqlite3
 import time
 from contextlib import ExitStack
+from uuid import uuid4
 
 from . import auth, frp_runtime
 from .catalog import get_service, require_idle
@@ -32,7 +33,7 @@ def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServic
         if process_driver(state).inspect(service).status not in {"stopped", "failed"}:
             raise ControlError(409, "Stop the managed process before unregistering it")
 
-    with ExitStack() as undo, state.connect(write=True) as db:
+    def check_registration(db, expected_operation):
         if isinstance(actor, GroveServiceAdmin):
             actor.require(db)
         elif actor is not None:
@@ -43,7 +44,7 @@ def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServic
                 raise ControlError(403, "Node administrator required")
         current = get_service(db, service_id)
         if current is None and actor is not None:
-            return
+            return False
         if current != service or (version is not None and version != current.version):
             raise ControlError(409, "The service changed. Refresh its details before unregistering")
         if actor is not None and required_version(db, service_id) == 2:
@@ -52,16 +53,47 @@ def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServic
             require_idle(db, service_id)
         except StateError as error:
             raise ControlError(409, str(error)) from error
-        if latest_operation(db, service_id) != previous_operation:
+        if latest_operation(db, service_id) != expected_operation:
             raise ControlError(409, "The service changed during the check. Retry unregistering")
         if db.execute("SELECT 1 FROM frp_exposure WHERE service_id=? AND status IN (?,?,?)",
                       (service_id, *frp_runtime.ACTIVE)).fetchone():
             raise ControlError(409, "Revoke the active FRP mappings before unregistering this service")
+        return True
+
+    def release_failed(reservation):
+        with state.connect(write=True) as db:
+            db.execute("UPDATE operation SET status='failed', message=?, updated_at=? WHERE id=? AND status='running'",
+                       ('系统托管交接未完成', int(time.time()), reservation))
+
+    # Do not hold a SQLite writer across host calls and startup observation.
+    # Recheck both the session and the service revision before committing.
+    with ExitStack() as undo:
         if handover:
             from .service_handoff import handoff
+            if actor is None:
+                raise ControlError(403, 'Administrator session required for handoff')
+            with state.connect(write=True) as db:
+                if not check_registration(db, previous_operation):
+                    raise ControlError(409, 'Service no longer registered')
+                reservation = uuid4().hex
+                now = int(time.time())
+                db.execute("INSERT INTO operation VALUES (?,?,?,?,?,'start','running',?,?,?)",
+                           (reservation, service_id, actor.operation_actor, actor.address, 'handoff:' + reservation,
+                            '正在交给系统托管', now, now))
+            undo.callback(release_failed, reservation)
             task = undo.enter_context(handoff(state, service))
-            audit(db, actor.operation_actor, actor.address, "service.handed_off", task)
-        db.execute("DELETE FROM service WHERE id=?", (service_id,))
-        publish(db, service_id)
-        audit(db, actor.operation_actor if actor else "admin", actor.address if actor else "local",
-              "service.unregistered", service_id)
+        with state.connect(write=True) as db:
+            if handover and not db.execute(
+                    "UPDATE operation SET status='succeeded', message=?, updated_at=? WHERE id=? AND status='running'",
+                    ('已交给系统托管', int(time.time()), reservation)).rowcount:
+                raise ControlError(409, 'Service handoff interrupted')
+            if not check_registration(db, reservation if handover else previous_operation):
+                if handover:
+                    raise ControlError(409, 'Service registration changed during handoff')
+                return
+            if handover:
+                audit(db, actor.operation_actor, actor.address, "service.handed_off", task)
+            db.execute("DELETE FROM service WHERE id=?", (service_id,))
+            publish(db, service_id)
+            audit(db, actor.operation_actor if actor else "admin", actor.address if actor else "local",
+                  "service.unregistered", service_id)

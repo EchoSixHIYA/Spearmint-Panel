@@ -54,10 +54,14 @@ def command(*args):
     return subprocess.run(args, check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=8).stdout
 
 
-def register(name, file, automatic):
+def register(name, file):
     if WINDOWS:
         command('schtasks.exe', '/Create', '/TN', name, '/XML', str(file))
     else:
+        existing = subprocess.run(['systemctl', '--user', 'show', name, '--property=LoadState', '--value'],
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=8)
+        if existing.returncode not in (0, 4) or existing.stdout.strip() != b'not-found':
+            raise StateError('已有同名系统服务，交接已取消。')
         command('systemctl', '--user', 'link', str(file))
 
 
@@ -113,7 +117,7 @@ def handoff(state, service):
         write_private(file, contents)
         linked = False
         try:
-            register(name, file, automatic)
+            register(name, file)
             linked = True
             start(name, automatic)
             for _ in range(2):
