@@ -3,9 +3,28 @@ import json
 from pathlib import Path
 
 from .onboarding import write_private
-from .state import StateError
+from .platforms import secure_private
+from .state import StateError, private_path
 
 MARKER = '.spearmint-application.json'
+
+
+def workload_dir(state, name):
+    """Business-owned trees stay in place across upgrades and panel retirement."""
+    if name not in {'apps', 'commands', 'envs', 'handoffs'}:
+        raise StateError('Invalid workload directory')
+    root = state.directory / 'workloads'
+    for path in (root, root / name):
+        if path.is_symlink() or path.is_junction():
+            raise StateError('业务目录不可使用链接或目录联接。')
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        else:
+            secure_private(path, 0o700)
+        private_path(path, 0o700, directory=True)
+    return root / name
 
 
 def owns_code(service):

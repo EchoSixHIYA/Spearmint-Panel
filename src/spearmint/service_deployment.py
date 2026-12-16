@@ -31,7 +31,7 @@ from .service_artifacts import MAX_UPLOAD, docker_arguments, docker_invocation, 
 from .service_command import command_spec
 from .deployment_options import options as deployment_options
 from . import deployment_runtime, service_clone
-from .deployment_location import MARKER, claim, location, owns_code
+from .deployment_location import MARKER, claim, location, owns_code, workload_dir
 from .state import StateError, audit
 
 logger = logging.getLogger(__name__)
@@ -54,7 +54,11 @@ class ServiceDeployments:
         self.state, self.node_id, self.controller = state, node_id, controller
         self.docker_socket = docker_socket
         self.root = state.directory / 'service-deployments'
-        self.apps = state.directory / 'service-apps'
+        self.apps = workload_dir(state, 'apps')
+        # Keep the existing manifest index. Legacy installs may also have
+        # live releases and persistent data here, so never relocate it.
+        self.records = state.directory / 'service-apps'
+        self.envs = workload_dir(state, 'envs')
         self.lock = RLock()
         self.workers = {}
         self.cleaning = False
@@ -62,7 +66,7 @@ class ServiceDeployments:
         self.cache = state.directory / 'service-artifacts'
         self.cache.mkdir(mode=0o700, exist_ok=True)
         self.root.mkdir(mode=0o700, exist_ok=True)
-        self.apps.mkdir(mode=0o700, exist_ok=True)
+        self.records.mkdir(mode=0o700, exist_ok=True)
         self.exports = service_clone.Exports(self)
 
     def dispatch(self, pair, params):
@@ -101,7 +105,7 @@ class ServiceDeployments:
         return service
 
     def manifest(self, app):
-        path = self.apps / app / 'manifest.json'
+        path = self.records / app / 'manifest.json'
         return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
     def request(self, actor, action, body):
@@ -242,10 +246,15 @@ class ServiceDeployments:
             raise StateError('请核对程序包摘要。')
         app = app or identifier
         default = self.apps / app
+        if service and (self.records / app / MARKER).is_file():
+            default = self.records / app
         if 'clone' in body and default.exists():
             raise StateError('克隆目标目录已存在，请重新发起。')
         previous_directory = service.spec.get('deployment', {}).get('directory', str(default)) if service else str(default)
         selected = location(body.get('directory', previous_directory), default)
+        if (not service and selected != default.resolve()
+                and selected.is_relative_to(self.state.directory.resolve())):
+            raise StateError('请使用默认业务目录，或选择面板状态目录以外的空目录。')
         if service is None and selected != default.resolve() and (selected / MARKER).is_file():
             owner = json.loads((selected / MARKER).read_text(encoding='utf-8'))
             previous_app = owner.get('app')
@@ -467,7 +476,7 @@ class ServiceDeployments:
         reserved = False
         try:
             with self.state.lock('maintenance.lock', exclusive_now=True):
-                control = self.apps / job['app']
+                control = self.records / job['app']
                 app_dir = Path(job.get('directory') or control)
                 claim(app_dir, control, job['app'], self.node_id, create=True)
                 control.mkdir(mode=0o700, exist_ok=True)
@@ -676,7 +685,7 @@ class ServiceDeployments:
                 self.wait_running(current, restoring=True)
             self.controller.observe(current)
         if job.get('old_manifest') is not None:
-            write_private(self.apps / job['app'] / 'manifest.json', json.dumps(job['old_manifest']).encode('utf-8'))
+            write_private(self.records / job['app'] / 'manifest.json', json.dumps(job['old_manifest']).encode('utf-8'))
 
     def cleanup(self, job):
         """Keep the active release and one rollback; preserve application data and Docker volumes."""
@@ -686,7 +695,7 @@ class ServiceDeployments:
             if job.get('service_id'):
                 with suppress(PeerError):
                     services.append(self.service(job['service_id']))
-            control = self.apps / job['app']
+            control = self.records / job['app']
             app_dir = Path(job.get('directory') or control)
             claim(app_dir, control, job['app'], self.node_id)
             releases = app_dir / 'releases'
@@ -701,7 +710,7 @@ class ServiceDeployments:
                         shutil.rmtree(directory)
             retained_envs = {entry.spec.get('deployment_environment', {}).get('VIRTUAL_ENV') for entry in services}
             # Environments belong to releases, not to uploaded .venv directories.
-            for path in self.state.directory.joinpath('service-envs').glob('*'):
+            for path in self.envs.glob('*'):
                 if not ID.fullmatch(path.name) or str(path) in retained_envs:
                     continue
                 owner = self.root / (path.name + '.json')
@@ -725,7 +734,7 @@ class ServiceDeployments:
 
     def prune_archives(self):
         keep = set()
-        for manifest in self.apps.glob('*/manifest.json'):
+        for manifest in self.records.glob('*/manifest.json'):
             contents = json.loads(manifest.read_text(encoding='utf-8'))
             for entry in (contents.get('current'), contents.get('previous')):
                 if entry:

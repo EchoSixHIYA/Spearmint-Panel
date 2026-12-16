@@ -1063,7 +1063,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                                  'body': {'job': identifier, 'offset': offset, 'data': wire_b64(bytes(data)), 'sha256': digest}}, diagnostic=True)
 
     @app.post('/api/v1/peers/{target}/workspace/{action}')
-    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save'],
+    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save'],
                                 request: Request, actor: auth.Actor = Depends(require_admin_write)):
         config_action = action in CONFIG_ACTIONS
         body = await read_grove_body(request, CONFIG_REQUEST if config_action else REQUEST)

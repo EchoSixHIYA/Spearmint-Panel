@@ -94,7 +94,7 @@ def prepare(manager, job, cwd, app, settings, *, fresh):
     use_python = settings['runtime'] == 'python' or settings['runtime'] == 'auto' and python_command(job['command'], cwd)
     if use_python:
         previous = (job.get('before') or {}).get('spec', {}).get('deployment_environment', {})
-        venv = Path(previous['VIRTUAL_ENV']) if not fresh and previous.get('VIRTUAL_ENV') else manager.state.directory / 'service-envs' / job['id']
+        venv = Path(previous['VIRTUAL_ENV']) if not fresh and previous.get('VIRTUAL_ENV') else manager.envs / job['id']
         interpreter = venv / ('Scripts/python.exe' if WINDOWS else 'bin/python')
         if not interpreter.is_file():
             manager.note(job, '创建应用 Python 环境')

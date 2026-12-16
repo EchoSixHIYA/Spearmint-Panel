@@ -13,7 +13,8 @@ from ..host import DockerAccessError, HostError
 from ..host_service_authorization import Authorization, HostServiceAuthorization, StatusRequest
 import sys
 from ..service_command import command_spec
-from ..platforms import WINDOWS, secure_private
+from ..deployment_location import workload_dir
+from ..platforms import WINDOWS
 from ..service_mode import ModeChangeError, change_mode
 from ..state import StateError
 from ..windows_services import WindowsServiceDriver, application_log
@@ -295,10 +296,7 @@ class ServiceSetup:
             if body.command is not None:
                 if body.executable is not None or body.arguments:
                     raise StateError('Supply one startup command')
-                working = self.state.directory / 'service-commands'
-                if not working.exists():
-                    working.mkdir(mode=0o700)
-                    secure_private(working, 0o700)
+                working = workload_dir(self.state, 'commands')
                 spec = command_spec(body.command, body.cwd or str(working), body.stop_timeout, body.endpoint, state=self.state)
             elif body.executable is not None and body.cwd is not None:
                 spec = process_spec([body.executable, *body.arguments], body.cwd, body.stop_timeout, body.endpoint)

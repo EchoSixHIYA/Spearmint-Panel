@@ -7,6 +7,7 @@ from ..control import ControlError, operation_data
 from ..platforms import capabilities
 from ..service_details import update_service_details
 from ..service_removal import unregister
+from ..service_handoff import kind as handoff_kind
 from ..service_mode import change_mode, ModeChangeError
 from ..service_boot import BOOT_ACTOR
 from ..state import StateError, audit
@@ -113,7 +114,7 @@ class Workspace:
                 return self.config(actor, action, body)
             if action in {'group-save', 'group-delete', 'group-run'} and self.groups is not None:
                 return self.groups.request(actor, action, body)
-            if action in {'edit', 'remove', 'mode'}:
+            if action in {'edit', 'remove', 'handoff', 'mode'}:
                 model = Details if action == 'edit' else Mode if action == 'mode' else Versioned
                 selection = model.model_validate(body)
                 identity = actor.actor if isinstance(actor, LocalAdmin) else actor
@@ -124,8 +125,9 @@ class Workspace:
                             name=selection.name, endpoint=selection.endpoint, version=selection.version,
                             access_links=[link.model_dump() for link in links] if links is not None else None,
                             autostart=selection.autostart, config_path=selection.config_path)
-                    elif action == 'remove':
-                        unregister(self.state, selection.service_id, actor=identity, version=selection.version)
+                    elif action in {'remove', 'handoff'}:
+                        unregister(self.state, selection.service_id, actor=identity, version=selection.version,
+                                   handover=action == 'handoff')
                         return {'removed': True}
                     else:
                         change_mode(self.state, selection.service_id, selection.mode, actor=identity,
@@ -191,6 +193,7 @@ class Workspace:
                 'autostart': service.spec.get('autostart') is True, 'can_set_autostart': service.managed,
                 'deployment': service.spec.get('deployment'), 'can_deploy': owns_code(service),
                 'resources': resources,
+                'handoff': handoff_kind(service),
                 'can_edit_details': True, 'can_unregister': not protected and not mapped and (not foreground or stopped),
                 'unregister_reason': '请先撤销此服务的公网映射，再取消登记。' if mapped else '请先停止此程序，再取消登记。' if foreground and not stopped else None,
                 'can_change_mode': not foreground, 'managed': service.managed, 'approval_required': False}

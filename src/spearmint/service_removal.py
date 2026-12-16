@@ -2,6 +2,7 @@
 
 import sqlite3
 import time
+from contextlib import ExitStack
 
 from . import auth, frp_runtime
 from .catalog import get_service, require_idle
@@ -19,7 +20,7 @@ def latest_operation(db: sqlite3.Connection, service_id: str) -> str | None:
 
 
 def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServiceAdmin | None = None,
-               version: int | None = None) -> None:
+               version: int | None = None, handover: bool = False) -> None:
     frp_runtime.reconcile(state)
     with state.connect() as db:
         db.execute("BEGIN")
@@ -31,7 +32,7 @@ def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServic
         if process_driver(state).inspect(service).status not in {"stopped", "failed"}:
             raise ControlError(409, "Stop the managed process before unregistering it")
 
-    with state.connect(write=True) as db:
+    with ExitStack() as undo, state.connect(write=True) as db:
         if isinstance(actor, GroveServiceAdmin):
             actor.require(db)
         elif actor is not None:
@@ -56,6 +57,10 @@ def unregister(state: State, service_id: str, *, actor: auth.Actor | GroveServic
         if db.execute("SELECT 1 FROM frp_exposure WHERE service_id=? AND status IN (?,?,?)",
                       (service_id, *frp_runtime.ACTIVE)).fetchone():
             raise ControlError(409, "Revoke the active FRP mappings before unregistering this service")
+        if handover:
+            from .service_handoff import handoff
+            task = undo.enter_context(handoff(state, service))
+            audit(db, actor.operation_actor, actor.address, "service.handed_off", task)
         db.execute("DELETE FROM service WHERE id=?", (service_id,))
         publish(db, service_id)
         audit(db, actor.operation_actor if actor else "admin", actor.address if actor else "local",

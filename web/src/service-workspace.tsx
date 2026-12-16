@@ -25,7 +25,7 @@ type Detail = Service & ConfigBinding & { command?: string; managed: boolean; ca
   autostart?: boolean; can_set_autostart?: boolean;
   access_links?: AccessLink[]; controls_only?: boolean;
   deployment?: { source?: string; kind?: string; directory?: string };
-  unregister_reason?: string; can_change_mode: boolean; resources?: ServiceResources; operations: Array<Receipt & { id: string; updated_at: number }> }
+  handoff?: string; unregister_reason?: string; can_change_mode: boolean; resources?: ServiceResources; operations: Array<Receipt & { id: string; updated_at: number }> }
 
 function receiptAction(receipt: Receipt) {
   return receipt.trigger === 'boot' ? '开机自启' : actionNames[receipt.action as keyof typeof actionNames] || receipt.action
@@ -413,7 +413,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
     try {
       await workspace(target, session, action, { service_id: id, version: current.version, ...body })
       setEditing(false); detail.reload(); refreshConsole()
-      if (action === 'remove') location.hash = returnRoute()
+      if (action === 'remove' || action === 'handoff') location.hash = returnRoute()
     } catch (failure) { setError(workspaceError(failure)) }
     finally { setBusy(false) }
   }
@@ -489,6 +489,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
         <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />打开该节点终端</a>
           {canClone(current) && <button className="btn btn-secondary btn-small" disabled={writeBlocked} onClick={() => setCloning(true)}><Icon name="copy" size={15} />克隆服务</button>}
           <button className="btn btn-secondary btn-small" onClick={() => setTab('mapping')}><Icon name="globe" size={15} />公网映射<Badge tone="amber">规划中</Badge></button>
+          {current.handoff && current.handoff !== 'independent' && <button className="btn btn-secondary btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('handoff')}>转为系统托管</button>}
           <button className="btn btn-danger btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('remove')}>取消登记</button></div>
       </section>
     </Panel>}
@@ -496,7 +497,12 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
     {current && tab === 'update' && canUpdateCode && <Panel title="更新服务"><ServiceDeployment target={target} service={current} onChanged={detail.reload} onOpen={() => setTab('overview')} /></Panel>}
     {current && tab === 'mapping' && <div className="stack"><div className="button-row"><button className="btn btn-ghost btn-small" onClick={() => setTab('settings')}><Icon name="arrow-left" size={14} />返回高级管理</button><Badge tone="amber">规划中</Badge></div>
       <FrpMappings path={path} session={session} onUnauthorized={onUnauthorized} stale={unavailable} /></div>}
-    {confirmation && <Modal title={confirmation === 'remove' ? `取消登记 ${current?.name}？` : `${actionNames[confirmation as keyof typeof actionNames]} ${current?.name}？`} onClose={() => setConfirmation(undefined)}>
+    {confirmation === 'handoff' && <Modal title={`将 ${current?.name} 交给系统托管？`} onClose={() => setConfirmation(undefined)}>
+      <p>{nodeName} 将按原命令创建{current?.handoff === 'scheduled-task' ? ' Windows 计划任务（需用户登录）' : ' systemd 用户服务'}并启动。检查运行状态后取消面板登记。请保留原目录、脚本和依赖。</p>
+      <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>返回</button>
+        <button className="btn btn-primary" disabled={!canUnregister} onClick={() => { setConfirmation(undefined); void mutate('handoff', {}) }}>启动并交接</button></div>
+    </Modal>}
+    {confirmation && confirmation !== 'handoff' && <Modal title={confirmation === 'remove' ? `取消登记 ${current?.name}？` : `${actionNames[confirmation as keyof typeof actionNames]} ${current?.name}？`} onClose={() => setConfirmation(undefined)}>
       <p>{confirmation === 'remove' ? <>将从 {nodeName} 的 Spearmint 中移除此服务的登记记录。</> : <>目标节点：{nodeName}。操作结果将在当前面板显示。</>}</p>
       <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>取消</button>
         <button className="btn btn-danger" disabled={confirmation === 'remove' ? !canUnregister : runtimeBlocked} onClick={() => {

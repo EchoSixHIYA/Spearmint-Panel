@@ -6,6 +6,7 @@ import shutil
 import shlex
 
 from .catalog import process_spec
+from .deployment_location import workload_dir
 from .onboarding import write_private
 from .platforms import WINDOWS, secure_private
 from .state import State, StateError, private_path
@@ -33,11 +34,14 @@ def command_spec(command: str, cwd: str | None, stop_timeout: int, endpoint: str
 
 def command_script_path(state: State, command: str) -> Path:
     extension = '.cmd' if WINDOWS else '.sh'
-    return state.directory / 'service-commands' / (sha256(command.encode('utf-8')).hexdigest() + extension)
+    return workload_dir(state, 'commands') / (sha256(command.encode('utf-8')).hexdigest() + extension)
 
 
 def write_command_script(state: State, command: str) -> Path:
-    path = command_script_path(state, command)
+    return _write_script(command_script_path(state, command), command)
+
+
+def _write_script(path: Path, command: str) -> Path:
     scripts = path.parent
     if not scripts.exists():
         scripts.mkdir(mode=0o700)
@@ -58,7 +62,10 @@ def ensure_command_script(state: State, spec: dict) -> None:
         return
     source = spec.get('script_source', spec['command'])
     path = command_script_path(state, source)
+    legacy = state.directory / 'service-commands' / path.name
+    if spec['command_script'] == str(legacy):
+        path = legacy
     if str(path) != spec['command_script']:
         raise StateError('The startup script belongs to a different state directory')
     if not path.exists():
-        write_command_script(state, source)
+        _write_script(path, source)
