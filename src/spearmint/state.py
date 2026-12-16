@@ -824,6 +824,20 @@ class State:
     def verify(self, *, allow_older: bool = False) -> str:
         return self.verify_schema(allow_older=allow_older)[0]
 
+    def recover_interrupted_write(self) -> None:
+        """Let SQLite replay a hot journal before the server's first read-only check."""
+        journal = self.database.with_name(self.database.name + "-journal")
+        if not os.path.lexists(journal):
+            return
+        private_path(self.directory, 0o700, directory=True)
+        private_path(self.database, 0o600)
+        private_path(journal, 0o600)
+        self.identity()
+        # mode=rw cannot create a new database. SQLite checks the journal and
+        # takes the necessary locks itself, even for this read-only statement.
+        with self.connect() as db:
+            db.execute("PRAGMA user_version").fetchone()
+
     def verify_schema(self, *, allow_older: bool = False) -> tuple[str, int]:
         try:
             private_path(self.directory, 0o700, directory=True)

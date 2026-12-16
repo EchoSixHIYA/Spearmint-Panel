@@ -1005,6 +1005,7 @@ def main() -> int:
                 check_web_bundle(config.web_dir)
             state.prepare_directory()
             with state.lock("server.lock", exclusive_now=True):
+                state.recover_interrupted_write()
                 handoff = onboarding.prepare(state, config, join_grove=args.join_grove)
                 if handoff:
                     print(f"First-run setup is waiting at {config.origin}/", flush=True)
