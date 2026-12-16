@@ -42,7 +42,7 @@ def http_scope(path):
     if parts[0] == 'grove':
         section = parts[1] if len(parts) > 1 else None
         return {'updates': 'updates', 'seed-wizard': 'seed', 'seed-targets': 'seed', 'voters': 'voters',
-                'split': 'voters', 'merge': 'voters',
+                'split': 'voters', 'merge': 'voters', 'retirement': 'voters',
                 'accounts': 'accounts'}.get(section, 'identity')
     if parts[0] == 'services' and len(parts) == 3 and parts[2] == 'actions':
         return SERVICE_CONTROL

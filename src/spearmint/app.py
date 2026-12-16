@@ -398,6 +398,9 @@ def grove_model(model, data):
 def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, native_loopback_setup: bool = False) -> FastAPI:
     store = State(config.state_dir)
     node_id, schema = store.verify_schema()
+    from .grove_retirement import retired
+    if retired(store):
+        raise StateError('本节点已退役，原面板已封存。')
     seeds = SeedDeployments(store, config.seed_targets)
     seeds.recover_confirmed_starts()
     build, packaged_web, package_digest = running_build()
@@ -502,6 +505,9 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     binding.cancel()
                     rollout.cancel()
                     voter_jobs.cancel()
+                    if pending := voter_service.retirement.task:
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
                     await asyncio.gather(task, binding, rollout, voter_jobs, return_exceptions=True)
                     await group_runs.shutdown()
                     await clones.shutdown()
@@ -513,11 +519,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store = store
+    app.state.retirement = voter_service.retirement
     app.state.config = config
     app.add_middleware(RequestBodyLimit)
 
     @app.middleware("http")
     async def control_headers(request: Request, call_next):
+        if voter_service.retirement.closed.is_set():
+            return JSONResponse({"detail": "本节点已退役。"}, status_code=410)
         if request.headers.getlist("host") != [config.authority]:
             return JSONResponse({"detail": "Unexpected Host"}, status_code=400)
         response = await call_next(request)
@@ -827,6 +836,20 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             raise PeerError('DENIED', '请使用 Grove 管理员账号查看投票与分裂预检。')
         response.headers['Cache-Control'] = 'no-store'
         return await voter_service.planner.preview(body, actor if body.split else None)
+
+    @app.get('/api/v1/grove/retirement')
+    def retirement_status(actor: auth.Actor = Depends(require_admin)):
+        if not actor.grove:
+            raise HTTPException(403, '请使用 Grove 管理员登录。')
+        return voter_service.retirement.status()
+
+    @app.post('/api/v1/grove/retirement/{action}')
+    async def retirement_action(action: Literal['preview', 'begin', 'cancel'], request: Request,
+                                actor: auth.Actor = Depends(require_admin_write)):
+        body = await read_grove_body(request, 4096)
+        if not isinstance(body, dict):
+            raise HTTPException(422, '退役请求格式无效。')
+        return await voter_service.retirement.request(action, actor, body)
 
     @app.post('/api/v1/grove/split')
     async def split_grove(body: grove_transition.Split, actor: auth.Actor = Depends(require_admin_write)):

@@ -1,6 +1,7 @@
 import { useConsole } from './console-data'
 import { usePoll } from './api'
 import { GroveUpdatePanel } from './grove-updates'
+import { GroveRetirement } from './grove-retirement'
 import { Badge, Icon, PageHeading, Panel, shortId } from './ui'
 import { updatePresentation, updateProgress, type GroveUpdate } from './grove-update-state'
 
@@ -35,5 +36,6 @@ export function DeploymentsPage({ targetId }: { targetId?: string }) {
     <PageHeading eyebrow="MANAGEMENT / PLATFORM" title={targetId ? '节点版本与更新' : '平台维护'}
       description={targetId ? '查看此节点的版本和最近更新结果。' : '更新 Spearmint，查看节点更新结果。'} />
     {targetId ? <TargetVersion key={`${grove.data?.realm?.id}/${targetId}`} id={targetId} /> : <GroveUpdatePanel key={grove.data?.realm?.id ?? 'unconfigured'} />}
+    {!targetId && <GroveRetirement key={'retire-' + grove.data?.realm?.id} />}
   </div>
 }

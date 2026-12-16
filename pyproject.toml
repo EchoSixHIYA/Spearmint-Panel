@@ -22,6 +22,9 @@ dependencies = [
     "pywinpty==3.1.2; sys_platform == 'win32'",
 ]
 
+[project.optional-dependencies]
+test = ["httpx2>=2.16,<3"]
+
 [project.scripts]
 spearmint = "spearmint.cli:main"
 spearmint-mesh = "spearmint.peer.workstation:main"

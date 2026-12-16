@@ -67,7 +67,24 @@ def validate_tls_paths(certificate: Path | None, key: Path | None) -> None:
         private_path(key, 0o600)
 
 
-class DesktopSetupServer(uvicorn.Server):
+class PanelServer(uvicorn.Server):
+    async def on_tick(self, counter: int) -> bool:
+        if self.config.app.state.retirement.closed.is_set():
+            # Allow the signed receipt to leave via the existing Mesh connection.
+            if not hasattr(self, '_retired_at'):
+                self._retired_at = time.monotonic()
+            if time.monotonic() - self._retired_at >= 3:
+                return True
+        return await super().on_tick(counter)
+
+    def run(self, sockets=None):
+        super().run(sockets=sockets)
+        if self.config.app.state.retirement.closed.is_set():
+            from .retirement_host import deactivate
+            deactivate(self.config.app.state.store)
+
+
+class DesktopSetupServer(PanelServer):
     def __init__(self, config: uvicorn.Config, state: State) -> None:
         super().__init__(config)
         self.state = state
@@ -1006,6 +1023,10 @@ def main() -> int:
             state.prepare_directory()
             with state.lock("server.lock", exclusive_now=True):
                 state.recover_interrupted_write()
+                from .grove_retirement import retired
+                if retired(state):
+                    print("Spearmint: 本节点已退役。", flush=True)
+                    return 0
                 handoff = onboarding.prepare(state, config, join_grove=args.join_grove)
                 if handoff:
                     print(f"First-run setup is waiting at {config.origin}/", flush=True)
@@ -1030,7 +1051,12 @@ def main() -> int:
                     except KeyboardInterrupt:
                         pass
                     return 0 if server.started else 1
-                uvicorn.run(app, **options)
+                server = PanelServer(uvicorn.Config(app, **options))
+                try:
+                    server.run()
+                except KeyboardInterrupt:
+                    pass
+                return 0 if server.started else 1
     except (StateError, ControlError, HostError, PeerError, OSError, sqlite3.Error, ValueError, InvalidSignature, EOFError) as exc:
         print(f"Spearmint: {exc}", file=sys.stderr)
         return 1

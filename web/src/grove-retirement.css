@@ -1,0 +1,19 @@
+.retire { margin-top: 18px; border: 1px solid #eadbd5; border-radius: 14px; background: var(--surface, white); overflow: hidden; }
+.retire-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; background: transparent; padding: 16px 20px; cursor: pointer; color: #a2443c; font: inherit; }
+.retire-content { display: grid; gap: 14px; padding: 0 20px 20px; }
+.retire-content p { margin: 0; line-height: 1.6; }
+.retire-bar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.retire-bar label { flex: 1 1 190px; min-width: 0; display: grid; gap: 6px; }
+.retire-bar .input { width: 100%; min-width: 0; }
+.retire-bar[role=status] { align-items: center; }
+.retire-bar[role=status] strong { margin-right: auto; }
+.retire-list { max-height: 340px; overflow: auto; }
+.retire-list > div { display: grid; align-items: center; grid-template-columns: 1fr 1fr 2fr; gap: 8px; padding: 10px 4px; border-top: 1px solid #e6ece5; overflow-wrap: anywhere; }
+.retire-block { color: #a2443c; }
+.retire-block a { margin-inline-start: 10px; }
+.retire form { padding-top: 14px; border-top: 1px solid #eadbd5; }
+.retire form p { margin-bottom: 10px; }
+@media (max-width: 650px) {
+  .retire-list > div { grid-template-columns: 1fr 1fr; }
+  .retire-list > div span:last-child { grid-column: 1 / -1; }
+}

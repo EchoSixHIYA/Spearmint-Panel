@@ -10,7 +10,7 @@ import zlib
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
-from . import grove_transition
+from . import grove_transition, grove_retirement
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
@@ -27,6 +27,7 @@ class VoterService:
         self.term = 0
         self.wake = asyncio.Event()
         self.planner = grove_governance.Planner(self)
+        self.retirement = grove_retirement.Retirement(self)
 
     def authorize_member(self, db, pair):
         if pair is None:
@@ -38,6 +39,8 @@ class VoterService:
 
     def handle(self, pair, params):
         action = params.get('action')
+        if action == 'retirement':
+            return self.retirement.handle(pair, params)
         if action == 'transition':
             try:
                 return grove_transition.handle(self, pair, params)
