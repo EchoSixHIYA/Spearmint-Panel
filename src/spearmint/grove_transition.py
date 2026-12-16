@@ -27,6 +27,7 @@ class Split(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     moving: list[governance.Node] = Field(min_length=1, max_length=64)
     selected: list[governance.Node] = Field(min_length=2, max_length=14)
+    review: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     compact: bool = False
     confirm: bool
 
@@ -196,9 +197,12 @@ async def coordinate(service, request, identity):
     check(request.confirm and request.name.strip() and request.name.isprintable(), '请确认新 Grove 名称与成员分配。')
     preview = governance.Preview(split=True, selected=request.selected, moving=request.moving,
                                  compact=request.compact, refresh=True)
-    result = await service.planner.preview(preview)
+    with state.connect(read_only=True) as db:
+        actor_id = voters.authorize(state, db, identity, None)[1]
+    result = await service.planner.preview(preview, actor_id)
     check(result['configuration'] == request.configuration and result['passed'] and not result['remaining']['unready'],
           '分裂需要全部成员升级并在线，两侧均须通过预检。')
+    check(request.review is None or result['review'] == request.review, '节点分配、投票名单或风险已变化，请重新核对方案。')
     with state.connect(read_only=True) as db:
         db.execute('BEGIN')
         actor = voters.authorize(state, db, identity, None)[1]

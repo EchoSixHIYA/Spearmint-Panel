@@ -1,5 +1,6 @@
 """Read-only voter inventory and split simulation. No signatures or configuration writes."""
 import asyncio
+from functools import cache
 from ipaddress import ip_address
 import json
 import sqlite3
@@ -34,7 +35,7 @@ def majority(count):
     return count // 2 + 1
 
 
-def inventory(state):
+def inventory(state, admin=None):
     """Use the signed directory plus admissions and departures, never the browser's list."""
     with state.connect(read_only=True) as db:
         db.execute('BEGIN')
@@ -56,13 +57,19 @@ def inventory(state):
                 group = json.loads(row[0])
                 groups.append((group['name'], {item['node_id'] for item in group['members']}))
         pending = any(job['status'] == 'pending' for job in voters.jobs(db))
+        if admin is not None and not isinstance(admin, str):
+            from .peer.outbound import account_admin
+            admin = account_admin(db, admin)['grove_user']
+            if not admin:
+                raise PeerError('DENIED', '请使用 Grove 管理员账号规划分裂。')
         return {'configuration': voters.current_id(anchor), 'version': anchor.get('_version', 0),
+                'split_admin': admin if admin and not grove_accounts.device_key(db, admin) else None,
                 'checkpoint': voters.digest(voters.checkpoint(state, db)), 'roster': sorted(anchor['voters']),
                 'nodes': nodes, 'admins': admins, 'groups': groups, 'pending': pending,
                 'current': grove_availability.status(db)['identity_changes']}
 
 
-def local_report(service, db, direct, relay):
+def local_report(service, db, direct, relay, split_admin=None):
     """Report only an aggregate digest, endpoint class and direct same-Grove links.
 
     In particular, calling readiness() here would generate a new signing CA.
@@ -99,6 +106,12 @@ def local_report(service, db, direct, relay):
             address = voter.address
         else:
             address, _ = voters.voter_endpoint(service.config, policy, profile, active[local])
+        if isinstance(split_admin, str):
+            from . import grove_founding
+            users = [u for u in grove_founding.directory(db)[2]
+                     if u['id'] == split_admin and u['role'] == 'node_admin']
+            result['can_vote'] = bool(users and (users[0].get('device_key')
+                                                 or grove_founding.credentials_for(service.state, db, users)))
         return {**result, 'status': 'ready', 'public': ip_address(address).is_global}
     except (OSError, ValueError, TypeError, KeyError, StateError, PeerError):
         return {**result, 'status': 'mesh'}
@@ -123,7 +136,9 @@ def checked_report(reply, node, catalog):
             or not all(isinstance(other, str) for other in direct)
             or type(data.get('relay')) is not bool or type(data.get('public')) is not bool):
         return {'status': 'unknown'}
+    can_vote = data.get('can_vote') if catalog.get('split_admin') else True
     return {'status': 'ready', 'public': data['public'], 'relay': data['relay'],
+            'can_vote': can_vote if type(can_vote) is bool else None,
             'direct': sorted((set(direct) & catalog['nodes'].keys()) - {node})}
 
 
@@ -144,22 +159,104 @@ def reachable(start, allowed, edges, relay):
     return reached
 
 
-def suggest(members, roster, reports, edges):
-    ready = members.keys() & edges.keys()
-    ranking = sorted(ready, key=lambda n: (n not in roster, not reports[n]['public'], -len(edges[n] & ready), n))
-    proposed = []
-    used = set()
-    for node in ranking:
-        if members[node] in used:
-            continue
-        proposed.append(node)
-        used.add(members[node])
-        if len(proposed) == voters.MAX_VOTERS:
+def suggest(members, roster, reports, edges, relay, *, budget=60000, first_fit=False):
+    """Find a majority reachable from every member, then prefer surviving a single loss."""
+    active = members.keys() & edges.keys()
+    eligible = {n for n in active if reports[n].get('can_vote', True) is True}
+    ranked = sorted(eligible, key=lambda n: (n not in roster, not reports[n]['public'], -len(edges[n] & active), n))
+    unique = {}
+    for n in ranked:
+        unique.setdefault(members[n], n)
+    maximum = min(len(unique), voters.MAX_VOTERS)
+    preferred = min(maximum, max(voters.MIN_VOTERS, len(eligible & roster)))
+    if preferred % 2 == 0 and preferred < maximum:
+        preferred += 1
+    fallback = set(list(unique.values())[:preferred])
+    if maximum < voters.MIN_VOTERS:
+        return fallback, False
+
+    # Represent the reachable candidates as bits. Distinct voters with the same
+    # origin are alternatives, and cannot count as two independent votes.
+    bits = {node: 1 << i for i, node in enumerate(ranked)}
+    @cache
+    def path(node, lost=None):
+        return sum(bits[n] for n in reachable(node, active - {lost}, edges, relay) & eligible)
+
+    constraints = sorted({path(n) for n in active}, key=int.bit_count)
+    # Disjoint reachable sets cannot both contain a strict majority.
+    if any(a & b == 0 for a in constraints for b in constraints):
+        return fallback, False
+    best, losses, limited = None, len(active) + 1, False
+    # Removing one voter from an even roster also lowers its majority by one.
+    # Every feasible even roster >= 4 therefore has a feasible odd subset.
+    sizes = sorted(range(voters.MIN_VOTERS, maximum + 1, 2), key=lambda k: (abs(k-preferred), k))
+    for size in sizes:
+        need = majority(size)
+        remaining = budget if best is None else min(budget, 1024)
+        used = set()
+        chosen = []
+
+        def search(index, mask):
+            nonlocal best, losses, remaining, limited
+            left = size - len(chosen)
+            available = ~((1 << index) - 1)
+            if any((m & mask).bit_count() + min(left, (m & available).bit_count()) < need
+                   for m in constraints):
+                return False
+            if not left:
+                if first_fit:
+                    best = set(chosen)
+                    return True
+                failures = 0
+                for lost in sorted(active):
+                    if not any((path(n, lost) & mask).bit_count() >= need for n in chosen if n != lost):
+                        failures += 1
+                        if failures >= losses:
+                            return False
+                best, losses = set(chosen), failures
+                remaining = min(remaining, 1024)
+                return not failures
+            for i in range(index, len(ranked) - left + 1):
+                if not remaining:
+                    limited = True
+                    break
+                remaining -= 1
+                node = ranked[i]
+                if members[node] in used:
+                    continue
+                used.add(members[node])
+                chosen.append(node)
+                if search(i+1, mask | bits[node]):
+                    return True
+                chosen.pop()
+                used.remove(members[node])
+            return False
+
+        if search(0, 0):
             break
-    count = min(len(proposed), max(voters.MIN_VOTERS, sum(n in roster for n in proposed)))
-    if count % 2 == 0 and count < len(proposed):
-        count += 1
-    return set(proposed[:count])
+    return best or fallback, limited and best is None
+
+
+def alternatives(members, moving, roster, reports, edges, relay, minimum):
+    """Only offer single moves verified against the same two induced graphs."""
+    candidates = []
+    for node in sorted(members, key=lambda n: (-len(edges[n]), n)):
+        changed = moving ^ {node}
+        sides = (members.keys() - changed, changed)
+        if any(len(ids) < minimum for ids in sides):
+            continue
+        for ids in sides:
+            origins = {n: members[n] for n in ids}
+            selected, _ = suggest(origins, roster, reports, edges, relay, first_fit=True, budget=512)
+            eligible = sum(reports[n].get('can_vote', True) is not False for n in ids)
+            if (len(selected) < max(minimum, min(eligible, voters.MIN_VOTERS))
+                    or any(len(reachable(n, ids, edges, relay) & selected) < majority(len(selected)) for n in ids)):
+                break
+        else:
+            candidates.append(node)
+            if len(candidates) == 3:
+                break
+    return candidates
 
 
 def evaluate(members, selected, edges, relay, minimum=voters.MIN_VOTERS):
@@ -212,6 +309,7 @@ def plan(catalog, reports, request):
               'required': required, 'ready': len(ready), 'admins': catalog['admins'],
               'pending': catalog['pending'], 'current': catalog['current'],
               'members': [{'id': n, 'status': reports[n]['status'], 'public': reports[n].get('public', False),
+                           'can_vote': reports[n].get('can_vote', True),
                            'neighbors': len(edges.get(n, ()))}
                           for n in sorted(members)]}
     if not request.split:
@@ -220,8 +318,27 @@ def plan(catalog, reports, request):
     proposed = set(request.selected or [])
     for name, ids in [('remaining', members.keys() - moving), ('moving', moving)]:
         origins = {n: members[n] for n in ids}
-        chosen = suggest(origins, roster, reports, edges) if request.selected is None else ids & proposed
-        result[name] = evaluate(origins, chosen, edges, relay, result['min_voters'])
+        limited = False
+        if request.selected is None:
+            chosen, limited = suggest(origins, roster, reports, edges, relay)
+        else:
+            chosen = ids & proposed
+        minimum = result['min_voters']
+        unavailable = sorted(n for n in ids & edges.keys() if reports[n].get('can_vote', True) is False)
+        unknown = sorted(n for n in ids & edges.keys() if reports[n].get('can_vote', True) is None)
+        if request.selected is None:
+            # Never silently shrink a regular side to bypass a failed quorum.
+            minimum = max(minimum, min(len(origins)-len(unavailable), voters.MIN_VOTERS))
+        side = evaluate(origins, chosen, edges, relay, minimum)
+        if (chosen.intersection(unavailable + unknown)
+                or request.selected is None and len(chosen) < minimum and (unavailable or unknown)):
+            side['issues'].append('login')
+        side['unavailable'] = unavailable
+        side['unknown'] = unknown
+        side['minimum'] = minimum
+        side['limited'] = limited
+        side['disconnected'] = sorted(n for n in ids & edges.keys() if len(ids) > 1 and not edges[n] & ids)
+        result[name] = side
     issues = []
     if len(ready) < required or not catalog['current']:
         issues.append('current_quorum')
@@ -233,7 +350,17 @@ def plan(catalog, reports, request):
         issues.append('moving_unready')
     result['groups'] = sorted(name for name, ids in catalog['groups'] if ids & moving and ids & (members.keys() - moving))
     result['issues'] = issues
-    result['passed'] = not issues and not result['remaining']['issues'] and not result['moving']['issues']
+    result['passed'] = not issues and all(not result[s]['unready'] and not result[s]['issues']
+                                          for s in ('remaining', 'moving'))
+    result['alternatives'] = []
+    if (request.selected is None and not issues and not result['passed'] and moving and moving != members.keys()
+            and not result['remaining']['unready']):
+        result['alternatives'] = alternatives(members, moving, roster, reports, edges, relay, result['min_voters'])
+    # Bind confirmation to the reviewed membership, voter rosters and risks.
+    # Heartbeat timestamps and harmless changes in path length do not count.
+    result['review'] = voters.digest([catalog['configuration'], catalog.get('checkpoint'), sorted(members),
+                                      sorted(moving), result['groups'],
+                                      *[(result[s]['voters'], result[s]['critical']) for s in ('moving', 'remaining')]])
     return result
 
 
@@ -247,6 +374,8 @@ class Planner:
         remote = self.service.remote
         params = {'action': 'history', 'known': {'version': catalog['version'],
                   'configuration': catalog['configuration'], 'survey': SURVEY}}
+        if catalog['split_admin']:
+            params['known']['split_admin'] = catalog['split_admin']
         slots = asyncio.Semaphore(4)
         reports = {node: {'status': 'unknown'} for node in catalog['nodes']}
 
@@ -272,19 +401,22 @@ class Planner:
             pass
         return reports
 
-    async def preview(self, request):
-        started = time.monotonic()
+    async def preview(self, request, admin=None):
+        # Coalesce overlapping refreshes, but always recheck an existing
+        # snapshot, even when the Windows clock hasn't advanced yet.
+        previous = self.cached
         async with self.lock:
             remote = self.service.remote
-            catalog = await remote.work(inventory, self.service.state)
-            key = (catalog['configuration'], catalog['checkpoint'], catalog['nodes'], catalog['pending'], catalog['current'])
+            catalog = await remote.work(inventory, self.service.state, admin)
+            key = (catalog['configuration'], catalog['checkpoint'], catalog['nodes'], catalog['pending'],
+                   catalog['current'], catalog['split_admin'])
             now = time.monotonic()
             if (not self.cached or self.cached[0] != key or now - self.cached[1] >= CACHE_SECONDS
-                    or request.refresh and self.cached[1] < started):
+                    or request.refresh and self.cached is previous):
                 reports = await self.collect(catalog)
-                check = await remote.work(inventory, self.service.state)
+                check = await remote.work(inventory, self.service.state, admin)
                 if catalog != check:
                     raise PeerError('CONFLICT', '成员、投票名单或服务组已变更，请重新预检。')
                 self.cached = (key, time.monotonic(), reports, int(time.time()))
-            result = plan(catalog, self.cached[2], request)
+            result = await asyncio.to_thread(plan, catalog, self.cached[2], request)
             return {**result, 'checked_at': self.cached[3]}

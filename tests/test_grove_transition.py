@@ -59,6 +59,26 @@ class TransitionTest(unittest.TestCase):
                 with state.connect(read_only=True) as db:
                     self.assertEqual(db.execute('SELECT bind_ip FROM mesh_profile').fetchone()[0], '192.168.1.83')
 
+    def test_auto_plan_rechecks_what_was_reviewed_before_cutover(self):
+        service = self.f.service()
+        preview = grove_governance.Preview(split=True, moving=self.request.moving, compact=True)
+        plan = asyncio.run(service.planner.preview(preview, self.f.login()))
+        self.assertTrue(plan['passed'])
+        self.assertEqual(len(plan['remaining']['unavailable']), 3)
+        self.assertEqual(len(plan['remaining']['voters']), 2)
+        self.request.selected = plan['moving']['voters'] + plan['remaining']['voters']
+        self.request.review = '0' * 64
+        with self.assertRaises(PeerError):
+            asyncio.run(transition.coordinate(service, self.request, self.f.identity))
+        self.assertTrue(all(transition.status(s)['phase'] == 'idle' for s in self.f.all_states))
+        self.request.review = plan['review']
+        receipt = asyncio.run(transition.coordinate(service, self.request, self.f.identity))
+        self.assertFalse(receipt['waiting'])
+        for state in self.f.all_states:
+            transition.tick(state, now=receipt['at'] + 1)
+            side = 'moving' if state.identity()[0] in self.request.moving else 'remaining'
+            self.assertEqual(grove_governance.inventory(state)['roster'], plan[side]['voters'])
+
     def test_stale_request_and_missing_receipt_do_not_change_members(self):
         f = self.f
         with self.assertRaises(PeerError):

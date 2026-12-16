@@ -826,7 +826,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         if not actor.grove:
             raise PeerError('DENIED', '请使用 Grove 管理员账号查看投票与分裂预检。')
         response.headers['Cache-Control'] = 'no-store'
-        return await voter_service.planner.preview(body)
+        return await voter_service.planner.preview(body, actor if body.split else None)
 
     @app.post('/api/v1/grove/split')
     async def split_grove(body: grove_transition.Split, actor: auth.Actor = Depends(require_admin_write)):

@@ -26,6 +26,98 @@ def scenario(count=8):
 
 
 class SplitPlan(unittest.TestCase):
+    def test_offline_member_on_original_side_blocks_cutover_even_with_a_majority(self):
+        nodes, catalog, reports = scenario()
+        reports[nodes[3]] = {'status': 'offline'}
+        plan = governance.plan(catalog, reports, Preview(split=True, moving=nodes[4:]))
+        self.assertEqual(plan['remaining']['unready'], [nodes[3]])
+        self.assertFalse(plan['passed'])
+        self.assertFalse(plan['alternatives'])
+
+    def test_auto_replaces_a_disconnected_first_choice_and_rechecks_the_exact_roster(self):
+        ids, catalog, reports = scenario(9)
+        # The public candidates 4, 6 and 8 don't form a majority. The two
+        # internal nodes can reach every member without forwarding.
+        for i in range(4, 9):
+            reports[ids[i]]['relay'] = False
+            reports[ids[i]]['direct'] = [ids[j] for j in range(4, 9) if i != j and (i % 2 or j % 2)]
+        request = Preview(split=True, moving=ids[4:], compact=True)
+        plan = governance.plan(catalog, reports, request)
+        self.assertTrue(plan['passed'], plan)
+        self.assertNotEqual(plan['moving']['voters'], ids[4::2])
+        request.selected = plan['moving']['voters'] + plan['remaining']['voters']
+        self.assertEqual(governance.plan(catalog, reports, request)['review'], plan['review'])
+        request.selected = ids[:3] + ids[4::2]
+        self.assertFalse(governance.plan(catalog, reports, request)['passed'])
+        self.assertNotEqual(governance.plan(catalog, reports, request)['review'], plan['review'])
+
+    def test_eligibility_is_separate_from_relay_and_old_reports_cannot_supply_votes(self):
+        ids, catalog, reports = scenario()
+        for node in ids[4:]:
+            reports[node]['can_vote'] = False
+        request = Preview(split=True, moving=ids[4:], compact=True)
+        plan = governance.plan(catalog, reports, request)
+        self.assertIn('login', plan['moving']['issues'])
+        self.assertFalse(plan['passed'])
+        self.assertTrue(plan['alternatives'])
+        request.moving.append(plan['alternatives'][0])
+        plan = governance.plan(catalog, reports, request)
+        self.assertTrue(plan['passed'])
+        self.assertEqual(len(plan['moving']['voters']), 1)
+        reports[ids[5]]['can_vote'] = None
+        self.assertFalse(governance.plan(catalog, reports, request)['passed'])
+
+    def test_largest_supported_directory_produces_stable_recommendations(self):
+        ids, catalog, reports = scenario(64)
+        request = Preview(split=True, moving=ids[3:])
+        plan = governance.plan(catalog, reports, request)
+        self.assertTrue(plan['passed'])
+        request.moving.reverse()
+        self.assertEqual(governance.plan(catalog, reports, request), plan)
+
+    def test_auto_prefers_a_resilient_roster_over_existing_voters(self):
+        ids, catalog, reports = scenario(9)
+        catalog['roster'] = ids[:3] + ids[4:7]
+        # Hub 7 links three leaves, and has an independent link to 8.
+        for i in (4, 5, 6):
+            reports[ids[i]]['direct'] = [ids[7]]
+        reports[ids[8]]['direct'] = [ids[7], ids[5]]
+        reports[ids[5]]['direct'].append(ids[8])
+        request = Preview(split=True, moving=ids[4:])
+        plan = governance.plan(catalog, reports, request)
+        self.assertTrue(plan['passed'])
+        self.assertFalse(plan['moving']['critical'])
+        self.assertTrue({ids[5], ids[8]} <= set(plan['moving']['voters']))
+        request.selected = catalog['roster']
+        self.assertEqual(governance.plan(catalog, reports, request)['moving']['critical'], [ids[7]])
+
+    def test_suggestions_move_only_a_verified_bridge_and_keep_the_original_partition(self):
+        ids, catalog, reports = scenario()
+        for node in ids[4:]:
+            reports[node]['direct'] = [ids[3]]
+        request = Preview(split=True, moving=ids[4:], compact=True)
+        plan = governance.plan(catalog, reports, request)
+        self.assertFalse(plan['passed'])
+        self.assertEqual(plan['moving']['disconnected'], ids[4:])
+        self.assertEqual(plan['alternatives'], [ids[3]])
+        self.assertEqual(request.moving, ids[4:])
+        request.moving.append(ids[3])
+        self.assertTrue(governance.plan(catalog, reports, request)['passed'])
+
+    def test_automatic_small_sides_and_duplicate_origins(self):
+        ids, catalog, reports = scenario()
+        for size in (1, 2):
+            plan = governance.plan(catalog, reports, Preview(split=True, moving=ids[:size], compact=True))
+            self.assertTrue(plan['passed'])
+            self.assertEqual(plan['moving']['voters'], ids[:size])
+            self.assertEqual(plan['moving']['required'], size)
+        for node in ids[4:]:
+            catalog['nodes'][node] = 'https://duplicate.example'
+        plan = governance.plan(catalog, reports, Preview(split=True, moving=ids[4:], compact=True))
+        self.assertFalse(plan['passed'])
+        self.assertIn('size', plan['moving']['issues'])
+        self.assertEqual(plan['moving']['minimum'], 3)
+
     def test_compact_split_is_explicit_and_has_no_failure_tolerance(self):
         nodes, catalog, reports = scenario(3)
         request = Preview(split=True, moving=nodes[:1])
@@ -146,7 +238,10 @@ class LiveInventory(unittest.TestCase):
                 self.assertEqual(sample['survey']['status'], 'ready')
                 connections.assert_called_once_with(read_only=True)
             plan = asyncio.run(svc.planner.preview(Preview(split=True, moving=moving)))
-            self.assertTrue(plan['passed'], plan)
+            # The six directories agree, but the original owner is still
+            # enrolled and offline. It cannot acknowledge a cutover.
+            self.assertEqual(plan['remaining']['unready'], [fixture.owner.identity()[0]])
+            self.assertFalse(plan['passed'])
             self.assertEqual(plan['moving']['votes'], 3)
             self.assertEqual(plan['remaining']['votes'], 3)
             self.assertEqual(set(plan['moving']['voters']), set(moving))
@@ -159,7 +254,9 @@ class LiveInventory(unittest.TestCase):
                 self.assertEqual(cached['checked_at'], plan['checked_at'])
                 self.assertFalse(cached['passed'])
             fixture.reachable.remove(moving[1])
-            result = asyncio.run(svc.planner.preview(Preview(split=True, moving=moving, refresh=True)))
+            clock = SimpleNamespace(monotonic=lambda: svc.planner.cached[1], time=governance.time.time)
+            with patch.object(governance, 'time', clock):
+                result = asyncio.run(svc.planner.preview(Preview(split=True, moving=moving, refresh=True)))
             self.assertFalse(result['passed'])
             self.assertIn('moving_unready', result['issues'])
             self.assertEqual(result['moving']['unready'], [moving[1]])

@@ -69,7 +69,8 @@ class VoterService:
                     manager = self.remote.manager
                     direct = [node for node, link in manager.neighbors.copy().items()
                               if not link.session.closed and link.pair.enabled and not link.pair.legacy]
-                    return {'survey': grove_governance.local_report(self, db, direct, manager.relay_enabled)}
+                    return {'survey': grove_governance.local_report(self, db, direct, manager.relay_enabled,
+                                                                  params['known'].get('split_admin'))}
                 current = grove_continuity.read_anchor(db)
                 known = {'version': current[1].get('_version', 0), 'configuration': voters.current_id(current[1])} if current else None
                 return {'history': None if known is not None and params.get('known') == known else voters.history(db),
