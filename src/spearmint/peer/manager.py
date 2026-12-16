@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, replace
+import errno
 from ipaddress import ip_address, ip_network
 import json
 import logging
@@ -177,7 +178,7 @@ class PeerManager:
         pair = self.pair
         if pair:
             return self.status_for(pair)
-        if self.listener_error:
+        if self.listener_error and not self.neighbors:
             return {"status": "error", "detail": self.listener_error}
         return {"status": "online" if self.neighbors else ("listening" if self.admitted else "disabled")}
 
@@ -283,8 +284,8 @@ class PeerManager:
                     candidates = self.grove_endpoints.update(trust, pairs)
                     for node in last_dial_endpoints.keys() - self.automatic_members:
                         last_dial_endpoints.pop(node)
-                    for node in self.automatic_members & candidates.keys():
-                        endpoints = candidates[node]
+                    for node in self.automatic_members:
+                        endpoints = candidates.get(node, ())
                         self.endpoints[node] = endpoints
                         previous_endpoints = last_dial_endpoints.get(node)
                         if previous_endpoints is not None and previous_endpoints != endpoints:
@@ -328,17 +329,24 @@ class PeerManager:
                         self.scheduler.reset_dial_backoff(node)
                     self.scheduler.step()
                 self.listener_error = error
+                outbound_only = False
                 if settings and listener is None:
                     try:
-                        contexts = await asyncio.to_thread(self.contexts, sample)
+                        if contexts is None:
+                            contexts = await asyncio.to_thread(self.contexts, sample)
                         sock = self.bind_listener(sample)
                     except (ValueError, OSError, StateError) as exc:
                         self.listener_error = error_message(exc)
+                        # DHCP can remove the old listener before the new address
+                        # is known. The OS may already have a working egress route.
+                        outbound_only = self.use_system_egress and isinstance(exc, OSError) and (
+                            exc.errno in (errno.EADDRNOTAVAIL, errno.ENETDOWN, errno.ENODEV)
+                            or getattr(exc, 'winerror', None) in (10049, 10050))
                     else:
                         listener = asyncio.create_task(self.listen(sock, contexts[0]))
                         listener.add_done_callback(lambda _, bound=sock: bound.close())
                         self.listening = True
-                if listener and contexts:
+                if contexts and (listener or outbound_only):
                     for key in [key for key, task in dialers.items() if task.done()]:
                         await self.stop_tasks([dialers.pop(key)])
                     for key, pair in admitted.items():

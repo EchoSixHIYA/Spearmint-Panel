@@ -77,12 +77,15 @@ def enrolled_ip(origin: str, certificate_host: str) -> str | None:
 
 def matches_advertised_ip(origin: str, pair: Pair, address: str) -> bool:
     enrolled = enrolled_ip(origin, pair.host)
-    if enrolled is not None:
-        return address == enrolled
+    if enrolled == address:
+        return True
     hostname = urlsplit(origin).hostname
     try:
-        loopback = hostname == 'localhost' or ip_address(hostname or '').is_loopback
-        return loopback and mesh_ip(address) == address
+        # LAN addresses in the directory are bootstrap hints. A signed new LAN
+        # address may be relayed through another member, but is dialled only on-link.
+        if hostname != 'localhost' and not ip_address(hostname or '').is_loopback:
+            mesh_ip(hostname)
+        return mesh_ip(address) == address
     except ValueError:
         return False
 
@@ -146,7 +149,7 @@ class GroveEndpoints:
             binding = self.connection_address(origin, pair)
             if binding is None:
                 continue
-            if record := self.records.get(node):
+            if (record := self.records.get(node)) and record.endpoint[0] == binding[0]:
                 endpoints[node] = (record.endpoint,)
             elif not binding[1]:
                 # An approved literal address can bootstrap the standard Mesh
@@ -156,14 +159,14 @@ class GroveEndpoints:
 
     def connection_address(self, origin: str, pair: Pair) -> tuple[str, bool] | None:
         enrolled = enrolled_ip(origin, pair.host)
-        if enrolled is not None:
-            return enrolled, False
         record = self.records.get(pair.node_id)
         if (record and record.pair == pair and record.expires_at > time.time()
-                and matches_advertised_ip(origin, pair, record.endpoint[0])
-                and on_same_lan(pair.bind_ip, record.endpoint[0])):
-            return record.endpoint[0], True
-        return None
+                and record.endpoint[0] != enrolled and matches_advertised_ip(origin, pair, record.endpoint[0])):
+            if on_same_lan(pair.bind_ip, record.endpoint[0]):
+                return record.endpoint[0], True
+            # A fresh move to another LAN also invalidates the old address.
+            return None
+        return (enrolled, False) if enrolled is not None else None
 
     def accept(self, response: dict, pairs: dict[str, Pair]) -> None:
         if response.keys() != {'records'} or not isinstance(response['records'], list) or len(response['records']) > MAX_MEMBERS:
@@ -207,7 +210,9 @@ class GroveEndpoints:
         records = [entry.record.wire() for entry in self.records.values() if entry.expires_at > now]
         if listening:
             own_origin = trust.origins.get(self.local_id)
-            address = self.advertise_ip or (enrolled_ip(own_origin, '') if own_origin else None) or local_pair.bind_ip
+            registered = enrolled_ip(own_origin, '') if own_origin else None
+            public = registered if registered and ip_address(registered).is_global else None
+            address = self.advertise_ip or public or local_pair.bind_ip
             if ip_address(address).version == ip_address(local_pair.bind_ip).version:
                 leaf = certificate(local_pair.local_pem)
                 data = {'realm_id': trust.realm_id, 'mesh_id': local_pair.mesh_id, 'node_id': self.local_id,

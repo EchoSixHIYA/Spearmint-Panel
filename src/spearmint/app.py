@@ -451,6 +451,19 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     remote.deployment_status = deployment_status
 
+    async def follow_mesh_address():
+        # Enrollment, deployment cleanup and quorum requests may be waiting on
+        # a disconnected network. Listener recovery must not wait for them.
+        while True:
+            try:
+                policy = await run_in_threadpool(mesh_enrollment.load_policy, store)
+                if policy and policy.bind_ip:
+                    remote.manager.use_system_egress = True
+                    await run_in_threadpool(mesh_enrollment.refresh_binding, store, policy, node_id)
+            except (PeerError, StateError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+                logging.getLogger(__name__).debug('Mesh listener refresh deferred: %s', error)
+            await asyncio.sleep(5)
+
     async def synchronize_enrollment():
         while True:
             try:
@@ -465,7 +478,6 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     policy = await run_in_threadpool(mesh_enrollment.load_policy, store)
                     if policy and policy.bind_ip:
                         remote.manager.use_system_egress = True
-                        await run_in_threadpool(mesh_enrollment.refresh_binding, store, policy, node_id)
                         await run_in_threadpool(mesh_enrollment.activate_voter, store, policy)
                         await run_in_threadpool(mesh_enrollment.enroll, store, config, policy)
             except (PeerError, StateError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
@@ -480,15 +492,17 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             await run_in_threadpool(deployments.recover)
             async with remote.running():
                 task = asyncio.create_task(synchronize_enrollment())
+                binding = asyncio.create_task(follow_mesh_address())
                 rollout = asyncio.create_task(updates.run())
                 voter_jobs = asyncio.create_task(voter_service.run())
                 try:
                     yield
                 finally:
                     task.cancel()
+                    binding.cancel()
                     rollout.cancel()
                     voter_jobs.cancel()
-                    await asyncio.gather(task, rollout, voter_jobs, return_exceptions=True)
+                    await asyncio.gather(task, binding, rollout, voter_jobs, return_exceptions=True)
                     await group_runs.shutdown()
                     await clones.shutdown()
                     wizard.shutdown()

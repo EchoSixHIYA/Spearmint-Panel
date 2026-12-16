@@ -49,6 +49,11 @@ def listener_address(voters, previous=None):
         same_subnet = [(network.prefixlen, address) for address, network in addresses.items()
                        if network is not None and old in network]
         if same_subnet:
+            if len(same_subnet) > 1:
+                candidates = {address for _, address in same_subnet}
+                for address in route_addresses(voters):
+                    if address in candidates:
+                        return address
             return max(same_subnet)[1]
 
     for address in route_addresses(voters):

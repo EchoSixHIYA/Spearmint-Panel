@@ -423,7 +423,7 @@ def authorize(state, db, identity, pair, *, fresh=True):
 def voter_endpoint(config, policy, profile, origin):
     """Shared by the read-only planner and the actual promotion."""
     from .peer.pairing import fixed_mesh_ip
-    address = config.mesh_advertise_ip or policy.bind_ip
+    address = config.mesh_advertise_ip or profile['bind_ip'] or policy.bind_ip
     if not config.mesh_advertise_ip:
         try:
             public = ip_address(urlsplit(origin).hostname)

@@ -1,16 +1,78 @@
+import asyncio
+import errno
 from ipaddress import ip_network
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from spearmint import mesh_binding, mesh_enrollment
+from spearmint.peer.manager import PeerManager
 from spearmint.state import State
 
 
+class ListenerRecoveryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_address_only_allows_system_egress_and_retries_listener(self):
+        for automatic, failure, expected in ((True, errno.EADDRNOTAVAIL, True),
+                                             (False, errno.EADDRNOTAVAIL, False),
+                                             (True, errno.EADDRINUSE, False)):
+            with self.subTest(automatic=automatic, failure=failure):
+                pair = SimpleNamespace(bind_ip='192.168.1.47', listen_port=8766, ca_pem=b'root',
+                                       local_pem=b'leaf', legacy=False, ingress_only=False)
+                manager = PeerManager(State(Path('unused')), 'local')
+                manager.use_system_egress = automatic
+                pairs = {'remote': pair}
+                manager.read_members = Mock(return_value=(pairs, False, {}, {}, True, None, set(), {}))
+                manager.admit = Mock(return_value=pairs)
+                manager.contexts = Mock(return_value=('server', 'client'))
+                manager.statuses = Mock(return_value=[])
+                manager.publish = Mock()
+                dialled = asyncio.Event()
+                listening = asyncio.Event()
+                attempts = []
+
+                def bind(_pair):
+                    attempts.append(dialled.is_set())
+                    if len(attempts) == 1:
+                        raise OSError(failure, 'bind failed')
+                    return Mock()
+
+                manager.bind_listener = Mock(side_effect=bind)
+
+                async def dial(*args):
+                    dialled.set()
+                    await asyncio.Event().wait()
+                async def listen(*args):
+                    listening.set()
+                    await asyncio.Event().wait()
+                manager.dial = AsyncMock(side_effect=dial)
+                manager.listen = AsyncMock(side_effect=listen)
+                task = asyncio.create_task(manager.monitor())
+                try:
+                    await asyncio.wait_for(listening.wait(), 4)
+                    self.assertTrue(manager.listening)
+                    self.assertIsNone(manager.listener_error)
+                    self.assertEqual(manager.dial.await_count, 1)
+                    self.assertEqual(manager.publish.call_args_list[0].args[0]['status'], 'error')
+                    self.assertEqual(manager.bind_listener.call_count, 2)
+                    self.assertEqual(attempts, [False, expected])
+                    manager.dial.assert_awaited_once_with(pair, 'client')
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                self.assertTrue(dialled.is_set())
+
+
 class MeshBindingTest(unittest.TestCase):
+    def test_route_distinguishes_dhcp_address_from_secondary_address_on_same_subnet(self):
+        network = ip_network('192.168.1.0/24')
+        with (patch.object(mesh_binding, 'active_addresses', return_value={
+                  '192.168.1.155': network, '192.168.1.4': network}),
+              patch.object(mesh_binding, 'route_addresses', return_value=iter(['192.168.1.4']))):
+            self.assertEqual(mesh_binding.listener_address([], '192.168.1.15'), '192.168.1.4')
+
     def test_dhcp_replacement_precedes_vpn_and_virtual_network_routes(self):
         addresses = {'192.168.213.1': ip_network('192.168.213.0/24'),
                      '192.168.1.4': ip_network('192.168.1.0/24')}

@@ -330,19 +330,31 @@ def install_local(state: State, policy: Policy, pem: bytes):
 def refresh_binding(state: State, policy: Policy, local_id: str):
     if not policy.bind_ip or local_id in policy.voters:
         return
+    def automatic_binding(db):
+        profile = db.execute('SELECT bind_ip FROM mesh_profile WHERE singleton=1 AND mesh_id=?',
+                             (policy.mesh,)).fetchone()
+        if profile is None:
+            return None
+        if not db.execute('SELECT 1 FROM mesh_enrollment_local WHERE singleton=1').fetchone():
+            # A split or merge replaces the original enrollment with a new
+            # founding policy. Standalone manually configured meshes stay fixed.
+            from . import grove_voters
+            bootstrap = grove_voters.local_state(db).get('bootstrap_policy')
+            if not bootstrap or bootstrap.get('mesh_id') != policy.mesh:
+                return None
+        return profile['bind_ip']
+
     with state.connect(read_only=True) as db:
-        profile = db.execute('''SELECT bind_ip FROM mesh_profile WHERE singleton=1 AND mesh_id=?
-            AND EXISTS (SELECT 1 FROM mesh_enrollment_local WHERE singleton=1)''', (policy.mesh,)).fetchone()
-    if profile is None:
+        current = automatic_binding(db)
+    if current is None:
         return
-    current = profile['bind_ip']
     address = listener_address(policy.voters.values(), current)
     if address is None or address == current:
         return
     with state.connect(write=True) as db:
-        if db.execute('''UPDATE mesh_profile SET bind_ip=? WHERE singleton=1 AND mesh_id=? AND bind_ip=?
-            AND EXISTS (SELECT 1 FROM mesh_enrollment_local WHERE singleton=1)''',
-                      (address, policy.mesh, current)).rowcount:
+        if automatic_binding(db) == current:
+            db.execute('''UPDATE mesh_profile SET bind_ip=?,address_record=NULL,address_issued_at=0
+                          WHERE singleton=1 AND mesh_id=?''', (address, policy.mesh))
             audit(db, 'system', 'local', 'mesh.listener_rebound', policy.mesh, reason=f'{current} -> {address}')
 
 

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pyotp import TOTP
@@ -51,6 +52,12 @@ class TransitionTest(unittest.TestCase):
                 self.assertTrue(grove_continuity.renew(state, envelope, 'nonce', {}))
             if state in f.states:
                 self.assertTrue(grove_login.login(state, 'admin', f.password, TOTP(f.secret).now(), '127.0.0.1'))
+            else:
+                policy = mesh_enrollment.load_policy(state)
+                with patch.object(mesh_enrollment, 'listener_address', return_value='192.168.1.83'):
+                    mesh_enrollment.refresh_binding(state, policy, state.identity()[0])
+                with state.connect(read_only=True) as db:
+                    self.assertEqual(db.execute('SELECT bind_ip FROM mesh_profile').fetchone()[0], '192.168.1.83')
 
     def test_stale_request_and_missing_receipt_do_not_change_members(self):
         f = self.f
