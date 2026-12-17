@@ -1,4 +1,5 @@
 """Bounded automatic neighbor trials; fixed links retain their configured role."""
+import asyncio
 from collections import Counter
 from dataclasses import dataclass
 import time
@@ -17,6 +18,8 @@ RETRY = 30
 TRIAL_INTERVAL = 10
 REPLACEMENT_DWELL = 20
 RECOVERY_SLOTS = 2
+SPLIT_PREVIEW = 75
+SPLIT_CUTOVER = 240
 
 
 @dataclass
@@ -44,6 +47,44 @@ class Neighbors:
         self.next_trial = 0.0
         self.last_replacement = float('-inf')
         self.reason = 'initial'
+        self.split_until = 0.0
+        self.split_committed = False
+        self.split_peers: set[str] = set()
+        self.split_dials: set[str] = set()
+        self.split_extra: set[str] = set()
+        self.retry_waiters: dict[str, asyncio.Event] = {}
+
+    def reserve_split(self, peers: set[str], dial: set[str], *, cutover: bool) -> bool:
+        """Event-loop only. Reserve identities, never endpoints or trust decisions."""
+        now = self.clock()
+        active = self.split_peers if now < self.split_until else set()
+        if not cutover and self.split_committed and now < self.split_until:
+            return False  # A background preview cannot replace a cutover reservation.
+        eligible = {n for n in peers if (p := self.manager.admitted.get(n)) and not p.legacy}
+        outgoing = eligible & dial
+        for node in outgoing - (self.split_dials & active):
+            self.reset_dial_backoff(node)
+            self.held.pop(node, None)
+            if waiter := self.retry_waiters.get(node):
+                waiter.set()
+        self.split_extra = (self.split_extra & active & eligible) | (eligible - self.manager.neighbors.keys())
+        self.split_peers, self.split_dials = eligible, outgoing
+        self.split_committed = cutover
+        self.split_until = now + (SPLIT_CUTOVER if cutover else SPLIT_PREVIEW)
+        if self.trial and self.trial.node in eligible:
+            self.trial = None
+        return bool(eligible)
+
+    async def wait_retry(self, node: str, delay: float) -> bool:
+        event = self.retry_waiters[node] = asyncio.Event()
+        try:
+            async with asyncio.timeout(delay):
+                await event.wait()
+                return True
+        except TimeoutError:
+            return False
+        finally:
+            self.retry_waiters.pop(node, None)
 
     @staticmethod
     def fixed(pair: 'Pair') -> bool:
@@ -51,11 +92,17 @@ class Neighbors:
 
     def steady_target(self) -> int:
         fixed = sum(self.fixed(link.pair) for link in self.manager.neighbors.values())
-        return min(LIMIT, max(self.target, fixed + self.minimum))
+        extra = 0
+        if self.clock() < self.split_until:
+            extra = sum(node in self.split_extra and not self.fixed(link.pair)
+                        for node, link in self.manager.neighbors.items())
+        return min(LIMIT, max(self.target, fixed + self.minimum) + extra)
 
     def protections(self) -> dict[str, set[str]]:
         result = {node: set(reasons) for node, reasons in self.protected().items()}
         for node, link in self.manager.neighbors.items():
+            if node in self.split_peers and self.clock() < self.split_until:
+                result.setdefault(node, set()).add('split_rehearsal')
             if self.fixed(link.pair):
                 result.setdefault(node, set()).add('fixed')
             if self.recovering.get(node, 0) > self.clock():
@@ -82,7 +129,10 @@ class Neighbors:
         if self.clock() < self.next_trial or self.clock() - self.last_replacement < REPLACEMENT_DWELL:
             self.reason = 'replacement_dwell'
             return False
-        if any(self.fixed(pair) and node not in self.manager.neighbors for node, pair in self.manager.admitted.items()):
+        # Reserve the last physical slot, not the entire trial queue, for a
+        # disconnected fixed peer. Fixed connections still cannot be evicted.
+        if size == LIMIT - 1 and any(self.fixed(pair) and node not in self.manager.neighbors
+                                     for node, pair in self.manager.admitted.items()):
             self.reason = 'fixed_priority'
             return False
         if not self.victims():
@@ -110,6 +160,8 @@ class Neighbors:
         if (self.manager.admitted.get(pair.node_id) != pair
                 or max(self.until.get(pair.node_id, 0), self.held.get(pair.node_id, 0)) > self.clock()):
             return False
+        if pair.node_id in self.split_dials and self.clock() < self.split_until:
+            return len(self.manager.neighbors) < LIMIT
         if self.inbound is not None:
             return False
         if self.trial is not None:
@@ -140,6 +192,9 @@ class Neighbors:
         return release
 
     def accept(self, pair: 'Pair', *, inbound: bool = False) -> bool:
+        if (self.split_peers and pair.node_id in self.split_peers and self.clock() < self.split_until
+                and self.manager.admitted.get(pair.node_id) == pair):
+            return len(self.manager.neighbors) < LIMIT
         if self.fixed(pair):
             if len(self.manager.neighbors) < LIMIT:
                 return True
@@ -236,6 +291,10 @@ class Neighbors:
 
     def step(self) -> None:
         now = self.clock()
+        if self.split_peers:
+            self.split_peers.intersection_update(self.manager.admitted if now < self.split_until else ())
+            self.split_dials.intersection_update(self.split_peers)
+            self.split_extra.intersection_update(self.split_peers)
         for link in list(self.manager.neighbors.values()):
             if link.session.closed and self.manager.close_neighbor(link, 'offline'):
                 self.lost(link)

@@ -687,7 +687,13 @@ class PeerManager:
                 return
             if established:
                 delay = 1
-            await asyncio.sleep(min(30, delay * (1 + randbelow(251) / 1000)))
+            pause = min(30, delay * (1 + randbelow(251) / 1000))
+            if self.scheduler:
+                if await self.scheduler.wait_retry(pair.node_id, pause):
+                    delay = 1
+                    continue
+            else:
+                await asyncio.sleep(pause)
             delay = min(30, delay * 2)
 
     @staticmethod
