@@ -18,7 +18,7 @@ from spearmint.peer.protocol import PeerError
 
 
 def split_fixture(root):
-    fixture = connected_fixture(root)
+    fixture = connected_fixture(root, literal_origins=True)
     for state in fixture.all_states:
         with state.connect(write=True) as db:
             db.execute('INSERT INTO grove_member_departure VALUES (?,?)', (fixture.owner.identity()[0], '{}'))
@@ -33,6 +33,67 @@ class TransitionTest(unittest.TestCase):
         self.f = f = split_fixture(Path(self.temp.name))
         self.request = transition.Split(configuration=grove_governance.inventory(f.states[0])['configuration'],
             name='Orchard', moving=[f.states[0].identity()[0]], selected=f.voters, compact=True, confirm=True)
+
+    def test_nonvoter_listener_survives_split_and_cold_start_on_both_sides(self):
+        from dataclasses import replace
+        from spearmint.peer.grove_endpoints import GroveEndpoints, mesh_transport_members, remember_ports
+        from spearmint.peer.pairing import members
+        from spearmint import grove_voters
+        f = self.f
+        moved, stayed = f.all_states[3:5]
+        site, other = moved.identity()[0], stayed.identity()[0]
+        self.request.moving += [site, f.all_states[5].identity()[0]]
+        self.assertNotIn(site, self.request.selected)
+        for state, port in ((moved, 18766), (stayed, 28766)):
+            with state.connect(write=True) as db:
+                db.execute('UPDATE mesh_profile SET listen_port=?', (port,))
+        result = asyncio.run(transition.coordinate(f.service(), self.request, f.identity))
+        for state in f.all_states:
+            transition.tick(state, now=result['at'] + 1)
+            local = state.identity()[0]
+            moving = local in self.request.moving
+            target, port = (site, 18766) if moving else (other, 28766)
+            with state.connect(read_only=True) as db:
+                trust = mesh_transport_members(db, local)
+                self.assertEqual(trust.ports[target], port)
+                self.assertNotIn(other if moving else site, grove_voters.local_state(db)['mesh_ports'])
+                if local == target:
+                    self.assertEqual(db.execute('SELECT listen_port FROM mesh_profile').fetchone()[0], port)
+                else:
+                    endpoints = GroveEndpoints(local, state.signing_key()).update(trust, members(db))
+                    self.assertEqual(endpoints[target][0][1], port)
+
+        # A later signed listener change, including a reset to the default,
+        # supersedes the initial hint even after all in-memory records vanish.
+        client = f.states[0]
+        local = client.identity()[0]
+        with client.connect(read_only=True) as db:
+            pairs = members(db)
+            trust = mesh_transport_members(db, local)
+        receiver = GroveEndpoints(local, client.signing_key())
+        receiver.update(trust, pairs)
+        with moved.connect(read_only=True) as db:
+            speaker = members(db)[local]
+        publisher = GroveEndpoints(site, moved.signing_key())
+        publisher.update(trust, {})
+        receiver.accept(publisher.page(replace(speaker, listen_port=8766), True), pairs)
+        self.assertIn(site, receiver.records)
+        remember_ports(client, trust, receiver.records)
+        with client.connect(read_only=True) as db:
+            self.assertEqual(mesh_transport_members(db, local).ports[site], 8766)
+
+    def test_old_nonvoter_cannot_lose_its_listener_silently(self):
+        service = self.f.service(3)
+        original = service.handle
+        def no_port(pair, params):
+            reply = original(pair, params)
+            if params.get('phase') == 'describe':
+                reply['material'].pop('port', None)
+            return reply
+        service.handle = no_port
+        with self.assertRaisesRegex(PeerError, 'Mesh 端口'):
+            asyncio.run(transition.coordinate(self.f.service(), self.request, self.f.identity))
+        self.assertTrue(all(transition.status(s)['phase'] == 'idle' for s in self.f.all_states))
 
     def test_cutover_after_all_members_rehearse(self):
         f = self.f

@@ -1,5 +1,5 @@
 """Exchange the Mesh listening endpoints of enrolled Grove members."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import ip_address, ip_network
 import json
 import time
@@ -29,6 +29,7 @@ class GroveMembers:
     realm_id: str
     origins: dict[str, str]
     mobile: bool = False
+    ports: dict[str, int] = field(default_factory=dict)
 
 
 def trusted_members(db, local_id: str, *, operational: bool = False, transport: bool = False) -> GroveMembers | None:
@@ -69,7 +70,7 @@ def mesh_transport_members(db, local_id: str) -> GroveMembers | None:
     A continuity lease needs working links to renew. The signed membership
     snapshot remains verifiable after the login window closes.
     """
-    from .. import grove_continuity
+    from .. import grove_continuity, grove_voters
 
     continuity = db.execute('SELECT sequence FROM grove_login_continuity').fetchone()
     if continuity is None:
@@ -83,7 +84,10 @@ def mesh_transport_members(db, local_id: str) -> GroveMembers | None:
         members = grove.members_after_handoff(db, directory['members'])
         active = {row[0] for row in db.execute('SELECT node_id FROM grove_member WHERE enabled=1')}
         origins = {m['node_id']: m['origin'] for m in members if m['enabled'] and m['node_id'] in active}
-        return GroveMembers(realm['id'], origins, mobile=True) if local_id in origins else None
+        saved = grove_voters.local_state(db)
+        ports = {n: p for n, p in saved.get('mesh_ports', {}).items()
+                 if n in origins and type(p) is int and 1024 <= p <= 65535}
+        return GroveMembers(realm['id'], origins, mobile=True, ports=ports) if local_id in origins else None
     except (ValueError, KeyError, TypeError, PeerError):
         return None
 
@@ -144,6 +148,30 @@ class Advertisement:
     expires_at: int
 
 
+def remember_ports(state, trust: GroveMembers, changes: dict[str, Advertisement]) -> None:
+    """Remember verified listener changes, never the IP, old trust, or a login grant."""
+    from .. import grove_voters
+    with state.connect(write=True) as db:
+        realm = db.execute('SELECT id FROM grove_realm').fetchone()
+        if not realm or realm['id'] != trust.realm_id or not db.execute('SELECT 1 FROM grove_login_continuity').fetchone():
+            return
+        saved = grove_voters.local_state(db)
+        ports = saved.setdefault('mesh_ports', {})
+        updated = False
+        for node, record in changes.items():
+            if record.expires_at <= time.time() or not db.execute(
+                    '''SELECT 1 FROM peer p JOIN grove_member m USING(node_id)
+                       WHERE p.node_id=? AND p.mesh_id=? AND p.fingerprint=? AND p.enabled=1
+                       AND m.enabled=1 AND m.origin=?''',
+                    (node, record.pair.mesh_id, record.pair.fingerprint, trust.origins[node])).fetchone():
+                continue
+            if ports.get(node) != record.endpoint[1]:
+                ports[node] = record.endpoint[1]
+                updated = True
+        if updated:
+            grove_voters.save_local_state(db, saved)
+
+
 class GroveEndpoints:
     def __init__(self, local_id: str, key: Ed25519PrivateKey, *, advertise_ip: str | None = None,
                  advertise_port: int | None = None) -> None:
@@ -178,9 +206,10 @@ class GroveEndpoints:
             if (record := self.records.get(node)) and record.endpoint[0] == binding[0]:
                 endpoints[node] = (record.endpoint,)
             elif not binding[1]:
-                # An approved literal address can bootstrap the standard Mesh
-                # listener. TLS still verifies the enrolled node certificate.
-                endpoints[node] = ((binding[0], pair.port or DEFAULT_MESH_PORT),)
+                # Only the port survives a cutover. The address still comes
+                # from current membership and TLS checks the new certificate.
+                port = trust.ports.get(node, pair.port or DEFAULT_MESH_PORT)
+                endpoints[node] = ((binding[0], port),)
         return endpoints
 
     def connection_address(self, origin: str, pair: Pair) -> tuple[str, bool] | None:

@@ -332,7 +332,7 @@ def restore_checkpoint(db, checkpoint):
             saved['jobs'][key] = row
     if 'account_book' in checkpoint:
         saved['account_book'] = grove_accounts.merge_checkpoint(grove_accounts.storage(db), checkpoint['account_book'])
-    for key in ('bootstrap_policy', 'login_predecessor', 'last_transition', 'transition'):
+    for key in ('bootstrap_policy', 'mesh_ports', 'login_predecessor', 'last_transition', 'transition'):
         if key in checkpoint:
             saved[key] = checkpoint[key]
     if not any(saved.get(key) for key in ('configurations', 'ballots', 'jobs', 'account_book', 'bootstrap_policy', 'transition')):

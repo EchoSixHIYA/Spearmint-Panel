@@ -56,7 +56,10 @@ def member_material(service, db, selected, origin):
     profile = db.execute('SELECT * FROM mesh_profile').fetchone()
     policy = mesh.load_policy(state, db=db)
     host = mesh.subject_name(local)
-    result = {'csr': credentials.make_csr(state.signing_key(), host).decode()}
+    # Ordinary members can be the only public entry to their side. CSR and
+    # panel origin alone cannot recover a non-standard Mesh listener.
+    result = {'csr': credentials.make_csr(state.signing_key(), host).decode(),
+              'port': service.config.mesh_advertise_port or profile['listen_port']}
     if local in selected:
         address, port = voters.voter_endpoint(service.config, policy, profile, origin)
         result.update(address=address, port=port, ca=mesh.initialize_signer(state).read_text())
@@ -84,7 +87,8 @@ def found(realm_id, name, origins, electorate, users, material, now):
         if node in electorate:
             policy['voters'].append({'node_id': node, 'origin': origins[node], 'host': host, 'leaf': leaves[node],
                                      **{k: item[k] for k in ('address', 'port', 'ca')}})
-    return {'realm': realm, 'manifest': grove.signed('directory', data, key),
+    ports = {n: material[n]['port'] for n in origins if 'port' in material[n]}
+    return {'realm': realm, 'manifest': grove.signed('directory', data, key), 'mesh_ports': ports,
             'anchor': grove.signed('login-continuity', anchor, key), 'policy': policy, 'leaves': leaves}
 
 
@@ -95,6 +99,11 @@ def inspect_side(side, origins, electorate, users):
     anchor = continuity.snapshot_authorization({'id': realm['id'], 'public_key': public}, data,
                                                side['anchor'], 'login-continuity')
     policy = mesh.read_policy({'policy': side['policy'], 'trusted_proxy': False, 'bind_ip': None})
+    ports = side.get('mesh_ports', {})
+    check(isinstance(ports, dict) and ports.keys() <= origins.keys()
+          and all(type(p) is int and 1024 <= p <= 65535 for p in ports.values())
+          and all(ports.get(n, voter.port) == voter.port for n, voter in policy.voters.items()),
+          '切换方案中的 Mesh 端口与本组成员不一致。')
     check(data['users'] == users and data['sequence'] == 1 and anchor.get('founders') == sorted(origins)
           and data['members'] == [{'node_id': n, 'origin': origins[n], 'enabled': 1} for n in sorted(origins)]
           and anchor['voters'] == electorate == sorted(policy.voters) and policy.realm == realm['id']
@@ -195,7 +204,9 @@ def install(state, db, side, previous, receipt):
     db.execute('''INSERT INTO grove_login_continuity(singleton,sequence,anchor,lease_until) VALUES(1,1,?,?)''',
                (json.dumps(side['anchor']), int(time.time()) + continuity.LEASE_SECONDS))
     saved = voters.local_state(db)
-    saved.update(bootstrap_policy=policy.core, last_transition=receipt)
+    ports = {n: v.port for n, v in policy.voters.items()}
+    ports.update(side.get('mesh_ports', {}))
+    saved.update(bootstrap_policy=policy.core, last_transition=receipt, mesh_ports=ports)
     if previous != realm['id']:
         saved['login_predecessor'] = previous
     voters.save_local_state(db, saved)

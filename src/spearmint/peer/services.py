@@ -1725,6 +1725,15 @@ class PeerServices:
                 logger.debug('Cannot exchange Grove Mesh endpoints with %s: %s', pair.node_id, error)
 
         await asyncio.gather(*(exchange(*contacts[(start + offset) % len(contacts)]) for offset in range(count)))
+        if trust.mobile and self.grove_endpoints.members == trust:
+            from .grove_endpoints import DEFAULT_MESH_PORT, remember_ports
+            changes = {n: r for n, r in self.grove_endpoints.records.items()
+                       if n in trust.origins and r.endpoint[1] != trust.ports.get(n, r.pair.port or DEFAULT_MESH_PORT)}
+            if changes:
+                try:
+                    await self.work(remember_ports, self.state, trust, changes)
+                except (StateError, PeerError, sqlite3.Error, OSError, ValueError) as exc:
+                    logger.debug("Cannot save Grove listener ports: %s", exc)
 
     async def exchange_with(self, neighbor: Neighbor) -> None:
         after = None

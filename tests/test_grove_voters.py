@@ -24,12 +24,12 @@ from spearmint.state import State
 
 
 class VoterFixture(GroveFixture):
-    def __init__(self, root, *, new_count=1):
+    def __init__(self, root, *, new_count=1, literal_origins=False):
         super().__init__(root)
         self.new = State(root / 'new-member')
         self.new.initialize(lambda: self.password_hash)
         node = self.new.identity()[0]
-        origin = 'https://new-member.example:18443'
+        origin = 'https://192.168.56.13:18443' if literal_origins else 'https://new-member.example:18443'
         ballots = []
         for state in self.states[:2]:
             with state.connect(write=True) as db:
@@ -51,7 +51,7 @@ class VoterFixture(GroveFixture):
         for index in range(1, new_count):
             more = State(root / f'additional-{index}')
             member = more.initialize(lambda: self.password_hash)
-            url = f'https://additional-{index}.example:18443'
+            url = f'https://192.168.56.{13 + index}:18443' if literal_origins else f'https://additional-{index}.example:18443'
             votes = []
             for state in self.states[:2]:
                 with state.connect(write=True) as db:

@@ -171,6 +171,8 @@ class Workspace:
                     raise PeerError('MESH_NOT_CONFIGURED', '此节点尚未配置 Mesh。')
                 port = row['listen_port']
                 if change and change.port != port:
+                    from .. import grove_voters
+                    grove_voters.require_no_transition(db)
                     if port != change.expected_port:
                         raise PeerError('MESH_PORT_CHANGED', '端口已被其他管理员修改，请刷新后再试。')
                     # Keep the socket reserved through commit. Failure rolls both changes back.

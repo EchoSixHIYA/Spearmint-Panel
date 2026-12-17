@@ -206,8 +206,8 @@ class SplitPlan(unittest.TestCase):
         self.assertFalse(plan['passed'])
 
 
-def connected_fixture(root):
-    fixture = VoterFixture(root, new_count=3)
+def connected_fixture(root, *, literal_origins=False):
+    fixture = VoterFixture(root, new_count=3, literal_origins=literal_origins)
     for node, service in fixture.services.items():
         service.remote.manager = SimpleNamespace(relay_enabled=True, neighbors={
             other: SimpleNamespace(session=SimpleNamespace(closed=False, heartbeat_current=lambda: True),

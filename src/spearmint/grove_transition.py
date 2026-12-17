@@ -133,6 +133,14 @@ def handle(service, pair, params):
             nodes = validate(state, db, plan, actor)
             side = plan['moving_group'] if local in plan['moving'] else plan['remaining']
             own, extra, installed_actor = plan, {}, actor
+        # Each member checks its own entry before signing the plan. A mixed
+        # version coordinator must not silently discard a non-default port.
+        from .peer.grove_endpoints import DEFAULT_MESH_PORT
+        port = service.config.mesh_advertise_port or db.execute('SELECT listen_port FROM mesh_profile').fetchone()[0]
+        declared = side.get('mesh_ports', {}).get(local)
+        if declared is None:
+            declared = next((v['port'] for v in side['policy']['voters'] if v['node_id'] == local), DEFAULT_MESH_PORT)
+        check(declared == port, 'Mesh 端口已变化或方案未保留自定义端口，请更新发起节点并重新预检。')
         identifier = voters.digest(plan)
         receipt = {'id': identifier, 'actor': installed_actor, 'name': side['realm']['name']}
         db.execute('SAVEPOINT rehearsal')
@@ -216,6 +224,8 @@ async def coordinate(service, request, identity):
                                            'configuration': request.configuration})
     check(all(r and r['admin'] == actor for r in replies.values()), '部分成员未确认管理员身份或尚未支持分裂。')
     material = {n: r['material'] for n, r in replies.items()}
+    check(all('port' in item for item in material.values()),
+          '部分成员未上报实际 Mesh 端口，请先更新这些成员再分裂，以免切换后失联。')
     now = int(time.time())
     plan = {'old': old['id'], 'actor': actor, 'checkpoint': checkpoint, 'expires': now + WINDOW, 'source': local,
             'selected': request.selected, 'moving': request.moving, 'compact': request.compact,
