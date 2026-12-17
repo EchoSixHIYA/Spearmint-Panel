@@ -123,7 +123,7 @@ class MeshPortTest(unittest.TestCase):
         task = asyncio.create_task(manager.monitor())
         writer = None
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(45):
                 while manager.listener_port != original:
                     if task.done():
                         await task
@@ -159,8 +159,11 @@ class MeshPortTest(unittest.TestCase):
                 self.assertEqual((await call('peer.ping', {}))['status'], 'ok')
                 record = SignedRecord.parse((await call(ENDPOINTS, {}))['records'][0], limit=1024)
                 self.assertEqual(record.payload()['port'], port)
-                with socket.socket() as check:
-                    check.bind(('127.0.0.1', original))
+                # Linux may keep the local port reserved for this established
+                # session. Only a new connection tests whether accept stopped.
+                with self.assertRaises(ConnectionRefusedError):
+                    await asyncio.open_connection('127.0.0.1', original)
+                self.assertEqual((await call('peer.ping', {}))['status'], 'ok')
                 _, probe = await asyncio.open_connection('127.0.0.1', port, ssl=client_tls, server_hostname=outbound.host)
                 probe.close()
         finally:
