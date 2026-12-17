@@ -19,3 +19,36 @@
   .graft-code { align-items: start; flex-direction: column }
   .graft-pair .columns-2 { grid-template-columns: minmax(0, 1fr) }
 }
+
+.graft-workspace .heading-actions { display: flex; gap: 10px }
+.graft-row { display:grid; grid-template-columns: minmax(12rem, 1fr) minmax(12rem, 1fr) auto 44px; gap:20px; align-items:center; padding:16px 0; border-bottom:1px solid var(--edge) }
+.graft-partner,.graft-health { display:flex; gap:12px; align-items:center }
+.graft-partner i,.graft-legend span::before { display:inline-block; width:9px; height:9px; background:#72b7fa; border-radius:50%; content:'' }
+.graft-row small,.graft-peer-check small { display:block; color:#647c70; font-size:12px; margin-top:4px }
+.graft-switch { display:flex; align-items:center; padding:3px; background:#8d9e96; border:0; border-radius:24px; width:44px; height:25px; cursor:pointer }
+.graft-switch span { background:white; width:19px; height:19px; border-radius:50%; box-shadow:0 1px 4px #0c403425; transition:transform .16s }
+.graft-switch[aria-checked=true] { background:#237556 }
+.graft-switch[aria-checked=true] span { transform:translateX(19px) }
+.graft-switch:disabled { cursor:default; opacity:.62 }
+.graft-welcome, .graft-peer-check { border:1px solid #dfeadf; background:#f7faf7; padding:18px; border-radius:12px }
+.graft-welcome p,.graft-policy,.graft-boundary { color:#647c70; line-height:1.65; font-size:13px }
+.graft-welcome p { margin:5px 0 0 }
+.graft-policy { margin:14px 0 0 }
+.graft-boundary { display:grid; grid-template-columns:1fr 1fr; gap:14px }
+.graft-boundary div { padding:8px 14px; border-left:3px solid #82b8de }
+.graft-boundary div + div { border-color:#83b499 }
+.graft-boundary strong { display:block; color:#224c3a }
+.graft-workspace summary { cursor:pointer; font-size:13px; font-weight:600; color:#266649; padding:10px 0 }
+.graft-legend { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; color:#def1ea; font-size:12px; width:fit-content; margin:6px 0; position:relative; z-index:1 }
+.graft-legend span::before { margin-right:6px }
+.graft-legend span:first-child::before { background:#98dead }
+.overview-network .mesh-map .mesh-node.is-graft,.overview-network .mesh-map .mesh-preview-node.is-graft .mesh-preview-marker {
+  background:#234e74; border-color:#91cafa; color:#f2faff; box-shadow:0 0 0 2px #66b9ff26 }
+.overview-network .mesh-map .mesh-node.is-graft:hover { background:#2d648f; border-color:#c1e4ff }
+.overview-network .mesh-node.is-graft .mesh-node-icon { background:#385f82; color:#cae9ff }
+.overview-network .mesh-connections .is-graft .mesh-wire { stroke:#98cdf8; stroke-dasharray:6 4 }
+@media(max-width:760px) {
+  .graft-row { grid-template-columns:1fr auto; gap:12px }
+  .graft-switch { grid-row:1; grid-column:2 }
+  .graft-boundary { grid-template-columns:1fr }
+}

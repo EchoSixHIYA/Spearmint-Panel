@@ -9,7 +9,7 @@ type Step = { type: 'invite' | 'answer'; code: string; expires: number; origin?:
 type Pending = { channel: GraftChannel; timer?: ReturnType<typeof setTimeout>; box?: BroadcastChannel;
   apply?: (code: string) => Promise<void>; remote?: Partner }
 
-function Code({ value, label }: { value: string; label: string }) {
+export function Code({ value, label }: { value: string; label: string }) {
   const [copied, set] = useState('')
   const field = useRef<HTMLTextAreaElement>(null)
   async function copy() {
@@ -121,7 +121,7 @@ export function GraftPairing({ me, connected, ended }: {
   return <div className="stack graft-pair">
     {!step ? <div className="columns-2">
       <Panel title="发出邀请"><div className="stack">
-        <span className="muted">在另一个 Grove 的「跨 Grove 连接」页粘贴邀请码。请保持本页打开。</span>
+        <span className="muted">在另一个 Grove 的「嫁接 → 单次传输与合并」中粘贴邀请码。请保持本页打开。</span>
         <div><button className="btn btn-primary" disabled={!!busy} onClick={() => start(false)}>生成邀请码</button></div>
       </div></Panel>
       <Panel title="收到邀请"><div className="stack">{paste('跨 Grove 邀请码')}

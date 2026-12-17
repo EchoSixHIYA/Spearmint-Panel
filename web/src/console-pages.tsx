@@ -84,7 +84,7 @@ function AuditList({ entries }: { entries: AuditEntry[] }) {
 }
 
 export function OverviewPage() {
-  const { admin, services, audit } = useConsole()
+  const { admin, services, audit, grafts } = useConsole()
   return <>
     <section className="hero-garden overview-network" aria-labelledby="page-title">
       <header className="overview-network-heading">
@@ -96,6 +96,9 @@ export function OverviewPage() {
           {admin && <a className="btn btn-white" href="#/seeds"><Icon name="plus" size={16} />添加节点</a>}
         </div>
       </header>
+      {!grafts.error && grafts.data?.some(g => g.online) && <a className="graft-legend" href="#/federation">
+        <span>本 Grove</span>{grafts.data.filter(g => g.online).map(g => <span key={g.id}>{g.name} · {g.nodes.length} 台</span>)} 管理嫁接 ↗
+      </a>}
       <div className="overview-network-layout">
         <div className="overview-network-main" aria-label="节点连接拓扑"><NetworkMap compact /></div>
         <aside className="overview-network-mini" aria-labelledby="overview-node-map-title">
@@ -511,7 +514,7 @@ export function SeedsPage({ progressOrigin, progressNodeId, sourceId, embedded =
 
 const futurePages: Record<string, { title: string; eyebrow: string; icon: string; phrase: string; description: string; steps: [string, string][] }> = {
   pollen: { title: '移动节点', eyebrow: 'GROVE / POLLEN', icon: 'wind', phrase: '无论走到哪里，都与你的 Grove 相连。', description: '面向休眠、漫游和网络切换的节点运行策略。', steps: [['轻装运行', '为笔记本和移动设备选择合适的运行策略。'], ['自然离线', '区分休眠、失联和真正需要关注的故障。'], ['再次连接', '恢复网络后重新核对身份、权限和状态。']] },
-  federation: { title: '跨 Grove 连接', eyebrow: 'GROVE / GRAFT', icon: 'git-merge', phrase: '让不同的花园，有边界地连接。', description: '两个独立 Grove 之间，按明确范围建立互信与共享。', steps: [['独立身份', '保留各自的节点和策略信任边界。'], ['最小共享', '只共享双方明确批准的服务和操作。'], ['双向核验', '让连接、授权变更和撤销都可以追溯。']] },
+  federation: { title: '嫁接', eyebrow: 'GROVE / GRAFT', icon: 'git-merge', phrase: '让不同的花园，有边界地连接。', description: '两个独立 Grove 之间，按明确范围建立互信与共享。', steps: [['独立身份', '保留各自的节点和策略信任边界。'], ['最小共享', '只共享双方明确批准的服务和操作。'], ['双向核验', '让连接、授权变更和撤销都可以追溯。']] },
 }
 export function FuturePage({ page }: { page: string }) {
   const content = futurePages[page]

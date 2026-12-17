@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { useConsole } from './console-data'
+import { useConsole, refreshConsole, type GraftLink } from './console-data'
 import { Badge, Modal, Notice, PageHeading, Panel, StateBadge } from './ui'
 import { timestamp } from './api'
 import { Merge } from './grove-merge'
 import { errorText, Graft, post, type Endpoint, type Offer, type Shared } from './graft'
 
-import { GraftPairing, type Connection } from './graft-pairing'
+import { Code, GraftPairing, type Connection } from './graft-pairing'
 import type { GraftChannel } from './graft-channel'
 
-export function Federation() {
+function Transfer() {
   const { session, services, localName, local: node, grove } = useConsole()
   const realmId = grove.data?.realm?.id
   const nodeId = node.data?.node_id
@@ -139,7 +139,7 @@ export function Federation() {
     show(undefined); accepting.current = false
   }
   return <>
-    <PageHeading eyebrow="GROVE / GRAFT" title="跨 Grove 连接" description="使用两个已登录的面板共享服务状态，或将服务复制到另一个 Grove。"/>
+    <p className="muted">仅本次共享选定服务。关闭页面后传输结束，已建立的嫁接不受影响。</p>
     {!session.grove ? <Notice tone="amber">请使用 Grove 管理员账号登录。</Notice> :
       !link ? (realmId && nodeId ? <GraftPairing key={realmId + nodeId + attempt} me={{ realm: realmId, node: nodeId, session }}
         connected={attach} ended={disconnect}/> : <Notice>正在读取本机 Grove 身份…</Notice>) : <div className="stack">
@@ -178,4 +178,112 @@ export function Federation() {
       </div>
     </Modal>}
   </>
+}
+
+type GraftResult = { id: string; code?: string; unsynced?: number }
+type Preview = { name: string; node: string; realm: string; reply_to: string; host: string | null; port: number }
+
+export function Federation() {
+  const { session, grafts, listedNodes, local, localName, grove } = useConsole()
+  const [step, setStep] = useState<'invite' | 'paste' | 'answer'>()
+  const [output, setOutput] = useState('')
+  const [input, setInput] = useState('')
+  const [preview, setPreview] = useState<Preview>()
+  const [busy, setBusy] = useState(false)
+  const [error, warn] = useState('')
+  const [message, tell] = useState('')
+  const [transfer, setTransfer] = useState(false)
+  const [pending, mark] = useState<Record<string, boolean>>({})
+  const links = grafts.data || []
+  const endpoint = '/grove/grafts'
+  function reset() {
+    setStep(undefined); setOutput(''); setInput(''); setPreview(undefined); warn('')
+  }
+  useEffect(() => { reset(); mark({}); tell('') }, [grove.data?.realm?.id])
+  useEffect(() => {
+    if (grafts.data) mark(before => Object.fromEntries(Object.entries(before).filter(([id, enabled]) =>
+      grafts.data?.find(link => link.id === id)?.enabled !== enabled)))
+  }, [grafts.data])
+  async function send(action: string, link?: GraftLink) {
+    if (busy) return
+    setBusy(true); warn(''); tell('')
+    try {
+      const code = input.trim()
+      if (action === 'inspect') {
+        setPreview(await post<Preview>(session, endpoint, { action, code }))
+        return
+      }
+      const result = await post<GraftResult>(session, endpoint, { action, code, id: link?.id, enabled: !link?.enabled })
+      reset()
+      if (result.code) {
+        setOutput(result.code)
+        setStep(action === 'invite' ? 'invite' : 'answer')
+      }
+      if (link && action === 'switch') mark(before => ({ ...before, [link.id]: !link.enabled }))
+      if (result.unsynced) tell(result.unsynced + ' 台本组节点暂未同步。上线或升级后，可在桥接节点点「重新同步」。')
+      else if (action === 'confirm') tell('已配对，正在建立加密连接。')
+      else if (action === 'sync') tell('本 Grove 已同步。')
+      refreshConsole()
+    } catch (e) { warn(errorText(e)) }
+    finally { setBusy(false) }
+  }
+  return <div className="stack graft-workspace">
+    <PageHeading eyebrow="GROVE / GRAFT" title="嫁接" description="在同一张拓扑图上查看两边的节点，统一管理服务。">
+      {session.grove && <><button className="btn btn-secondary" onClick={() => { reset(); setStep('paste') }}>输入嫁接码</button>
+        <button className="btn btn-primary" disabled={busy} onClick={() => send('invite')}>发起嫁接</button></>}
+    </PageHeading>
+    {!session.grove ? <Notice tone="amber">请使用 Grove 管理员账号登录。</Notice> : <>
+      {grafts.error && <Notice tone="amber">{grafts.error}</Notice>}
+      {!step && error && <Notice tone="amber">{error}</Notice>}
+      {message && <Notice>{message}</Notice>}
+      <Panel title="我的嫁接" action={<a className="text-link" href="#/nodes">打开拓扑 ↗</a>}>
+        {links.map(link => {
+          const on = pending[link.id] ?? link.enabled
+          const here = link.gateway === local.data?.node_id
+          const bridge = listedNodes.find(n => n.id === link.gateway)?.name || link.gateway.slice(-8)
+          return <div className="graft-row" key={link.id}>
+            <div className="graft-partner"><i /><div><strong>{link.name}</strong><small>经 {bridge} · 对端 {link.remote.slice(-8)}</small></div></div>
+            <div className="graft-health">
+              <Badge tone={on ? link.online ? 'green' : 'amber' : 'neutral'}>{!on ? '已切断' : link.online ? '已连通' : '等待连接'}</Badge>
+              <small>{!on ? '保留配对，已停止互访' : link.online ? link.nodes.length + ' 台节点' :
+                link.reason === 'DENIED' ? '请在桥接节点重新同步' : '等待对方开启或 Mesh 恢复'}</small>
+            </div>
+            {here ? <button className="text-link" disabled={busy || !on} onClick={() => send('sync', link)}>重新同步</button>
+              : <small>桥接节点 · {bridge}</small>}
+            <button role="switch" type="button" className="graft-switch" aria-checked={on}
+              disabled={busy} aria-label={(on ? '切断与' : '恢复与') + link.name + '的嫁接'}
+              title={on ? '切断互访' : '恢复互访'} onClick={() => send('switch', link)}><span /></button>
+          </div>
+        })}
+        {!links.length && <div className="graft-welcome">
+          <strong>{grafts.data ? '还没有嫁接其他 Grove' : '正在读取嫁接状态…'}</strong>
+          <p>在一侧生成邀请码，另一侧接受后把回执交回发起方。至少一侧需要可从对端访问的公网 Mesh 端口。</p>
+        </div>}
+        <p className="graft-policy">双方均开启时才互通。关掉任一侧的开关即可切断，业务继续运行。关闭浏览器不影响嫁接。</p>
+      </Panel>
+      <div className="graft-boundary">
+        <div><strong>共同管理</strong>节点与资源、服务状态与日志、启停与重启、跨组服务编排</div>
+        <div><strong>各自管理</strong>账号、终端与配置、部署、投票、更新、分裂、退役和凋萎</div>
+      </div>
+      <details onToggle={e => setTransfer(e.currentTarget.open)}><summary>单次传输与合并</summary>{transfer && <Transfer />}</details>
+    </>}
+    {step && <Modal title={step === 'answer' ? '把回执交给发起方' : step === 'invite' ? '发起嫁接' : '输入嫁接码'} onClose={reset}>
+      <div className="stack graft-pair">
+        {output && <><p>{step === 'answer' ? '请对方在原面板输入这份回执并确认。' : '请对方在「嫁接」中输入邀请码，接受后将回执粘贴到下方。'} 10 分钟内有效。</p>
+          <Code label={step === 'answer' ? '回执' : '邀请码'} value={output} /></>}
+        {step !== 'answer' && <>
+          <textarea className="input" rows={3} aria-label="嫁接码" value={input} placeholder={output ? '粘贴对方的回执' : '粘贴邀请码或回执'}
+            onChange={e => { setInput(e.target.value); setPreview(undefined) }} />
+          {preview && <><div className="graft-peer-check"><strong>{localName} ↔ {preview.name}</strong>
+            <small>对方桥接节点 · {preview.node.slice(-12)} · {preview.host ? preview.host + ':' + preview.port : '由对方拨入'}</small></div>
+            <Notice tone="amber">请与对方核对节点标识。完成后，双方管理员都能查看资源与日志、启停对方服务。不会合并账号和投票权。</Notice></>}
+          {error && <Notice tone="amber">{error}</Notice>}
+          <button className="btn btn-primary" disabled={busy || !input.trim()}
+            onClick={() => send(!preview ? 'inspect' : preview.reply_to ? 'confirm' : 'accept')}>
+            {!preview ? '核对对方信息' : preview.reply_to ? '确认嫁接' : '接受并生成回执'}
+          </button>
+        </>}
+      </div>
+    </Modal>}
+  </div>
 }

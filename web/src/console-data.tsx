@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { type Session, usePoll } from './api'
 import { sessionScope } from './membership'
 import type { Service } from './services'
@@ -62,7 +62,12 @@ export type NeighborUse = {
   role: 'fixed' | 'trial' | 'automatic' | 'candidate'; connected: boolean; qualified: boolean
   protected_by: string[]; retry_seconds: number
 }
+export type GraftLink = {
+  id: string; name: string; realm: string; gateway: string; remote: string
+  enabled: boolean; online: boolean; nodes: Peer[]; reason?: string
+}
 export type Peer = {
+  graft?: { id: string; name: string; profile: NodeProfile }
   node_id?: string; status: string; host?: string; display_host?: string; source_ip?: string | null; enabled?: boolean; mesh_id?: string; direct?: boolean; hops?: number
   path?: string[]; next_hop?: string; tls?: string; rtt_ms?: number | null; connected_at?: number; connected_ip?: string
   automatic_endpoint?: [string, number] | null
@@ -190,8 +195,21 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
   // Link health must not wait for every remote service catalog to answer.
   const peers = usePoll<Peer[]>(admin ? '/peers?watch=true' : null, onUnauthorized)
   const scope = `${sessionScope(session)}/${realmId ?? ''}`
-  const directories = useRemoteDirectoryReads(admin ? peers.data : undefined, session, onUnauthorized, scope)
-  const catalog = useServiceCatalog(directories.data, peers.data, scope)
+  const grafts = usePoll<GraftLink[]>(admin && session.grove && realmId ? '/grove/grafts' : null, onUnauthorized, 4000, undefined, scope)
+  // Never pass the combined inventory to governance, updates, recruitment, or node administration.
+  const servicePeers = useMemo(() => {
+    if (!peers.data || grafts.error || !grafts.data?.length) return peers.data
+    const seen = new Set([local.data?.node_id, ...peers.data.filter(p => p.enabled).map(p => p.node_id),
+      ...(directory.members ?? []).filter(m => m.enabled).map(m => m.node_id)])
+    const extra = grafts.data.flatMap(g => g.online && g.enabled ? g.nodes : []).filter(p => {
+      if (!p.graft || !p.node_id || seen.has(p.node_id)) return false
+      seen.add(p.node_id)
+      return true
+    })
+    return [...peers.data.filter(p => !extra.some(e => e.node_id === p.node_id)), ...extra]
+  }, [peers.data, grafts.error, grafts.data, local.data, roster.data, grove.data])
+  const directories = useRemoteDirectoryReads(admin ? servicePeers : undefined, session, onUnauthorized, scope)
+  const catalog = useServiceCatalog(directories.data, servicePeers, scope)
   const remoteCatalog = { data: catalog, requestedAt: directories.requestedAt, error: directories.error }
   const peerEvidence = usePeerEvidence(peers)
   const services = usePoll<Service[]>(admin ? '/services' : null, onUnauthorized)
@@ -229,7 +247,15 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
     node.icon = isNodeIcon(profile?.icon) ? profile.icon : 'auto'
   }
   const localName = local.data ? inventory.get(local.data.node_id)?.name ?? preferences.localName : preferences.localName
-  const nodes = listedNodes.filter((node) => node.local || node.peer)
+  const projected: NodeView[] = (servicePeers || []).flatMap(peer => {
+    if (!peer.graft || !peer.node_id) return []
+    const profile = peer.graft.profile
+    return [{ id: peer.node_id, name: profile.note || shortId(peer.node_id), local: false, peer,
+      nodeType: isNodeType(profile.node_type) ? profile.node_type : 'generic', icon: isNodeIcon(profile.icon) ? profile.icon : 'auto',
+      status: peer.status, observations: [], activePath: reportedPath(local.data?.node_id, peer) }]
+  })
+  const networkNodes = [...listedNodes.filter(n => !projected.some(p => p.id === n.id)), ...projected]
+  const nodes = networkNodes.filter((node) => node.local || node.peer)
   const [, expireAlerts] = useState(0)
   const now = Date.now()
   const remoteAlerts = meshCurrent ? remoteServiceAlerts(inventory, remoteCatalog.data ?? [], now) : []
@@ -259,7 +285,7 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
         detail: error, href: '#/overview', kind: 'connection', tone: 'amber' }] : []),
   ]
   const remoteNodes = listedNodes.filter((node) => !node.local)
-  return { local, localName, peers, services, metrics, audit, nodes, listedNodes, memberNodes: directory.members ? memberNodes : undefined,
+  return { local, localName, peers, services, metrics, audit, nodes, listedNodes, networkNodes, grafts, memberNodes: directory.members ? memberNodes : undefined,
     remoteNodes, connections: countConnections(remoteNodes),
     meshCurrent, meshLoading, meshError, remoteCatalog, alerts,
     admin, session, preferences, nodeNotes, nodeProfiles, nodeNotesCurrent: !!grove.data && !grove.error && (!realmId || (!!sharedProfiles.data && !sharedProfiles.error)),

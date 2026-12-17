@@ -35,7 +35,8 @@ function read(key: string): Snapshot | undefined {
 }
 
 /** A display-only snapshot. Cached nodes never carry live status, peer configuration, or permissions. */
-export function useNetworkMemory() {
+export function useNetworkMemory(includeGrafts = true) {
+  const { networkNodes } = useConsole()
   const { listedNodes, local, grove, directoryCurrent, meshCurrent, session, nodeNotesCurrent } = useConsole()
   const key = `spearmint-network-v1:${JSON.stringify([sessionScope(session), session.role ?? 'node_admin'])}`
   const memory = useRef<{ key: string; snapshot?: Snapshot; raw?: string } | null>(null)
@@ -104,5 +105,17 @@ export function useNetworkMemory() {
       try { localStorage.setItem(key, raw) } catch { /* The live graph also works without browser storage. */ }
     }
   }, [key, raw])
+  // Remote nodes and edges belong only to the live bridge. Never persist them in the local Grove snapshot.
+  if (includeGrafts) {
+    const extra = networkNodes.filter(node => node.peer?.graft)
+    nodes = [...nodes.filter(n => !extra.some(p => p.id === n.id)), ...extra]
+    for (const node of extra) {
+      const path = node.activePath
+      depths.set(node.id, path ? path.length - 1 : 1)
+      if (!path) continue
+      paths.set(node.id, path)
+      for (let i = 1; i < path.length; i++) remember(path[i - 1], path[i], [node.id])
+    }
+  }
   return { nodes, current: nodes.find(node => node.local), paths, depths, edges: [...edges.values()] }
 }

@@ -80,7 +80,7 @@ export function ServiceWorkspace({ section, segments }: { section?: string; segm
 }
 
 export function ServiceList({ initialNode, embedded = false }: { initialNode?: string; embedded?: boolean }) {
-  const { services, listedNodes, local, localName, grove, onUnauthorized } = useConsole()
+  const { services, networkNodes: listedNodes, local, localName, grove, onUnauthorized } = useConsole()
   const { entries, error, directories } = useRemoteCatalog()
   const localGroups = usePoll<ServiceGroup[]>('/services/groups', onUnauthorized)
   const sharedGroups = usePoll<GroveGroups>(grove.data?.configured ? '/grove/service-groups' : null, onUnauthorized)
@@ -102,7 +102,7 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
   })
   const rows = [
     ...(services.data || []).map(service => ({ service, node: localId, name: localName, local: true, stale: !!services.error || service.observation.stale, observation: service.observation })),
-    ...entries.map(entry => ({ service: entry.service, node: entry.node.id, name: entry.node.name, local: false,
+    ...entries.map(entry => ({ service: entry.service, node: entry.node.id, name: entry.node.peer?.graft ? entry.node.name + ' · ' + entry.node.peer.graft.name : entry.node.name, local: false,
       stale: entry.stale || entry.service.observation?.stale !== false || (entry.service.observation?.valid_until ?? 0) <= now,
       observation: entry.service.observation })),
   ].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.node.localeCompare(b.node)
@@ -387,7 +387,7 @@ function ServiceRowRemoval({ target, serviceId, name, nodeName, onClose }: {
 }
 
 function ServiceDetail({ target, id, initialTab }: { target: string; id: string; initialTab?: string }) {
-  const { session, onUnauthorized, listedNodes, localName } = useConsole()
+  const { session, onUnauthorized, networkNodes: listedNodes, localName } = useConsole()
   const detail = useWorkspace<Detail>(target, session, 'detail', { service_id: id }, onUnauthorized)
   const [tab, setTab] = useState(initialTab === 'logs' || initialTab === 'history' || initialTab === 'links'
     ? initialTab : initialTab === 'access' ? 'settings' : 'overview')

@@ -19,7 +19,11 @@ type Menu = { node: NodeView; anchor: NodeMenuAnchor }
 
 function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: boolean) => void; voting: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
-  const items = [
+  const items = node.peer?.graft ? [
+    { label: '查看节点服务', icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
+    { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
+    { label: '管理嫁接', icon: 'git-merge', route: '#/federation', section: true },
+  ] : [
     { label: '节点资料与备注', icon: 'info', route: `#/nodes/${node.id}` },
     { label: '查看节点服务', icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
     { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
@@ -29,7 +33,7 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
     ...(!node.local ? [{ label: '路径诊断', icon: 'route', route: `#/topology/${node.id}` }] : []),
     { label: '版本与更新', icon: 'package', route: `#/maintenance/${node.id}` },
     { label: '移动节点', icon: 'wind', route: '#/pollen', planned: true, section: true },
-    { label: '跨 Grove 连接', icon: 'git-merge', route: '#/federation' },
+    { label: '嫁接', icon: 'git-merge', route: '#/federation' },
   ]
   useLayoutEffect(() => {
     const menu = ref.current
@@ -60,8 +64,8 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
       controls[event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus()
     }}>
-    <div className="node-context-title" title={node.name}>{node.name}<small>{node.local ? '当前节点' : 'Grove 成员'}</small></div>
-    <a href="#/nodes" role="menuitem" onClick={event => { event.preventDefault(); close(); voting() }}><Icon name="shield" size={16} /><span>投票资格</span></a>
+    <div className="node-context-title" title={node.name}>{node.name}<small>{node.peer?.graft?.name || (node.local ? '当前节点' : 'Grove 成员')}</small></div>
+    {!node.peer?.graft && <a href="#/nodes" role="menuitem" onClick={event => { event.preventDefault(); close(); voting() }}><Icon name="shield" size={16} /><span>投票资格</span></a>}
     {items.map(item => <a key={item.label} role="menuitem" className={item.section ? 'node-menu-section' : undefined}
       href={withReturn(item.route, '#/nodes')} onClick={event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -73,7 +77,7 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
 export function NodesWorkspace({ page, nodeId, onSave }: {
   page: string; nodeId?: string; onSave: (preferences: Preferences) => void
 }) {
-  const { listedNodes, local, session, onUnauthorized, groveDetails, groveError, directoryCurrent } = useConsole()
+  const { networkNodes: listedNodes, grafts, local, session, onUnauthorized, groveDetails, groveError, directoryCurrent } = useConsole()
   const [nodeAccess, setNodeAccess] = useState(() => new URLSearchParams(location.hash.split('?')[1]).get('join') === '1')
   const [menu, setMenu] = useState<Menu>()
   const [statsSlot, setStatsSlot] = useState<HTMLDivElement | null>(null)
@@ -116,6 +120,9 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
           <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? '邀请节点' : '设置 Grove'}</button>
           <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />添加节点</a></div>
       </header>
+      {grafts.data?.some(g => g.online) && !grafts.error && <a className="graft-legend" href="#/federation">
+        <span>本 Grove</span>{grafts.data.filter(g => g.online).map(g => <span key={g.id}>{g.name} · {g.nodes.length} 台</span>)} 管理嫁接 ↗
+      </a>}
       <div className="nodes-network-tools"><span>{listedNodes.length ? `${listedNodes.length} 个节点 · ${listedNodes.filter(node => node.status === 'online').length} 个当前连通` : 'Grove 网络'}</span>
         <div className="nodes-ring-stats" ref={setStatsSlot} />
         <form onSubmit={find} className="nodes-network-search"><Icon name="search" size={15} /><input ref={search} type="search" aria-label="查找节点" list="nodes-search-options"

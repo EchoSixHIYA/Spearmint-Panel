@@ -48,12 +48,19 @@ function NodeSample({ target, full = false }: { target: string; full?: boolean }
 }
 
 export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: { nodeId: string; onSave: (preferences: Preferences) => void; embedded?: boolean; initialTab?: string }) {
-  const { listedNodes, localName, admin } = useConsole()
+  const { networkNodes: listedNodes, localName, admin } = useConsole()
   const selected = listedNodes.find(node => node.id === nodeId)
   const params = new URLSearchParams(location.hash.split('?')[1])
   const [tab, setTab] = useState(initialTab || (nodeResourcesTarget(location.hash.split('?')[0]) ? 'resources' : params.get('tab') || 'overview'))
   if (!selected) return <Panel><EmptyState title="正在等待节点目录" /></Panel>
   const online = selected.status === 'online'
+  if (selected.peer?.graft) return <>
+    <div className="workspace-context"><strong>{selected.peer.graft.name} · {selected.name}</strong>
+      <NodeConnectionBadge node={selected} /><a href="#/federation">管理嫁接 ↗</a></div>
+    <Tabs label="嫁接节点" current={tab === 'resources' ? tab : 'services'} onChange={setTab}
+      items={[{ id: 'services', label: '服务' }, { id: 'resources', label: '资源' }]} />
+    {tab === 'resources' ? <NodeSample target={selected.id} full /> : <ServiceList key={selected.id} initialNode={selected.id} embedded />}
+  </>
   return <>{!embedded && <><a className="back-link" href={returnRoute('#/nodes')}>返回来源</a><PageHeading eyebrow="INFRASTRUCTURE / NODE" title={selected.name} description="在当前面板查看目标节点和管理服务。">
     <a className="btn btn-secondary" href={withReturn(`#/ssh/${selected.id}`)}>终端与文件</a><a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(selected.id))}>登记服务</a>
   </PageHeading></>}<div className="workspace-context"><span>当前面板 <strong>{localName}</strong></span><Icon name="arrow-right" size={15} /><span>目标节点 <strong>{selected.name}</strong></span><NodeConnectionBadge node={selected} /></div>

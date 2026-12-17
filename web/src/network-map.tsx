@@ -143,7 +143,7 @@ function NetworkPreview({ current, levels, byId, links, paths }: {
         <span className="mesh-preview-name">{name}</span>
       </>
       const props = {
-        className: `mesh-preview-node${node?.local ? ' is-local' : ''}${node?.status === 'online' ? ' is-online' : ''}`,
+        className: `mesh-preview-node${node?.peer?.graft ? ' is-graft' : ''}${node?.local ? ' is-local' : ''}${node?.status === 'online' ? ' is-online' : ''}`,
         style: { left: x - extent.left + 64, top: y - extent.top + 59 },
         title: label,
       }
@@ -161,8 +161,8 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
 }) {
   const online = node.status === 'online'
   const latency = online ? node.peer?.rtt_ms : null
-  const props = { className: `mesh-node${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
-    'data-mesh-node': plotted ? node.id : undefined, title: marker ? undefined : node.name,
+  const props = { className: `mesh-node${node.peer?.graft ? ' is-graft' : ''}${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
+    'data-mesh-node': plotted ? node.id : undefined, title: node.peer?.graft ? node.peer.graft.name + ' · ' + node.name : marker ? undefined : node.name,
     'aria-label': marker ? [node.name, node.local && '当前节点', nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
   const card = marker ? <>
     <span className="mesh-node-icon"><Icon name={nodeIcon(node)} size={19} /></span>
@@ -249,7 +249,7 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
         const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
         const highlighted = active === from || active === to
         return <g key={id} data-from={from} data-to={to}
-          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}`}>
+          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft ? ' is-graft' : ''}`}>
           <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
           <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
         </g>
@@ -272,7 +272,7 @@ export function NetworkMap({ mini = false, compact = false, rings = false, stats
   mini?: boolean; compact?: boolean; rings?: boolean; target?: string; alternative?: readonly string[]; onPick?: (id: string) => void
   onNodeMenu?: NodeMenuHandler
 }) {
-  const { nodes, current, paths, depths: rememberedDepths, edges } = useNetworkMemory()
+  const { nodes, current, paths, depths: rememberedDepths, edges } = useNetworkMemory(!onPick)
   const resources = useNodeResources(nodes, !mini)
   if (!current) return <div className="mesh-map"><p className="mesh-map-message">正在读取本机节点…</p></div>
 

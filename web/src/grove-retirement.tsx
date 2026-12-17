@@ -76,11 +76,11 @@ export function GroveRetirement() {
             <option value="">请选择</option>
             <optgroup label="退役单个节点">{listedNodes.filter(n => n.id !== local.data?.node_id).map(n =>
               <option key={n.id} value={n.id}>{n.name} · {shortId(n.id)}</option>)}</optgroup>
-            <option value="all">凋萎整个 Grove</option>
+            <option value="all">凋萎本 Grove</option>
           </select></label>
           <button type="button" className="btn btn-secondary" disabled={busy || !target || !!poll.error}
             onClick={() => void send()}>{busy ? '正在核对…' : '检查影响范围'}</button></div>
-        {target && <p className="muted">将卸载{target === 'all' ? '所有成员的' : '所选节点的'}原生面板，清除账号、会话、节点密钥和缓存。保留业务代码、配置、容器、数据卷、备份和审计记录。无法确认归属的文件会保留。{target !== 'all' && '如需退役本机，请从其他成员面板发起。'}</p>}
+        {target && <p className="muted">将卸载{target === 'all' ? '本 Grove 所有成员的' : '所选节点的'}原生面板，嫁接的 Grove 不受影响。清除账号、会话、节点密钥和缓存。保留业务代码、配置、容器、数据卷、备份和审计记录。无法确认归属的文件会保留。{target !== 'all' && '如需退役本机，请从其他成员面板发起。'}</p>}
         {plan && <><div className="retire-list">{plan.rows.map(row => <div key={row.node}>
           <strong>{name(row.node)} {row.voting && <Badge>投票</Badge>}</strong>
           <span>{row.selected ? '退役' : '保留'} · {row.services === null ? '未核实' : row.services + ' 项服务'}</span>
