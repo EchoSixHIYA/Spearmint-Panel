@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { timestamp, usePoll } from './api'
 import { useConsole, type AuditEntry, type Metrics, type Preferences, refreshConsole } from './console-data'
 import { NodeNote, SettingsPage, TopologyPaths } from './console-pages'
+import { MeshPortPanel } from './mesh-port'
 import { nodeTypes } from './node-types'
 import { GroveCard } from './grove-auth'
 import { Sessions } from './sessions'
@@ -47,7 +48,7 @@ function NodeSample({ target, full = false }: { target: string; full?: boolean }
 }
 
 export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: { nodeId: string; onSave: (preferences: Preferences) => void; embedded?: boolean; initialTab?: string }) {
-  const { listedNodes, localName } = useConsole()
+  const { listedNodes, localName, admin } = useConsole()
   const selected = listedNodes.find(node => node.id === nodeId)
   const params = new URLSearchParams(location.hash.split('?')[1])
   const [tab, setTab] = useState(initialTab || (nodeResourcesTarget(location.hash.split('?')[0]) ? 'resources' : params.get('tab') || 'overview'))
@@ -59,7 +60,11 @@ export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: 
     <Tabs label="节点工作区" current={tab} onChange={setTab} items={[{ id: 'overview', label: '概况' }, { id: 'services', label: '服务' }, { id: 'network', label: '网络' }, { id: 'resources', label: '资源' }, { id: 'version', label: '版本' }]} />
     {tab === 'overview' && <div className="columns-2"><Panel title="节点信息"><dl className="facts"><div><dt>节点标识</dt><dd><CopyValue value={selected.id} short /></dd></div><div><dt>节点类型</dt><dd>{nodeTypes[selected.nodeType ?? 'generic'].label}</dd></div><div><dt>面板地址</dt><dd>{publicPanelLabel(selected.memberOrigin || (selected.local ? location.origin : undefined))}</dd></div><div><dt>连接</dt><dd>{selected.activePath?.length ? `${selected.activePath.length - 1} 跳` : selected.local ? '当前面板' : '暂无活动路径'}</dd></div></dl></Panel><Panel title="节点资料"><NodeNote nodeId={selected.id} onSave={onSave} /></Panel></div>}
     {tab === 'services' && <ServiceList key={selected.id} initialNode={selected.id} embedded />}
-    {tab === 'network' && <Panel title="网络路径">{selected.local ? <p className="muted">这是当前节点，可在拓扑中选择其他节点查看连接路径。</p> : <TopologyPaths key={selected.id} node={selected} />}</Panel>}
+    {tab === 'network' && <div className="stack">
+      {admin && <MeshPortPanel key={selected.id} nodeId={selected.id} target={selected.local ? 'local' : selected.id} />}
+      {!selected.local && <Panel title="网络路径"><TopologyPaths key={selected.id} node={selected} /></Panel>}
+      {selected.local && !admin && <p className="muted">在拓扑中选择其他节点查看连接路径。</p>}
+    </div>}
     {tab === 'resources' && (online ? <NodeSample target={selected.local ? 'local' : selected.id} full /> : <Notice tone="amber">目标节点当前不可达，等待连接恢复后读取真实采样。</Notice>)}
     {tab === 'version' && <Panel title="版本与更新"><p>查看目标节点版本和群组更新结果。</p><a className="btn btn-primary" href={`#/maintenance/${selected.id}`}>查看版本与更新</a></Panel>}
   </>

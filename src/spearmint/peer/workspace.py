@@ -1,4 +1,6 @@
-"""Read and edit a Grove node's service workspace using its current login identity."""
+"""Read and edit a Grove node's workspace using its current login identity."""
+from contextlib import ExitStack
+
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator
 
 from .. import grove_authorization, service_config_file
@@ -70,21 +72,31 @@ class Mode(Versioned):
     mode: str = Field(pattern=r'^(observe|manage)$')
 
 
+class MeshPort(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    expected_port: int = Field(ge=1024, le=65535)
+    port: int = Field(ge=1024, le=65535)
+
+
 class Workspace:
     method = 'grove.workspace.v1'
+    port_method = 'grove.workspace.mesh_port.v1'
     runtime_method = 'grove.workspace.runtime.v1'
     config_method = WORKSPACE_CONFIG_METHOD
 
-    def __init__(self, state, node_id, controller, metrics, docker_socket, groups=None):
+    def __init__(self, state, node_id, controller, metrics, docker_socket, groups=None, *, manager=None):
         self.state, self.node_id, self.controller = state, node_id, controller
         self.metrics, self.docker_socket = metrics, docker_socket
         self.groups = groups
+        self.manager = manager
 
     def dispatch(self, pair, params, scope='services', *, config=False):
         if params.keys() != {'identity', 'action', 'body'} or not isinstance(params['action'], str):
             raise PeerError('INVALID_REQUEST', 'Invalid workspace request')
         if scope == grove_authorization.SERVICE_CONTROL and params['action'] not in grove_authorization.SERVICE_WORKSPACE:
             raise PeerError('INVALID_REQUEST', 'Invalid service session request')
+        if (scope == 'voters') != (params['action'] == 'mesh-port'):
+            raise PeerError('INVALID_REQUEST', 'Invalid Mesh settings request')
         if config != (params['action'] in CONFIG_ACTIONS):
             raise PeerError('INVALID_REQUEST', 'Invalid configuration request')
         if params['action'] == 'host':
@@ -108,6 +120,8 @@ class Workspace:
         try:
             if action == 'host':
                 return self.host(body)
+            if action == 'mesh-port':
+                return self.mesh_port(actor, MeshPort.model_validate(body) if body else None)
             if action == 'detail':
                 return self.detail(actor, Target.model_validate(body).service_id)
             if action in CONFIG_ACTIONS:
@@ -141,6 +155,34 @@ class Workspace:
         except StateError as error:
             raise PeerError('CONFLICT', str(error)) from error
         raise PeerError('INVALID_REQUEST', 'Unknown workspace action')
+
+    def mesh_port(self, actor, change: MeshPort | None):
+        manager = self.manager
+        if manager is None or manager.grove_endpoints is None:
+            raise PeerError('MESH_NOT_CONFIGURED', '此节点尚未启用 Grove 自动端点。')
+        advertised = manager.grove_endpoints.advertise_port
+        with ExitStack() as stack:
+            if change:
+                stack.enter_context(self.state.lock('maintenance.lock', exclusive_now=True))
+            with self.state.connect(write=bool(change), read_only=not change) as db:
+                actor.require(db)
+                row = db.execute('SELECT bind_ip,listen_port FROM mesh_profile WHERE singleton=1').fetchone()
+                if not row:
+                    raise PeerError('MESH_NOT_CONFIGURED', '此节点尚未配置 Mesh。')
+                port = row['listen_port']
+                if change and change.port != port:
+                    if port != change.expected_port:
+                        raise PeerError('MESH_PORT_CHANGED', '端口已被其他管理员修改，请刷新后再试。')
+                    # Keep the socket reserved through commit. Failure rolls both changes back.
+                    stack.enter_context(manager.reserve_listener(row['bind_ip'], change.port))
+                    db.execute('''UPDATE mesh_profile SET listen_port=?,address_record=NULL,address_issued_at=0
+                                  WHERE singleton=1''', (change.port,))
+                    identity = actor.actor if isinstance(actor, LocalAdmin) else actor
+                    audit(db, identity.operation_actor, identity.address, 'mesh.listener_port_changed',
+                          self.node_id, reason=f'{port} -> {change.port}')
+                    port = change.port
+        return {'node_id': self.node_id, 'port': port, 'listening': manager.listener_port == port,
+                'advertise_port': advertised}
 
     def config(self, actor, action, body):
         selection = (ConfigSave if action == 'config-save' else Target).model_validate(body)

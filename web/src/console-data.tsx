@@ -299,6 +299,7 @@ const events: Record<string, string> = {
   'grove.member_departed': 'Grove 成员已退出',
   'grove.node_note_changed': '已更新节点备注',
   'grove.node_profile_changed': '已更新节点资料',
+  'mesh.listener_port_changed': '已更改 Mesh 监听端口',
   'grove.member_approved': '已批准 Grove 成员',
   'grove.member_directory_requested': '收到 Grove 成员的 HTTPS 身份目录请求',
   'grove.member_directory_requested_mesh': '收到 Grove 成员的 Mesh 身份目录请求',

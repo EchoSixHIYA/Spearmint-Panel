@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, replace
 import errno
 from ipaddress import ip_address, ip_network
@@ -12,6 +12,7 @@ from secrets import randbelow, token_hex
 import socket
 import sqlite3
 import tempfile
+from threading import Lock
 import time
 
 from cryptography import x509
@@ -116,6 +117,9 @@ class PeerManager:
         self.grove_endpoints: GroveEndpoints | None = None
         self.automatic_members: set[str] = set()
         self.listening = False
+        self.listener_port: int | None = None
+        self._pending_lock = Lock()
+        self._pending_listener: tuple[str, int, float, socket.socket] | None = None
         self.forwarding_enabled = False
         self.control_handler: Callable[[Neighbor, dict], None] | None = None
         self.routing_status: Callable[[], dict] | None = None
@@ -272,6 +276,7 @@ class PeerManager:
 
     async def monitor(self) -> None:
         listener = None
+        inbound: set[asyncio.Task] = set()
         dialers: dict[str, asyncio.Task] = {}
         settings = None
         contexts = None
@@ -281,6 +286,7 @@ class PeerManager:
         try:
             while True:
                 error = None
+                self._discard_listener(expired_only=True)
                 try:
                     (pairs, self.discovery_enabled, self.networks, self.endpoints, self.forwarding_enabled,
                      trust, self.automatic_members, self.quarantines) = await asyncio.to_thread(self.read_members)
@@ -315,10 +321,22 @@ class PeerManager:
                 admitted = self.admit(pairs, validated)
                 sample = next(iter(admitted.values()), None)
                 new_settings = (sample.bind_ip, sample.listen_port, sample.ca_pem, sample.local_pem) if sample else None
-                if settings != new_settings or (listener and listener.done()):
+                # Replacing just the accept socket must not tear down the RPC
+                # that requested the change or the links advertising the new port.
+                if (settings and new_settings and settings[1] != new_settings[1]
+                        and settings[0] == new_settings[0] and settings[2:] == new_settings[2:]
+                        and listener and not listener.done()):
+                    await self.stop_tasks([listener])
+                    listener = None
+                    self.listening = False
+                    self.listener_port = None
+                    settings = new_settings
+                elif settings != new_settings or (listener and listener.done()):
                     self.admitted = {}
                     self.listening = False
+                    self.listener_port = None
                     await self.stop_tasks([*dialers.values(), *([listener] if listener else [])])
+                    await self.stop_tasks(list(inbound))
                     dialers.clear()
                     listener = None
                     contexts = None
@@ -348,7 +366,7 @@ class PeerManager:
                     try:
                         if contexts is None:
                             contexts = await asyncio.to_thread(self.contexts, sample)
-                        sock = self.bind_listener(sample)
+                        sock = self._take_listener(sample) or self.bind_listener(sample)
                     except (ValueError, OSError, StateError) as exc:
                         self.listener_error = error_message(exc)
                         missing = isinstance(exc, OSError) and (
@@ -361,9 +379,10 @@ class PeerManager:
                             or getattr(exc, 'winerror', None) == 10050)
                     else:
                         self.unavailable_bind_ip = None
-                        listener = asyncio.create_task(self.listen(sock, contexts[0]))
+                        listener = asyncio.create_task(self.listen(sock, contexts[0], inbound))
                         listener.add_done_callback(lambda _, bound=sock: bound.close())
                         self.listening = True
+                        self.listener_port = sample.listen_port
                 if contexts and (listener or outbound_only):
                     for key in [key for key, task in dialers.items() if task.done()]:
                         await self.stop_tasks([dialers.pop(key)])
@@ -387,7 +406,10 @@ class PeerManager:
         finally:
             self.admitted = {}
             self.listening = False
+            self.listener_port = None
+            self._discard_listener()
             await self.stop_tasks([*dialers.values(), *([listener] if listener else [])])
+            await self.stop_tasks(list(inbound))
 
     @staticmethod
     async def stop_tasks(tasks: list[asyncio.Task]) -> None:
@@ -608,11 +630,13 @@ class PeerManager:
         return (any(pair.fixed_source_ip == ip for pair in self.admitted.values())
                 or any(link.address == ip for link in self.neighbors.values()))
 
-    async def listen(self, listener: socket.socket, tls) -> None:
+    async def listen(self, listener: socket.socket, tls, connections: set[asyncio.Task] | None = None) -> None:
         loop = asyncio.get_running_loop()
+        standalone = connections is None
+        if standalone:
+            connections = set()
         sources: dict[str, bool] = {}
         failures: dict[str, float] = {}
-        connections: set[asyncio.Task] = set()
 
         def done(task: asyncio.Task, client: socket.socket, release: Callable[[], None]) -> None:
             client.close()
@@ -651,7 +675,8 @@ class PeerManager:
                 task.add_done_callback(lambda result, sock=client, slot=release: done(result, sock, slot))
         finally:
             listener.close()
-            await self.stop_tasks(list(connections))
+            if standalone:
+                await self.stop_tasks(list(connections))
 
     def split_dial(self, node: str) -> bool:
         return self.scheduler is not None and self.scheduler.split_dial(node)
@@ -743,14 +768,53 @@ class PeerManager:
                 await asyncio.sleep(pause)
             delay = min(limit, delay * 2)
 
+    @contextmanager
+    def reserve_listener(self, address: str, port: int):
+        """Bind before committing the port. Hand the same socket to monitor()."""
+        with self._pending_lock:
+            if self._pending_listener:
+                raise PeerError('BUSY', 'Mesh 端口正在切换，请稍后刷新。')
+            try:
+                sock = self._open_listener(address, port)
+            except OSError as error:
+                raise PeerError('MESH_PORT_UNAVAILABLE', f'无法监听 TCP {port}，请检查端口占用和监听地址。') from error
+            self._pending_listener = (address, port, time.monotonic() + 15, sock)
+        try:
+            yield
+        except BaseException:
+            with self._pending_lock:
+                if self._pending_listener and self._pending_listener[3] is sock:
+                    self._pending_listener = None
+                    sock.close()
+            raise
+
+    def _discard_listener(self, *, expired_only=False):
+        with self._pending_lock:
+            pending = self._pending_listener
+            if pending and (not expired_only or pending[2] <= time.monotonic()):
+                self._pending_listener = None
+                pending[3].close()
+
+    def _take_listener(self, pair: Pair) -> socket.socket | None:
+        with self._pending_lock:
+            pending = self._pending_listener
+            if pending and pending[:2] == (pair.bind_ip, pair.listen_port):
+                self._pending_listener = None
+                return pending[3]
+        return None
+
     @staticmethod
     def bind_listener(pair: Pair) -> socket.socket:
-        family = socket.AF_INET if ip_address(pair.bind_ip).version == 4 else socket.AF_INET6
+        return PeerManager._open_listener(pair.bind_ip, pair.listen_port)
+
+    @staticmethod
+    def _open_listener(address: str, port: int) -> socket.socket:
+        family = socket.AF_INET if ip_address(address).version == 4 else socket.AF_INET6
         listener = socket.socket(family)
         try:
             option = socket.SO_EXCLUSIVEADDRUSE if os.name == 'nt' else socket.SO_REUSEADDR
             listener.setsockopt(socket.SOL_SOCKET, option, 1)
-            listener.bind((pair.bind_ip, pair.listen_port))
+            listener.bind((address, port))
             listener.listen(NEIGHBORS)
             listener.setblocking(False)
         except OSError:

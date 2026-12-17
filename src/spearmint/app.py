@@ -439,7 +439,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     grove_groups = grove_service_groups.Definitions(store, node_id)
     group_runs = grove_group_runs.Runs(grove_groups, remote, controller)
     remote.grove_group_definitions = grove_groups
-    workspace = Workspace(store, node_id, controller, metrics, config.docker_socket, groups)
+    workspace = Workspace(store, node_id, controller, metrics, config.docker_socket, groups, manager=peers)
     remote.workspace = workspace
     deployments = ServiceDeployments(store, node_id, controller, config.docker_socket)
     remote.service_deployments = deployments
@@ -589,6 +589,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             "HOST_PERMISSION": 409, "SERVICE_STOPPED": 409, "SERVICE_LOG": 409, "SERVICE_COMMAND": 400,
             "HOST_SERVICE_ACCESS": 409,
             "CONFIG_CHANGED": 409,
+            "MESH_PORT_UNAVAILABLE": 409, "MESH_PORT_CHANGED": 409, "MESH_NOT_CONFIGURED": 409,
             "DOCKER_MISSING": 409, "DOCKER_UNAVAILABLE": 409, "DOCKER_PERMISSION": 409,
             "SERVICE_DISCOVERY": 409,
             "DEPLOY_FAILED": 409,
@@ -1088,7 +1089,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                                  'body': {'job': identifier, 'offset': offset, 'data': wire_b64(bytes(data)), 'sha256': digest}}, diagnostic=True)
 
     @app.post('/api/v1/peers/{target}/workspace/{action}')
-    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save'],
+    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save', 'mesh-port'],
                                 request: Request, actor: auth.Actor = Depends(require_admin_write)):
         config_action = action in CONFIG_ACTIONS
         body = await read_grove_body(request, CONFIG_REQUEST if config_action else REQUEST)
@@ -1100,6 +1101,9 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             # Read-only host observations are verified against membership on the target.
             if action == 'host':
                 identity = await remote.work(grove_service_admin.source_identity, store, node_id, pair, actor)
+            elif action == 'mesh-port':
+                method = workspace.port_method
+                identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'voters')
             else:
                 scope = grove_authorization.SERVICE_CONTROL if action in grove_authorization.SERVICE_WORKSPACE else 'services'
                 identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, scope)

@@ -572,7 +572,11 @@ class PeerServices:
             trust = self.grove_endpoints.members
             if trust is None or trust.realm_id != realm_id or pair.node_id not in trust.origins:
                 raise PeerError('DENIED', 'Grove Mesh membership changed')
-            return self.grove_endpoints.page(pair, self.manager.listening)
+            # A live session can predate a local listener port change.
+            current = self.manager.pairs.get(pair.node_id)
+            if current != pair:
+                raise PeerError('OFFLINE', 'Peer pairing changed')
+            return self.grove_endpoints.page(current, self.manager.listening)
         if method == PEX_METHOD and not pair.legacy:
             return await self.work(self.discovery.page, pair, params, rpc=True)
         if method == mesh_policy.METHOD:
@@ -595,6 +599,8 @@ class PeerServices:
             return await self.work(self.terminals.dispatch, pair, params, rpc=True)
         if self.workspace is not None and method == self.workspace.method:
             return await self.work(self.workspace.dispatch, pair, params, rpc=True)
+        if self.workspace is not None and method == self.workspace.port_method:
+            return await self.work(self.workspace.dispatch, pair, params, 'voters', rpc=True)
         if self.workspace is not None and method == self.workspace.config_method:
             return await self.work(partial(self.workspace.dispatch, config=True), pair, params, rpc=True)
         if self.workspace is not None and method == self.workspace.runtime_method:

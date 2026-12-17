@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from ipaddress import ip_address, ip_network
 import sqlite3
 
@@ -51,7 +51,9 @@ class Pair:
     node_id: str
     mesh_id: str
     bind_ip: str
-    listen_port: int
+    # The local accept socket is independent of an authenticated peer session.
+    # The remote endpoint (port), bind IP and all trust properties still compare.
+    listen_port: int = field(compare=False)
     source_ip: str | None
     host: str
     port: int | None

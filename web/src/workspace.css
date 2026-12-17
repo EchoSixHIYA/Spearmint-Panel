@@ -1,3 +1,7 @@
+.mesh-port form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
+.mesh-port form input { width: 102px; min-width: 0; }
+.mesh-port p { margin: 8px 0 0; }
+.mesh-port .panel-head { margin-bottom: 8px; }
 .workspace-summary { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin: 0 0 20px; color: var(--muted); font-size: 12px; }
 .workspace-summary strong { color: var(--ink); }
 .workspace-summary > :last-child { margin-left: auto; }
