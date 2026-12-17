@@ -82,7 +82,10 @@ class GroveIngressTest(unittest.TestCase):
                                      client.directory, server=False)
             asyncio.run(self.exchange(manager, client_id, mesh_id, server_tls, client_tls, server_host))
             pairing.set_neighbor(server, client_id, '192.168.22.2')
-            self.assertNotIn(client_id, manager.read_members()[-2])
+            # A fixed dial hint must not pin the member's next NAT source.
+            self.assertIn(client_id, manager.read_members()[-2])
+            self.assertIsNotNone(manager.read_neighbor(client_id, '192.168.20.20',
+                                                       manager.grove_address(manager.pairs[client_id], inbound=True)))
             self.assertIsNone(manager.read_neighbor(client_id, '192.168.20.20', None))
 
     async def exchange(self, manager, client_id, mesh_id, server_tls, client_tls, server_host):

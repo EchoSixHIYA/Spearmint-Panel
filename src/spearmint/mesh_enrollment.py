@@ -19,7 +19,7 @@ from .peer.credentials import (
     NODE_ID, RANDOM_ID, ca_certificate, certificate, fingerprint, make_csr, node_id, sign_csr,
     validate_ca, validate_leaf, validate_mesh_leaf,
 )
-from .peer.grove_endpoints import trusted_members
+from .peer.grove_endpoints import mesh_transport_members, trusted_members
 from .peer.mesh_policy import member_allowed
 from .peer import quarantine
 from .peer.pairing import MAX_MEMBERS, Pair, configured, fixed_mesh_ip, members
@@ -327,35 +327,43 @@ def install_local(state: State, policy: Policy, pem: bytes):
         audit(db, 'grove-majority', 'local', 'mesh.enrollment_installed', policy.mesh, reason=policy.id)
 
 
-def refresh_binding(state: State, policy: Policy, local_id: str):
-    if not policy.bind_ip or local_id in policy.voters:
-        return
+def refresh_binding(state: State, policy: Policy | None, local_id: str, *, unavailable: str | None = None):
     def automatic_binding(db):
-        profile = db.execute('SELECT bind_ip FROM mesh_profile WHERE singleton=1 AND mesh_id=?',
-                             (policy.mesh,)).fetchone()
-        if profile is None:
+        profile = db.execute('SELECT mesh_id,bind_ip,local_pem FROM mesh_profile WHERE singleton=1').fetchone()
+        if profile is None or (policy and profile['mesh_id'] != policy.mesh):
             return None
-        if not db.execute('SELECT 1 FROM mesh_enrollment_local WHERE singleton=1').fetchone():
-            # A split or merge replaces the original enrollment with a new
-            # founding policy. Standalone manually configured meshes stay fixed.
+        binding = profile['mesh_id'], profile['bind_ip']
+        if policy and policy.bind_ip and local_id not in policy.voters:
             from . import grove_voters
+            if db.execute('SELECT 1 FROM mesh_enrollment_local WHERE singleton=1').fetchone():
+                return binding
             bootstrap = grove_voters.local_state(db).get('bootstrap_policy')
-            if not bootstrap or bootstrap.get('mesh_id') != policy.mesh:
-                return None
-        return profile['bind_ip']
+            if bootstrap and bootstrap.get('mesh_id') == policy.mesh:
+                return binding
+        # Founders, voters and the former issuer can predate local enrollment.
+        # Don't change a standalone Mesh or an unrelated manual profile.
+        trust = mesh_transport_members(db, local_id)
+        if (trust and trust.mobile and (not policy or trust.realm_id == policy.realm)
+                and node_id(certificate(profile['local_pem']).public_key()) == local_id
+                and any(p.enabled and not p.legacy and p.node_id in trust.origins for p in members(db).values())):
+            return binding
+        return None
 
     with state.connect(read_only=True) as db:
-        current = automatic_binding(db)
-    if current is None:
+        db.execute('BEGIN')
+        binding = automatic_binding(db)
+    if binding is None:
         return
-    address = listener_address(policy.voters.values(), current)
+    mesh, current = binding
+    voters = policy.voters.values() if policy else ()
+    address = listener_address(voters, current, unavailable=unavailable)
     if address is None or address == current:
         return
     with state.connect(write=True) as db:
-        if automatic_binding(db) == current:
+        if automatic_binding(db) == binding:
             db.execute('''UPDATE mesh_profile SET bind_ip=?,address_record=NULL,address_issued_at=0
-                          WHERE singleton=1 AND mesh_id=?''', (address, policy.mesh))
-            audit(db, 'system', 'local', 'mesh.listener_rebound', policy.mesh, reason=f'{current} -> {address}')
+                          WHERE singleton=1 AND mesh_id=?''', (address, mesh))
+            audit(db, 'system', 'local', 'mesh.listener_rebound', mesh, reason=f'{current} -> {address}')
 
 
 def enroll(state: State, config: Config, policy: Policy, *, bootstrap: bool = False):

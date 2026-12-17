@@ -462,7 +462,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                 policy = await run_in_threadpool(mesh_enrollment.load_policy, store)
                 if policy and policy.bind_ip:
                     remote.manager.use_system_egress = True
-                    await run_in_threadpool(mesh_enrollment.refresh_binding, store, policy, node_id)
+                await run_in_threadpool(mesh_enrollment.refresh_binding, store, policy, node_id,
+                                        unavailable=remote.manager.unavailable_bind_ip)
             except (PeerError, StateError, OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
                 logging.getLogger(__name__).debug('Mesh listener refresh deferred: %s', error)
             await asyncio.sleep(5)

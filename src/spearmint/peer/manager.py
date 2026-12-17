@@ -20,7 +20,7 @@ from ..state import State, StateError
 from ..platforms import boot_id, process_start, replace_file
 from .credentials import fingerprint, node_id, tls_context
 from .discovery import METHOD as PEX_METHOD, AddressPolicy, Endpoint, enable_default_forwarding, network_view, public_config
-from .grove_endpoints import GroveEndpoints, trusted_members
+from .grove_endpoints import GroveEndpoints, mesh_transport_members
 from .mesh_policy import METHOD as POLICY_METHOD, member_allowed, member_set
 from .pairing import Pair, configured, members
 from .quarantine import entries as quarantine_entries
@@ -76,6 +76,11 @@ class GroveIngress:
 GroveAddress = tuple[str, str, bool] | GroveIngress
 
 
+def inactive_grove_members(db) -> set[str]:
+    return {row[0] for row in db.execute('''SELECT node_id FROM grove_member WHERE enabled=0
+                                            UNION SELECT node_id FROM grove_member_departure''')}
+
+
 @dataclass(frozen=True)
 class Neighbor:
     pair: Pair
@@ -98,6 +103,7 @@ class PeerManager:
         self.handler = handler
         self.dial_enabled = dial_enabled
         self.use_system_egress = False
+        self.unavailable_bind_ip: str | None = None
         self.pairs: dict[str, Pair] = {}
         self.admitted: dict[str, Pair] = {}
         self.quarantines: dict[str, dict] = {}
@@ -200,6 +206,8 @@ class PeerManager:
             pair = configured(db, node_id)
             if pair is None or not pair.enabled or not member_allowed(db, pair.mesh_id, pair.node_id):
                 return None
+            if not pair.legacy and node_id in inactive_grove_members(db):
+                return None
             if pair.ingress_only and not db.execute('SELECT 1 FROM grove_member WHERE node_id=? AND enabled=1', (node_id,)).fetchone():
                 return None
             if pair.source_ip == ip and grove_address is None:
@@ -208,10 +216,10 @@ class PeerManager:
                 networks = db.execute("SELECT network FROM peer_network WHERE node_id=?", (node_id,))
                 if any(ip_address(ip) in ip_network(row["network"]) for row in networks):
                     return pair
-            if (self.grove_endpoints is not None and not pair.legacy and pair.fixed_source_ip is None
+            if (self.grove_endpoints is not None and not pair.legacy
                     and not db.execute('SELECT 1 FROM peer_network WHERE node_id=?', (node_id,)).fetchone()):
-                trust = trusted_members(db, self.local_id, operational=True, transport=True)
-                origin = trust.origins.get(node_id) if trust else None
+                trust = mesh_transport_members(db, self.local_id)
+                origin = trust.origins.get(node_id) if trust and (trust.mobile or pair.fixed_source_ip is None) else None
                 if grove_address is not None and origin is not None:
                     if isinstance(grove_address, GroveIngress):
                         return pair if grove_address == GroveIngress(trust.realm_id, origin) else None
@@ -225,8 +233,10 @@ class PeerManager:
             db.execute("BEGIN")
             pairs = members(db)
             registered = {row[0] for row in db.execute('SELECT node_id FROM grove_member WHERE enabled=1')}
-            pairs = {node: replace(pair, enabled=False) if pair.ingress_only and node not in registered else pair
-                     for node, pair in pairs.items()}
+            inactive = inactive_grove_members(db)
+            for node, pair in pairs.items():
+                if (pair.ingress_only and node not in registered) or (not pair.legacy and node in inactive):
+                    pairs[node] = replace(pair, enabled=False)
             quarantines = quarantine_entries(db)
             for node in pairs.keys() & quarantines.keys():
                 pairs[node] = replace(pairs[node], enabled=False)
@@ -235,10 +245,12 @@ class PeerManager:
                 allowed = member_set(db, profile["mesh_id"])
                 if allowed is not None:
                     pairs = {key: pair if key in allowed else replace(pair, enabled=False) for key, pair in pairs.items()}
-            trust = trusted_members(db, self.local_id, operational=True, transport=True) if self.grove_endpoints is not None else None
+            trust = mesh_transport_members(db, self.local_id) if self.grove_endpoints is not None else None
             explicit_networks = {row['node_id'] for row in db.execute('SELECT DISTINCT node_id FROM peer_network')} if trust else set()
+            # Older enrollments stored the NAT source as a fixed neighbor.
+            # Keep it for dialing, but don't require a member to dial *from* it.
             automatic = {node for node, pair in pairs.items() if trust and node in trust.origins and pair.enabled
-                         and not pair.legacy and pair.fixed_source_ip is None and node not in explicit_networks}
+                         and not pair.legacy and (trust.mobile or pair.fixed_source_ip is None) and node not in explicit_networks}
             return pairs, *network_view(db, pairs), bool(profile and profile["forwarding"]), trust, automatic, quarantines
 
     def admit(self, pairs: dict[str, Pair], validated: dict[str, tuple[Pair, float]]) -> dict[str, Pair]:
@@ -280,6 +292,8 @@ class PeerManager:
                     self.quarantines = {}
                     error = error_message(exc)
                 retry_addresses: set[str] = set()
+                if trust and trust.mobile:
+                    self.use_system_egress = True
                 if self.grove_endpoints is not None:
                     candidates = self.grove_endpoints.update(trust, pairs)
                     for node in last_dial_endpoints.keys() - self.automatic_members:
@@ -337,12 +351,16 @@ class PeerManager:
                         sock = self.bind_listener(sample)
                     except (ValueError, OSError, StateError) as exc:
                         self.listener_error = error_message(exc)
+                        missing = isinstance(exc, OSError) and (
+                            exc.errno == errno.EADDRNOTAVAIL or getattr(exc, 'winerror', None) == 10049)
+                        self.unavailable_bind_ip = sample.bind_ip if missing else None
                         # DHCP can remove the old listener before the new address
                         # is known. The OS may already have a working egress route.
                         outbound_only = self.use_system_egress and isinstance(exc, OSError) and (
-                            exc.errno in (errno.EADDRNOTAVAIL, errno.ENETDOWN, errno.ENODEV)
-                            or getattr(exc, 'winerror', None) in (10049, 10050))
+                            missing or exc.errno in (errno.ENETDOWN, errno.ENODEV)
+                            or getattr(exc, 'winerror', None) == 10050)
                     else:
+                        self.unavailable_bind_ip = None
                         listener = asyncio.create_task(self.listen(sock, contexts[0]))
                         listener.add_done_callback(lambda _, bound=sock: bound.close())
                         self.listening = True
@@ -431,7 +449,7 @@ class PeerManager:
                 or (expected is None and pair.legacy and self.local_id < peer_id)):
             raise ProtocolError("TLS peer identity or certificate fingerprint mismatch")
         inbound = expected is None
-        grove_address = self.grove_address(pair, inbound=inbound)
+        grove_address = self.grove_address(pair, inbound=inbound, endpoint=dialed_endpoint)
         if peer_id in self.automatic_members and not self.automatic_address_allowed(pair, address, dialed_endpoint, grove_address):
             raise ProtocolError("Peer address is outside the current Grove advertisement")
         own_session = token_hex(16)
@@ -450,7 +468,7 @@ class PeerManager:
             if (await asyncio.to_thread(self.read_neighbor, peer_id, address, grove_address) != pair
                     or self.admitted.get(peer_id) != pair
                     or not self.address_allowed(pair, address)
-                    or grove_address != self.grove_address(pair, inbound=inbound)
+                    or grove_address != self.grove_address(pair, inbound=inbound, endpoint=dialed_endpoint)
                     or (peer_id in self.automatic_members and not self.automatic_address_allowed(pair, address, dialed_endpoint, grove_address))):
                 raise ProtocolError("Peer pairing changed during authentication")
         return pair, ":".join(sorted((own_session, hello["session_id"]))), address, frozenset(hello["capabilities"]), grove_address
@@ -548,7 +566,7 @@ class PeerManager:
         return (pair.source_ip == ip or pair.node_id in self.automatic_members
                 or any(policy.allows(ip) for policy in self.networks.get(pair.node_id, ())))
 
-    def grove_address(self, pair: Pair, *, inbound: bool) -> GroveAddress | None:
+    def grove_address(self, pair: Pair, *, inbound: bool, endpoint: Endpoint | None = None) -> GroveAddress | None:
         if self.grove_endpoints is None or pair.node_id not in self.automatic_members:
             return None
         trust = self.grove_endpoints.members
@@ -558,21 +576,25 @@ class PeerManager:
         # A member behind NAT can initiate a session without a reverse dial target.
         if inbound:
             return GroveIngress(trust.realm_id, origin)
+        if endpoint == (pair.fixed_source_ip, pair.port):
+            return None
         binding = self.grove_endpoints.connection_address(origin, pair)
         return (trust.realm_id, *binding) if binding is not None else None
 
     def automatic_address_allowed(self, pair: Pair, address: str, endpoint: Endpoint | None, grove_address: GroveAddress | None) -> bool:
         if isinstance(grove_address, GroveIngress):
             return endpoint is None
-        if grove_address is None or endpoint is None:
+        if endpoint is None:
             return False
+        if grove_address is None:
+            return address == pair.fixed_source_ip and endpoint == (address, pair.port)
         _, enrolled, _ = grove_address
         return address == enrolled and endpoint in self.endpoints.get(pair.node_id, ())
 
     def neighbor_address_current(self, link: Neighbor) -> bool:
         if not self.address_allowed(link.pair, link.address):
             return False
-        current = self.grove_address(link.pair, inbound=link.initiator != self.local_id)
+        current = self.grove_address(link.pair, inbound=link.initiator != self.local_id, endpoint=link.dialed_endpoint)
         if link.pair.node_id not in self.automatic_members:
             return link.grove_address is None
         return current == link.grove_address and self.automatic_address_allowed(link.pair, link.address, link.dialed_endpoint, current)
@@ -639,7 +661,12 @@ class PeerManager:
             candidates = self.endpoints.get(pair.node_id, ())
             if pair.fixed_source_ip is not None and pair.port is not None:
                 fixed = (pair.fixed_source_ip, pair.port)
-                candidates = (fixed,) + tuple(item for item in candidates if item != fixed)
+                if pair.node_id in self.automatic_members:
+                    # Try the current Grove endpoint before a stale bootstrap hint.
+                    if fixed not in candidates:
+                        candidates += (fixed,)
+                else:
+                    candidates = (fixed,) + tuple(item for item in candidates if item != fixed)
             if (not candidates or pair.node_id in self.neighbors or self.handshakes >= HANDSHAKES
                     or self.outbound_handshakes >= DIRECTION_HANDSHAKES):
                 await asyncio.sleep(0.5)

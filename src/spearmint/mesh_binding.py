@@ -1,4 +1,4 @@
-"""Select a local listener for a Grove-enrolled, non-voting node."""
+"""Select a local listener for a Grove member independently of its identity."""
 from ipaddress import ip_address, ip_network
 import socket
 
@@ -37,8 +37,11 @@ def route_addresses(voters):
             continue
 
 
-def listener_address(voters, previous=None):
+def listener_address(voters, previous=None, *, unavailable=None):
     addresses = active_addresses()
+    # Windows may still report a DHCP address after bind() has rejected it.
+    if unavailable is not None and previous == unavailable:
+        addresses = {ip: network for ip, network in addresses.items() if ip != unavailable}
     if previous in addresses:
         return previous
     if not addresses:

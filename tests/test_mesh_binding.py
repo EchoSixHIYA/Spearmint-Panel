@@ -16,6 +16,7 @@ from spearmint.state import State
 class ListenerRecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_missing_address_only_allows_system_egress_and_retries_listener(self):
         for automatic, failure, expected in ((True, errno.EADDRNOTAVAIL, True),
+                                             (True, 10049, True),
                                              (False, errno.EADDRNOTAVAIL, False),
                                              (True, errno.EADDRINUSE, False)):
             with self.subTest(automatic=automatic, failure=failure):
@@ -36,7 +37,12 @@ class ListenerRecoveryTest(unittest.IsolatedAsyncioTestCase):
                 def bind(_pair):
                     attempts.append(dialled.is_set())
                     if len(attempts) == 1:
-                        raise OSError(failure, 'bind failed')
+                        error = OSError(failure, 'bind failed')
+                        if failure == 10049:
+                            error.winerror = failure
+                        raise error
+                    missing = failure in (errno.EADDRNOTAVAIL, 10049)
+                    self.assertEqual(manager.unavailable_bind_ip, pair.bind_ip if missing else None)
                     return Mock()
 
                 manager.bind_listener = Mock(side_effect=bind)
@@ -54,6 +60,7 @@ class ListenerRecoveryTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(listening.wait(), 4)
                     self.assertTrue(manager.listening)
                     self.assertIsNone(manager.listener_error)
+                    self.assertIsNone(manager.unavailable_bind_ip)
                     self.assertEqual(manager.dial.await_count, 1)
                     self.assertEqual(manager.publish.call_args_list[0].args[0]['status'], 'error')
                     self.assertEqual(manager.bind_listener.call_count, 2)

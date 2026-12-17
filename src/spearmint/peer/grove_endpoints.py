@@ -28,6 +28,7 @@ DEFAULT_MESH_PORT = 8766
 class GroveMembers:
     realm_id: str
     origins: dict[str, str]
+    mobile: bool = False
 
 
 def trusted_members(db, local_id: str, *, operational: bool = False, transport: bool = False) -> GroveMembers | None:
@@ -60,6 +61,31 @@ def trusted_members(db, local_id: str, *, operational: bool = False, transport: 
         return None
     origins = {member['node_id']: member['origin'] for member in members if member['enabled']}
     return GroveMembers(realm['id'], origins) if local_id in origins else None
+
+
+def mesh_transport_members(db, local_id: str) -> GroveMembers | None:
+    """Resolve paired Mesh peers, never a grant for a user or an operation.
+
+    A continuity lease needs working links to renew. The signed membership
+    snapshot remains verifiable after the login window closes.
+    """
+    from .. import grove_continuity
+
+    continuity = db.execute('SELECT sequence FROM grove_login_continuity').fetchone()
+    if continuity is None:
+        return trusted_members(db, local_id, operational=True, transport=True)
+    try:
+        current = grove_continuity.read_anchor(db)
+        if current is None or current[1]['sequence'] != continuity['sequence']:
+            return None
+        realm = db.execute('SELECT * FROM grove_realm').fetchone()
+        directory = grove.verified('directory', json.loads(realm['manifest']), realm['public_key'])
+        members = grove.members_after_handoff(db, directory['members'])
+        active = {row[0] for row in db.execute('SELECT node_id FROM grove_member WHERE enabled=1')}
+        origins = {m['node_id']: m['origin'] for m in members if m['enabled'] and m['node_id'] in active}
+        return GroveMembers(realm['id'], origins, mobile=True) if local_id in origins else None
+    except (ValueError, KeyError, TypeError, PeerError):
+        return None
 
 
 def literal_endpoint(value: str) -> str | None:
