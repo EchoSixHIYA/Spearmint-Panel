@@ -124,6 +124,9 @@ def operation_revision(peer: Pair, identity: list) -> str:
 
 def operation_origin(db, operation, local_id: str) -> bool:
     parsed = OPERATION_KEY.fullmatch(operation['request_key'])
+    if parsed and operation['source'].startswith('graft:'):
+        from ..grove_grafts import operation_valid
+        return operation_valid(db, operation, local_id, parsed[2])
     peer = configured(db, operation['source'])
     if parsed is None or peer is None:
         return False

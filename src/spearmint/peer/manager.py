@@ -103,6 +103,7 @@ class PeerManager:
         self.local_id = local_id
         self.handler = handler
         self.dial_enabled = dial_enabled
+        self.graft_transport = None
         self.use_system_egress = False
         self.unavailable_bind_ip: str | None = None
         self.pairs: dict[str, Pair] = {}
@@ -571,11 +572,22 @@ class PeerManager:
             release()
 
         try:
+            graft = self.graft_transport
+            link = None
+            if graft and graft.bindings:
+                link = await graft.identify(client)
+                if link:
+                    tls = graft.context(link, True)
+            if not link and graft and not self.allowed_source(str(ip_address(client.getpeername()[0]))):
+                return
             transport, _ = await loop.connect_accepted_socket(
                 lambda: protocol, client, ssl=tls, ssl_handshake_timeout=DEADLINE, ssl_shutdown_timeout=1,
             )
             writer = asyncio.StreamWriter(transport, protocol, reader, loop)
-            await self.use_connection(reader, writer, None, authenticated, started_at=started_at)
+            if link:
+                await graft.serve(link, reader, writer, inbound=True, authenticated=authenticated)
+            else:
+                await self.use_connection(reader, writer, None, authenticated, started_at=started_at)
         except LINK_ERRORS as exc:
             if not established:
                 rejected()
@@ -650,7 +662,8 @@ class PeerManager:
                 established = self.established_source(ip)
                 if (ip in sources or len(sources) >= DIRECTION_HANDSHAKES or self.handshakes >= HANDSHAKES
                         or (not established and False in sources.values())
-                        or failures.get(ip, 0) > loop.time() or not self.allowed_source(ip)):
+                        or failures.get(ip, 0) > loop.time()
+                        or not (self.allowed_source(ip) or self.graft_transport and self.graft_transport.bindings)):
                     client.close()
                     continue
                 permit = self.scheduler.incoming(ip) if self.scheduler else lambda: None

@@ -510,6 +510,8 @@ class PeerServices:
             return self.observations.response(link, params)
         if method == grove.METHOD:
             return await self.work(self.grove_reply, pair, params, rpc=True)
+        if method == 'grove.graft.v1' and getattr(self, 'grafts', None):
+            return await self.grafts.mesh(pair, params)
         if method == grove_metadata.METHOD:
             return await self.work(grove_metadata.page, self.state, pair, params, rpc=True)
         if method == grove_service_groups.METHOD and (definitions := getattr(self, 'grove_group_definitions', None)) is not None:
@@ -1988,7 +1990,9 @@ class PeerServices:
         if params.keys() != {'identity', 'action', 'body'} or not isinstance(params['body'], dict):
             raise PeerError('INVALID_REQUEST', 'Invalid Grove service request')
         actor = GroveServiceAdmin.from_wire(self.local_id, pair, params['identity'], scope)
-        action, body = params['action'], params['body']
+        return PeerServices.service_as(self, actor, params['action'], params['body'])
+
+    def service_as(self, actor, action, body):
         if action == 'catalog' and not body:
             with self.state.connect() as db:
                 db.execute('BEGIN')
@@ -2034,6 +2038,8 @@ class PeerServices:
 
     async def grove_service(self, node_id: str, actor: Actor, action: str, body: dict, *,
                             connection_id: str | None = None, directory_generation: int | None = None) -> dict | None:
+        if getattr(self, 'grafts', None) and node_id in self.grafts.targets:
+            return await self.grafts.request(node_id, actor, action, body, connection_id)
         pair = self.pair_for(node_id)
         method = GROVE_SERVICE
         try:
@@ -2370,8 +2376,11 @@ class PeerServices:
 
     async def account_action(self, node_id: str, service_id: str, data: dict, key: str, actor: Actor, *,
                              connection_id: str | None = None, directory_generation: int | None = None) -> dict:
-        pair = self.pair_for(node_id)
         request_id = account_request_id(actor, key)
+        if getattr(self, 'grafts', None) and node_id in self.grafts.targets:
+            return await self.grafts.request(node_id, actor, 'submit',
+                {**data, 'service_id': service_id, 'request_id': request_id}, connection_id)
+        pair = self.pair_for(node_id)
         intent = {**data, "service_id": service_id, "request_id": request_id, "operator_key_id": self.account_operator_id}
         async with self.account_locks.setdefault(node_id, asyncio.Lock()):
             previous = await self.work(self.outbound.account_submission, pair, intent, actor)
@@ -2411,6 +2420,10 @@ class PeerServices:
                 self.send_account_action(pair, connection, intent, challenge, actor, publication=publication)))
 
     async def account_receipt(self, node_id: str, service_id: str, key: str, actor: Actor) -> dict | None:
+        if getattr(self, 'grafts', None) and node_id in self.grafts.targets:
+            result = await self.grafts.request(node_id, actor, 'receipt',
+                {'service_id': service_id, 'request_id': account_request_id(actor, key)})
+            return result['receipt']
         pair = self.pair_for(node_id)
         saved = await self.work(self.outbound.account_receipt, pair, service_id, key, actor)
         if saved is not None:

@@ -441,6 +441,11 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     remote.grove_group_definitions = grove_groups
     workspace = Workspace(store, node_id, controller, metrics, config.docker_socket, groups, manager=peers)
     remote.workspace = workspace
+    from .grove_grafts import Grafts
+    grafts = Grafts(store, remote)
+    remote.grafts = grafts
+    peers.graft_transport = grafts.transport
+    grove_groups.grafts = grafts
     deployments = ServiceDeployments(store, node_id, controller, config.docker_socket)
     remote.service_deployments = deployments
     remote.mesh_enrollment_policy = enrollment_policy
@@ -497,6 +502,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             async with remote.running():
                 task = asyncio.create_task(synchronize_enrollment())
                 binding = asyncio.create_task(follow_mesh_address())
+                graft_task = asyncio.create_task(grafts.run())
                 rollout = asyncio.create_task(updates.run())
                 voter_jobs = asyncio.create_task(voter_service.run())
                 try:
@@ -504,12 +510,13 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                 finally:
                     task.cancel()
                     binding.cancel()
+                    graft_task.cancel()
                     rollout.cancel()
                     voter_jobs.cancel()
                     if pending := voter_service.retirement.task:
                         pending.cancel()
                         await asyncio.gather(pending, return_exceptions=True)
-                    await asyncio.gather(task, binding, rollout, voter_jobs, return_exceptions=True)
+                    await asyncio.gather(task, binding, rollout, voter_jobs, graft_task, return_exceptions=True)
                     await group_runs.shutdown()
                     await clones.shutdown()
                     wizard.shutdown()
@@ -1032,6 +1039,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         body = await read_grove_body(request, 4096)
         return await deployment_call('local', 'clone-' + action, body, actor)
 
+    @app.get('/api/v1/grove/grafts')
+    async def graft_overview(actor: auth.Actor = Depends(require_admin)):
+        return await grafts.overview(actor)
+
+    @app.post('/api/v1/grove/grafts')
+    async def graft_manage(data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
+        return await grafts.manage(actor, data)
+
     @app.post('/api/v1/grove/federation/proof')
     def federation_proof(data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
         from . import grove_availability, grove_federation
@@ -1117,6 +1132,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         body = await read_grove_body(request, CONFIG_REQUEST if config_action else REQUEST)
         if target in ('local', node_id):
             return await remote.work(workspace.request, service_setup.LocalAdmin(actor), action, body)
+        if target in grafts.targets:
+            return await grafts.request(target, actor, action, body)
         pair = remote.pair_for(target)
         method = workspace.config_method if config_action else workspace.method
         try:
@@ -1497,6 +1514,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     @app.get("/api/v1/peers/{node_id}/services")
     async def remote_services(node_id: str, refresh: bool = False, actor: auth.Actor = Depends(require_admin)):
+        if node_id in grafts.targets:
+            return await grafts.directory(node_id, actor)
         return await remote.grove_directory(actor, await remote.directory(node_id, refresh=refresh))
 
     @app.get("/api/v1/services/remote")

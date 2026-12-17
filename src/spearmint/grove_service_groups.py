@@ -153,7 +153,8 @@ class Definitions:
                 raise PeerError('CONFLICT', '服务组已变化，请刷新后重试。')
             if definition:
                 for member in definition['members']:
-                    if not grove_metadata.enabled(db, member['node_id']):
+                    if (not grove_metadata.enabled(db, member['node_id'])
+                            and member['node_id'] not in getattr(getattr(self, 'grafts', None), 'targets', {})):
                         raise PeerError('NOT_FOUND', '所选节点已退出 Grove。')
                 self.check_shared(db, realm, reference.id, definition)
             revision = (old['revision'] if old else 0) + 1
