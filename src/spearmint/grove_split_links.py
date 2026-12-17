@@ -10,15 +10,43 @@ from .state import StateError
 
 ACTION = 'split_links'
 FANOUT = 3
+SCHEDULE_TIMEOUT = 6
+DIAL_STATES = {'candidate', 'tls_timeout', 'timeout', 'refused', 'capacity', 'failed'}
 
 
-def targets(moving, reports, edges, result, *, retain=False):
+def dial_status(manager, members):
+    """Only return member IDs and coarse outcomes. Never relay socket errors or addresses."""
+    states = {}
+    if not manager.dial_enabled:
+        return states
+    for node, pair in manager.admitted.copy().items():
+        if node not in members or pair.legacy or not manager.dial_targets(pair):
+            continue
+        state = manager.states.get(node, {})
+        detail = state.get('detail', '').lower() if state.get('status') == 'reconnecting' and node not in manager.neighbors else ''
+        if not detail:
+            states[node] = 'candidate'
+        elif 'ssl handshake is taking longer' in detail:
+            states[node] = 'tls_timeout'
+        elif 'timed out' in detail or 'timeout' in detail or '10060' in detail:
+            states[node] = 'timeout'
+        elif 'refused' in detail or '10061' in detail:
+            states[node] = 'refused'
+        elif 'capacity' in detail:
+            states[node] = 'capacity'
+        else:
+            states[node] = 'failed'
+    return states
+
+
+def targets(moving, reports, edges, result, *, retain=False, attempts=None):
     """Prefer public relays outside each node's currently reachable component.
 
     A hub can accept many connections, but each member initiates at most three.
     A reported address never counts as an edge.
     """
     from .grove_governance import reachable
+    attempts = attempts or {}
     relay = {n for n in edges if reports[n]['relay']}
     outgoing = {}
     for name, group in (('moving', moving), ('remaining', edges.keys() - moving)):
@@ -27,9 +55,24 @@ def targets(moving, reports, edges, result, *, retain=False):
         if len(group) < 2 or not (blocked or retain):
             continue
         voters_here = set(side['voters'])
+        paths = {n: reachable(n, group, edges, relay) for n in group} if blocked else {}
+        # Only a relay can carry other members' traffic. Even when both
+        # endpoints see everyone, a shorter link between them can bring two
+        # *other* members within the Mesh hop limit.
+        access = {n: path if n in relay else {n} for n, path in paths.items()}
+        common = {n: set.intersection(*(paths[peer] for peer in users)) for n, users in access.items()}
         for node in sorted(group):
-            candidates = group - reachable(node, group, edges, relay) if blocked else set()
+            outgoing[node] = set()
+            if not blocked:
+                continue
+            available = reports[node].get('dial')
+            candidates = group - {node} - edges[node]
+            if available is not None:  # Unreported on older, rehearsal-capable peers.
+                candidates &= available.keys()
+            candidates = {n for n in candidates if not access[n] <= common[node]}
             ranked = sorted(candidates, key=lambda n: (
+                attempts.get((node, n), 0), n in paths[node],
+                available is not None and available[n] != 'candidate',
                 not reports[n]['public'], n not in relay, n not in voters_here,
                 -len(edges[n] & group), n))
             outgoing[node] = set(ranked[:FANOUT])
@@ -41,6 +84,34 @@ def targets(moving, reports, edges, result, *, retain=False):
         if incoming or dial or (retain and peers):
             requests[node] = (sorted(dial), sorted(peers))
     return requests
+
+
+def diagnostics(moving, reports, result, tried):
+    """Explain missing links without treating a dial attempt as a heartbeat."""
+    from .grove_governance import links, reachable
+    edges = links(reports)
+    if len(edges) != len(reports):
+        return []
+    relay = {n for n in edges if reports[n]['relay']}
+    problems, shown = [], set()
+    for name, group in (('moving', moving), ('remaining', reports.keys() - moving)):
+        side = result[name]
+        for node in sorted(set(side['disconnected'] + side['isolated'])):
+            here = reachable(node, group, edges, relay)
+            if frozenset(here) in shown:
+                continue
+            shown.add(frozenset(here))
+            directions = [(src, dst) for a in sorted(here) for b in sorted(group - here)
+                          if b not in edges[a] for src, dst in ((b, a), (a, b))]
+            cause = next(((src, dst, code) for src, dst in directions if (src, dst) in tried
+                          and (code := reports[src].get('dial', {}).get(dst)) and code != 'candidate'), None)
+            if cause:
+                src, dst, code = cause
+                problems.append(dict(node=node, source=src, target=dst, reason=code))
+            elif len(here) == 1 and directions and all(
+                    'dial' in reports[src] and dst not in reports[src]['dial'] for src, dst in directions):
+                problems.append(dict(node=node, reason='no_endpoint'))
+    return problems
 
 
 def validate(service, pair, params):
@@ -103,7 +174,7 @@ async def schedule(service, catalog, moving, requests, actor, identity):
                 pass
 
     try:
-        async with asyncio.timeout(6):
+        async with asyncio.timeout(SCHEDULE_TIMEOUT):
             await asyncio.gather(*(one(node, *args) for node, args in requests.items()))
     except TimeoutError:
         pass

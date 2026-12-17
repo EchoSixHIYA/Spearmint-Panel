@@ -368,7 +368,8 @@ class PeerManager:
                     for key in [key for key, task in dialers.items() if task.done()]:
                         await self.stop_tasks([dialers.pop(key)])
                     for key, pair in admitted.items():
-                        dialer = self.dial_enabled and not pair.ingress_only and (not pair.legacy or self.local_id < key)
+                        dialer = (self.dial_enabled and (not pair.legacy or self.local_id < key)
+                                  and (not pair.ingress_only or self.split_dial(key) and self.dial_targets(pair)))
                         self.states.setdefault(key, {"status": "connecting" if dialer else "listening"})
                         if dialer and key not in dialers:
                             dialers[key] = asyncio.create_task(self.dial(pair, contexts[1]))
@@ -652,21 +653,38 @@ class PeerManager:
             listener.close()
             await self.stop_tasks(list(connections))
 
+    def split_dial(self, node: str) -> bool:
+        return self.scheduler is not None and self.scheduler.split_dial(node)
+
+    def dial_targets(self, pair: Pair) -> tuple[Endpoint, ...]:
+        """Approved destinations only. A split reservation never supplies an address."""
+        candidates = self.endpoints.get(pair.node_id, ())
+        if pair.ingress_only:
+            # Voters originally recorded the NAT source of an enrollment as
+            # ingress-only. A separate Grove advertisement can supply the
+            # reverse direction during rehearsal, never the observed source.
+            if not pair.source_observed or pair.node_id not in self.automatic_members:
+                return ()
+            return candidates
+        if pair.fixed_source_ip is not None and pair.port is not None:
+            fixed = (pair.fixed_source_ip, pair.port)
+            if pair.node_id in self.automatic_members:
+                if fixed not in candidates:
+                    candidates += (fixed,)
+            else:
+                candidates = (fixed,) + tuple(item for item in candidates if item != fixed)
+        return candidates
+
     async def dial(self, pair: Pair, tls) -> None:
         delay = 1
         attempt = 0
         worker = asyncio.current_task()
 
         while self.admitted.get(pair.node_id) == pair:
-            candidates = self.endpoints.get(pair.node_id, ())
-            if pair.fixed_source_ip is not None and pair.port is not None:
-                fixed = (pair.fixed_source_ip, pair.port)
-                if pair.node_id in self.automatic_members:
-                    # Try the current Grove endpoint before a stale bootstrap hint.
-                    if fixed not in candidates:
-                        candidates += (fixed,)
-                else:
-                    candidates = (fixed,) + tuple(item for item in candidates if item != fixed)
+            rehearsal = self.split_dial(pair.node_id)
+            if pair.ingress_only and not rehearsal:
+                return
+            candidates = self.dial_targets(pair)
             if (not candidates or pair.node_id in self.neighbors or self.handshakes >= HANDSHAKES
                     or self.outbound_handshakes >= DIRECTION_HANDSHAKES):
                 await asyncio.sleep(0.5)
@@ -692,10 +710,11 @@ class PeerManager:
 
             try:
                 started_at = asyncio.get_running_loop().time()
+                timeout = 2 * DEADLINE if rehearsal else DEADLINE
                 reader, writer = await asyncio.wait_for(asyncio.open_connection(
-                    address, port, server_hostname=pair.host, ssl=tls, ssl_handshake_timeout=DEADLINE,
+                    address, port, server_hostname=pair.host, ssl=tls, ssl_handshake_timeout=timeout,
                     ssl_shutdown_timeout=1, local_addr=None if self.use_system_egress else (pair.bind_ip, 0),
-                ), DEADLINE + 1)
+                ), timeout + 1)
                 await self.use_connection(reader, writer, pair, authenticated, started_at=started_at,
                                           dialed_endpoint=(address, port))
             except LINK_ERRORS as exc:
@@ -714,14 +733,15 @@ class PeerManager:
                 return
             if established:
                 delay = 1
-            pause = min(30, delay * (1 + randbelow(251) / 1000))
+            limit = self.scheduler.retry_limit(pair.node_id) if self.scheduler else 30
+            pause = min(30, min(limit, delay) * (1 + randbelow(251) / 1000))
             if self.scheduler:
                 if await self.scheduler.wait_retry(pair.node_id, pause):
                     delay = 1
                     continue
             else:
                 await asyncio.sleep(pause)
-            delay = min(30, delay * 2)
+            delay = min(limit, delay * 2)
 
     @staticmethod
     def bind_listener(pair: Pair) -> socket.socket:

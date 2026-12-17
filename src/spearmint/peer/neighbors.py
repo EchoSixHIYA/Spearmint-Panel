@@ -20,6 +20,7 @@ REPLACEMENT_DWELL = 20
 RECOVERY_SLOTS = 2
 SPLIT_PREVIEW = 75
 SPLIT_CUTOVER = 240
+SPLIT_RETRY = 4
 
 
 @dataclass
@@ -74,6 +75,12 @@ class Neighbors:
         if self.trial and self.trial.node in eligible:
             self.trial = None
         return bool(eligible)
+
+    def split_dial(self, node: str) -> bool:
+        return node in self.split_dials and self.clock() < self.split_until
+
+    def retry_limit(self, node: str) -> int:
+        return SPLIT_RETRY if self.split_dial(node) else RETRY
 
     async def wait_retry(self, node: str, delay: float) -> bool:
         event = self.retry_waiters[node] = asyncio.Event()
@@ -160,7 +167,7 @@ class Neighbors:
         if (self.manager.admitted.get(pair.node_id) != pair
                 or max(self.until.get(pair.node_id, 0), self.held.get(pair.node_id, 0)) > self.clock()):
             return False
-        if pair.node_id in self.split_dials and self.clock() < self.split_until:
+        if self.split_dial(pair.node_id):
             return len(self.manager.neighbors) < LIMIT
         if self.inbound is not None:
             return False
@@ -235,7 +242,7 @@ class Neighbors:
         if self.trial and self.trial.node == node:
             self.trial = None
         self.failures[node] += 1
-        self.until[node] = self.clock() + min(RETRY, 2 ** min(self.failures[node] - 1, 5))
+        self.until[node] = self.clock() + min(self.retry_limit(node), 2 ** min(self.failures[node] - 1, 5))
         self.reason = 'trial_failed'
         self.counts['failed_trials'] += 1
 

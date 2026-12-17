@@ -70,6 +70,18 @@ class MeshCapacityTest(unittest.TestCase):
         asyncio.run(run())
         self.assertFalse(s.retry_waiters)
 
+    def test_only_current_outgoing_rehearsal_dials_get_short_backoff(self):
+        s, _, _, _ = self.scheduler()
+        s.reserve_split({'web', 'server'}, {'web'}, cutover=False)
+        for _ in range(8):
+            s.failed('web')
+            s.failed('server')
+        self.assertEqual(s.until['web'], self.now + 4)
+        self.assertEqual(s.until['server'], self.now + 30)
+        self.now += 76
+        s.failed('web')
+        self.assertEqual(s.until['web'], self.now + 30)
+
     def test_ninth_fixed_member_does_not_hit_the_previous_eight_link_ceiling(self):
         manager = SimpleNamespace(neighbors={str(index): object() for index in range(8)})
         scheduler = Neighbors(manager)

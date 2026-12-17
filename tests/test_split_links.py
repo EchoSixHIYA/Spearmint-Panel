@@ -17,6 +17,140 @@ from spearmint.peer.services import PeerServices
 
 
 class Candidates(unittest.TestCase):
+    def test_preview_finds_fourth_bridge_without_moving_a_personal_relay(self):
+        ids, catalog, reports = scenario(13)
+        work, sites = set(ids[6:]), {ids[6], ids[8]}
+        local = work - sites
+        bridge = ids[-1]
+        for node in ids:
+            reports[node].update(rehearsal=True, dial={})
+        for node in work:
+            reports[node].update(public=node in sites, direct=ids[:2] + sorted(
+                (sites if node in sites else local) - {node}))
+        # LAN -> public times out. Only a later candidate in the reverse
+        # direction leads to a real session, not either of the external relays.
+        for node in sites:
+            reports[node]['dial'] = dict.fromkeys(local, 'candidate')
+        for node in local:
+            reports[node]['dial'] = dict.fromkeys(sites, 'tls_timeout')
+        request = governance.Preview(split=True, moving=sorted(work), compact=True)
+        planner = governance.Planner(None)
+        planner.cached = (None, 0, reports, 0)
+        batches = []
+
+        async def schedule(service, directory, moving, requests, actor, identity):
+            self.assertEqual(moving, work)
+            batches.append(requests)
+            for node, (dial, peers) in requests.items():
+                self.assertLessEqual(len(dial), rehearsal.FANOUT)
+                self.assertTrue(set(dial) <= set(peers) <= work - {node})
+                if node == ids[6] and bridge in dial:
+                    reports[node]['direct'].append(bridge)
+                    reports[bridge]['direct'].append(node)
+            return set(requests)
+
+        initial = governance.plan(catalog, reports, request)
+        self.assertFalse(initial['passed'])
+        with patch.object(governance, 'RECHECK_DELAYS', (0, 0, 0)), \
+                patch.object(planner, 'resurvey', return_value=reports), \
+                patch.object(rehearsal, 'schedule', schedule):
+            result = asyncio.run(planner.rehearse(catalog, request, None, None, 'key', initial))
+        self.assertEqual(len(batches), 2)
+        self.assertNotIn(bridge, batches[0][ids[6]][0])
+        self.assertIn(bridge, batches[1][ids[6]][0])
+        self.assertTrue(result['passed'], result)
+        self.assertEqual(result['moving']['members'], 7)
+        self.assertEqual(result['remaining']['members'], 6)
+
+    def test_only_real_dial_directions_and_coarse_errors_are_reported(self):
+        ids, catalog, reports = scenario(13)
+        work = set(ids[6:])
+        web, server, pc = ids[6:9]
+        for n in work:
+            reports[n].update(dial={}, rehearsal=True)
+            if n in (web, server):
+                reports[n]['direct'] = ids[:2]
+        reports[pc]['dial'] = {web: 'tls_timeout'}
+        result = governance.plan(catalog, reports, governance.Preview(split=True, moving=sorted(work)))
+        requests = rehearsal.targets(work, reports, governance.links(reports), result)
+        self.assertEqual(set(requests), {pc, web})
+        self.assertEqual(requests[pc][0], [web])
+        self.assertEqual(requests[web], ([], [pc]))
+        problems = rehearsal.diagnostics(work, reports, result, {(pc, web)})
+        self.assertEqual(problems, [dict(node=web, source=pc, target=web, reason='tls_timeout'),
+                                    dict(node=server, reason='no_endpoint')])
+        self.assertFalse(result['passed'])
+        catalog['checkpoint'] = 'checkpoint'
+        survey = dict(reports[pc], node=pc, configuration=catalog['configuration'], checkpoint='checkpoint')
+        for bad in [{web: ['candidate']}, {pc: 'failed'}, {'outsider': 'candidate'}, {web: 'raw error'}]:
+            self.assertNotIn('dial', governance.checked_report({'survey': dict(survey, dial=bad)}, pc, catalog))
+        self.assertEqual(governance.checked_report({'survey': survey}, pc, catalog)['dial'], {web: 'tls_timeout'})
+
+    def test_refresh_rotates_legacy_candidates_without_calling_an_old_member(self):
+        ids, catalog, reports = scenario(13)
+        work = set(ids[6:])
+        origin = ids[6]
+        for node in ids:
+            reports[node]['rehearsal'] = node == origin
+        reports[origin]['direct'] = ids[:2]
+        request = governance.Preview(split=True, moving=sorted(work), compact=True)
+        planner = governance.Planner(None)
+        planner.cached = (None, 0, reports, 0)
+        batches = []
+
+        async def schedule(service, directory, moving, requests, actor, identity):
+            self.assertEqual(set(requests), {origin})
+            batches.append(set(requests[origin][0]))
+            return {origin}
+
+        initial = governance.plan(catalog, reports, request)
+        with patch.object(governance, 'RECHECK_DELAYS', (0,)), \
+                patch.object(planner, 'resurvey', return_value=reports), \
+                patch.object(rehearsal, 'schedule', schedule):
+            async def refresh(key):
+                return await planner.rehearse(catalog, request, None, None, key, initial)
+            first = asyncio.run(refresh('same'))
+            self.assertTrue(first['rehearsal']['more'])
+            self.assertEqual(set(first['rehearsal']['unsupported']), work - {origin})
+            second = asyncio.run(refresh('same'))
+            self.assertFalse(second['rehearsal']['more'])
+            self.assertFalse(second['passed'])
+            self.assertEqual(batches[0] | batches[1], work - {origin})
+            self.assertFalse(batches[0] & batches[1])
+            self.assertTrue(asyncio.run(refresh('changed'))['rehearsal']['more'])
+            self.assertEqual(batches[0], batches[2])
+
+    def test_shortcut_can_extend_four_hop_reach_from_either_direction(self):
+        ids, catalog, reports = scenario(10)
+        work = set(ids[4:])
+        for i in range(4, 10):
+            reports[ids[i]].update(direct=ids[i-1:i] + ids[i+1:i+2], dial={})
+        reports[ids[7]]['dial'] = {ids[5]: 'candidate'}
+        request = governance.Preview(split=True, moving=sorted(work), selected=ids[:3]+ids[-1:], compact=True)
+        result = governance.plan(catalog, reports, request)
+        self.assertFalse(result['passed'])
+        requests = rehearsal.targets(work, reports, governance.links(reports), result)
+        self.assertEqual(requests[ids[7]][0], [ids[5]])
+        reports[ids[5]]['direct'].append(ids[7])
+        reports[ids[7]]['direct'].append(ids[5])
+        self.assertTrue(governance.plan(catalog, reports, request)['passed'])
+
+    def test_ingress_enrollment_needs_an_independent_destination(self):
+        manager = PeerManager(SimpleNamespace(directory=Path()), 'local')
+        pair = SimpleNamespace(node_id='web', legacy=False, ingress_only=True, source_observed=True,
+                               source_ip='192.0.2.1', port=8766)
+        manager.admitted = {'web': pair}
+        manager.automatic_members = {'web'}
+        self.assertEqual(manager.dial_targets(pair), ())
+        manager.endpoints['web'] = (('192.0.2.2', 8766),)
+        manager.states['web'] = {'status': 'reconnecting',
+                                 'detail': 'SSL handshake is taking longer than 3 seconds: aborting the connection'}
+        self.assertEqual(manager.dial_targets(pair), manager.endpoints['web'])
+        self.assertEqual(rehearsal.dial_status(manager, {'web'}), {'web': 'tls_timeout'})
+        pair.source_observed = False
+        self.assertEqual(manager.dial_targets(pair), ())
+        self.assertEqual(rehearsal.dial_status(manager, {'web'}), {})
+
     def test_two_public_work_servers_reachable_only_through_personal_relays(self):
         ids, catalog, reports = scenario(13)
         work = set(ids[6:])

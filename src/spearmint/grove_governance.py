@@ -1,5 +1,6 @@
 """Read-only inventory and split planning with temporary authenticated Mesh links."""
 import asyncio
+from collections import Counter
 from functools import cache
 from ipaddress import ip_address
 import json
@@ -19,7 +20,9 @@ from .state import StateError
 
 Node = Annotated[str, Field(pattern=r'^spm1-[a-f0-9]{64}$')]
 CACHE_SECONDS = 15
-RECHECK_DELAYS = (.8, 1.6, 2.4)
+RECHECK_DELAYS = (.8, 1.6, 2.4, 2.4)
+SURVEY_TIMEOUT = 8
+REHEARSAL_BUDGET = 22  # plus initial survey, within the wizard's 35s deadline
 SURVEY = 'voter-health-v1'
 
 
@@ -114,6 +117,9 @@ def local_report(service, db, direct, relay, split_admin=None):
                      if u['id'] == split_admin and u['role'] == 'node_admin']
             result['can_vote'] = bool(users and (users[0].get('device_key')
                                                  or grove_founding.credentials_for(service.state, db, users)))
+        manager = service.remote.manager
+        if result['rehearsal'] and hasattr(manager, 'dial_targets'):
+            result['dial'] = grove_split_links.dial_status(manager, active)
         return {**result, 'status': 'ready', 'public': ip_address(address).is_global}
     except (OSError, ValueError, TypeError, KeyError, StateError, PeerError):
         return {**result, 'status': 'mesh'}
@@ -139,10 +145,16 @@ def checked_report(reply, node, catalog):
             or type(data.get('relay')) is not bool or type(data.get('public')) is not bool):
         return {'status': 'unknown'}
     can_vote = data.get('can_vote') if catalog.get('split_admin') else True
-    return {'status': 'ready', 'public': data['public'], 'relay': data['relay'],
-            'rehearsal': data.get('rehearsal') is True,
-            'can_vote': can_vote if type(can_vote) is bool else None,
-            'direct': sorted((set(direct) & catalog['nodes'].keys()) - {node})}
+    result = {'status': 'ready', 'public': data['public'], 'relay': data['relay'],
+              'rehearsal': data.get('rehearsal') is True,
+              'can_vote': can_vote if type(can_vote) is bool else None,
+              'direct': sorted((set(direct) & catalog['nodes'].keys()) - {node})}
+    dial = data.get('dial')
+    if (result['rehearsal'] and isinstance(dial, dict) and len(dial) <= 64
+            and all(n != node and n in catalog['nodes'] and isinstance(code, str)
+                    and code in grove_split_links.DIAL_STATES for n, code in dial.items())):
+        result['dial'] = dial
+    return result
 
 
 def links(reports):
@@ -373,6 +385,7 @@ class Planner:
         self.lock = asyncio.Lock()
         self.cached = None
         self.rehearsed = None
+        self.attempts = Counter()
 
     async def collect(self, catalog):
         remote = self.service.remote
@@ -399,7 +412,7 @@ class Planner:
                     pass
 
         try:
-            async with asyncio.timeout(8):
+            async with asyncio.timeout(SURVEY_TIMEOUT):
                 await asyncio.gather(*(read(node) for node in reports))
         except TimeoutError:
             pass
@@ -424,27 +437,64 @@ class Planner:
         retain = identity is not None or self.rehearsed == (key, moving)
         if result['passed'] and not retain:
             return result
-        requests = grove_split_links.targets(moving, reports, links(reports), result, retain=retain)
-        if not requests:
-            return result
-        unsupported = [n for n in requests if not reports[n].get('rehearsal')]
-        for node in unsupported:
-            del requests[node]  # Never send an unknown administrative method to an old peer.
-        accepted = await grove_split_links.schedule(self.service, catalog, moving, requests, admin, identity)
-        if accepted:
-            self.rehearsed = (key, moving)
-        if accepted and not result['passed']:
-            # A scheduling acknowledgement is never proof of connectivity. Re-read
-            # both ends, including the rest of the Grove, before recomputing votes.
-            started = time.monotonic()
-            for delay in RECHECK_DELAYS:
+        if self.rehearsed != (key, moving):
+            self.attempts.clear()
+        accepted, unconfirmed, unsupported = set(), set(), set()
+
+        def candidates():
+            requests = grove_split_links.targets(moving, reports, links(reports), result,
+                                                 retain=retain, attempts=self.attempts)
+            for node in list(requests):
+                if not reports[node].get('rehearsal'):
+                    unsupported.add(node)
+                    del requests[node]
+            return requests
+
+        def untried(requests):
+            return any((node, other) not in self.attempts for node, (dial, _) in requests.items()
+                       if node not in unconfirmed for other in dial)
+
+        async def reserve(requests):
+            confirmed = await grove_split_links.schedule(self.service, catalog, moving, requests, admin, identity)
+            unconfirmed.update(requests.keys() - confirmed)
+            unconfirmed.difference_update(confirmed)
+            accepted.update(confirmed)
+            if confirmed:
+                self.rehearsed = (key, moving)
+                self.attempts.update((node, other) for node in confirmed for other in requests[node][0])
+
+        # Bound the entire rehearsal, including further surveys, within the
+        # browser's request deadline. A later refresh continues this partition.
+        deadline = time.monotonic() + REHEARSAL_BUDGET
+        requests = candidates()
+        await reserve(requests)
+        probing = any(requests[n][0] for n in accepted)
+        more = False
+        if probing and not result['passed']:
+            for index, delay in enumerate(RECHECK_DELAYS):
+                if index and time.monotonic() + delay + SURVEY_TIMEOUT > deadline:
+                    break
                 await asyncio.sleep(delay)
                 reports = await self.resurvey(catalog, admin, key)
                 result = await asyncio.to_thread(plan, catalog, reports, request)
-                if result['passed'] or time.monotonic() - started >= 6:
+                if (result['passed'] or result['issues']
+                        or any(row['status'] != 'ready' for row in reports.values())):
+                    more = False
                     break
-        result['rehearsal'] = {'scheduled': len(accepted), 'unconfirmed': sorted(requests.keys() - accepted),
-                               'unsupported': sorted(unsupported)}
+                requests = candidates()
+                more = untried(requests)
+                # Try another batch in this preview when time permits. Keep
+                # established links reserved and always survey again afterwards.
+                if (more and index == 1 and index + 1 < len(RECHECK_DELAYS)
+                        and time.monotonic() + grove_split_links.SCHEDULE_TIMEOUT
+                        + RECHECK_DELAYS[index+1] + SURVEY_TIMEOUT < deadline):
+                    await reserve(requests)
+        info = {'scheduled': len(accepted), 'unconfirmed': sorted(unconfirmed), 'unsupported': sorted(unsupported)}
+        if not result['passed']:
+            info['more'] = more
+            info['probing'] = probing
+            info['problems'] = grove_split_links.diagnostics(moving, reports, result, self.attempts)
+        result['rehearsal'] = info
         return result
 
     async def preview(self, request, admin=None, *, identity=None):
