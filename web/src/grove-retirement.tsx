@@ -12,7 +12,7 @@ type Plan = { name: string; target: string; review: string; passed: boolean; row
 }[] }
 type Status = { phase: string; id?: string; target?: string; remaining?: number; missing?: string[] }
 const outcome: Record<string, string> = {
-  done: '退役完成，业务文件保留在原节点。', cancelled: '计划已撤销。', expired: '等待超时，计划已失效。',
+  done: '退役已提交。各节点退出后在本机卸载，清理结果见原状态目录的 retirement-history.sqlite3。', cancelled: '计划已撤销。', expired: '等待超时，计划已失效。',
   aborted: '最终核对未通过，已中止计划。', unconfirmed: '部分结果尚未核实，请先检查对应机器。'
 }
 
@@ -37,7 +37,7 @@ export function GroveRetirement() {
     if (busy) return
     const form = event?.currentTarget
     const body = cancel ? { id: job?.id } : form ? {
-      target, review: plan?.review, ...Object.fromEntries(new FormData(form))
+      target, review: plan?.review, cleanup: 'uninstall-panel-v1', ...Object.fromEntries(new FormData(form))
     } : { target }
     form?.reset()
     pending(true); warn('')
@@ -80,7 +80,7 @@ export function GroveRetirement() {
           </select></label>
           <button type="button" className="btn btn-secondary" disabled={busy || !target || !!poll.error}
             onClick={() => void send()}>{busy ? '正在核对…' : '检查影响范围'}</button></div>
-        {target && <p className="muted">将停止{target === 'all' ? '所有成员的' : '所选节点的'}面板并封存管理数据。保留安装文件、业务程序、容器、数据卷、配置、审计和备份。{target !== 'all' && '如需退役本机，请从其他成员面板发起。'}</p>}
+        {target && <p className="muted">将卸载{target === 'all' ? '所有成员的' : '所选节点的'}原生面板，清除账号、会话、节点密钥和缓存。保留业务代码、配置、容器、数据卷、备份和审计记录。无法确认归属的文件会保留。{target !== 'all' && '如需退役本机，请从其他成员面板发起。'}</p>}
         {plan && <><div className="retire-list">{plan.rows.map(row => <div key={row.node}>
           <strong>{name(row.node)} {row.voting && <Badge>投票</Badge>}</strong>
           <span>{row.selected ? '退役' : '保留'} · {row.services === null ? '未核实' : row.services + ' 项服务'}</span>

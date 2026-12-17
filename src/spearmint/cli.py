@@ -81,7 +81,7 @@ class PanelServer(uvicorn.Server):
         super().run(sockets=sockets)
         if self.config.app.state.retirement.closed.is_set():
             from .retirement_host import deactivate
-            deactivate(self.config.app.state.store)
+            deactivate(self.config.app.state.store, self.config.app.state.installed_package)
 
 
 class DesktopSetupServer(PanelServer):

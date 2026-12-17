@@ -36,7 +36,7 @@ class RetirementTest(unittest.TestCase):
     def review(self, target='all'):
         view, _ = asyncio.run(self.r.preview(target, self.identity))
         self.assertTrue(view['passed'], view)
-        return dict(target=target, review=view['review'], confirmation=view['name'],
+        return dict(target=target, review=view['review'], confirmation=view['name'], cleanup=lifecycle.UNINSTALL,
                     password=self.f.password, code=TOTP(self.f.secret).now())
 
     def begin(self, target='all'):
@@ -94,7 +94,7 @@ class RetirementTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 report = response.json()
                 self.assertTrue(report['passed'], report)
-                body = dict(target='all', confirmation=report['name'], review=report['review'],
+                body = dict(target='all', confirmation=report['name'], review=report['review'], cleanup=lifecycle.UNINSTALL,
                             password=fixture.password, code=mfa.now())
                 response = await client.post(url + '/begin', headers=headers, json=body)
                 self.assertEqual(response.status_code, 200, response.text)

@@ -155,6 +155,15 @@ sudo ./spearmint host-services enable --user "$(id -un)"
 
 默认状态目录为 Linux `~/.local/state/spearmint/`、Windows `%LOCALAPPDATA%\spearmint\`。用 `SPEARMINT_STATE_DIR` 指定独立绝对路径。以面板运行账号停止面板后执行 `spearmint backup <备份目录>`，使用 `spearmint verify-backup <备份目录>` 校验；恢复时保持面板停止并执行 `spearmint restore <备份目录>`。Windows 将命令名换成 `spearmint.exe`。
 
+## 节点退役与 Grove 凋萎
+
+在「平台维护」检查影响范围。单节点退役从其他成员发起，先移交投票资格。凋萎会退役整个 Grove。所有成员都需在线并支持相同的卸载范围。先把依赖面板的程序交给系统托管，在原机核实能独立运行。交接失败会保留服务登记。
+
+核对目标、输入 Grove 全名、管理员密码和动态验证码后，投票多数通过才进入 60 秒倒计时。期间任一管理员可以撤销。收到提交回执后，各节点独立退出和清理。提交回执无法证明安装文件已经移除。
+
+- 原状态目录下的 `retirement-history.sqlite3` 保留审计、操作回执、服务配置和退役凭证。系统逐行核对归档后才清除活动数据库、节点密钥和面板缓存。业务代码、配置、数据卷、备份和历史版本留在原地。归档与备份可能包含敏感配置，请继续限制访问。重新安装请使用新状态目录。
+- 在归档的 `retirement` 表查看 `panel` 和 `installation`。只移除能核实归属的当前原生版本。Windows 在面板退出后完成文件清理，`waiting-for-exit` 后的文件名对应安装根目录 `releases` 下的结果记录。若系统拒绝运行卸载脚本、没有最终记录或结果为 `incomplete`，请在该机核对残留。源码目录始终保留。
+
 ## 从源码运行
 
 需要 Python 3.12，以及 `web/.node-version` 指定的 Node.js。先在仓库根目录创建 `.venv`，再安装依赖和构建前端。

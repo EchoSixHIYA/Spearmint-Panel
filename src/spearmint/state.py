@@ -703,6 +703,7 @@ class State:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.database = directory / "state.sqlite3"
+        self.retirement_history = directory / "retirement-history.sqlite3"
         self.key_path = directory / "node.key"
 
     def prepare_directory(self) -> None:
@@ -783,6 +784,8 @@ class State:
     def initialize(self, password_hash: Callable[[], str]) -> str:
         self.prepare_directory()
         with self.lock("maintenance.lock"):
+            if os.path.lexists(self.retirement_history):
+                raise StateError("This panel was retired. Use a new state directory.")
             database_exists = os.path.lexists(self.database)
             if not os.path.lexists(self.key_path):
                 if database_exists:

@@ -397,10 +397,10 @@ def grove_model(model, data):
 
 def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, native_loopback_setup: bool = False) -> FastAPI:
     store = State(config.state_dir)
-    node_id, schema = store.verify_schema()
     from .grove_retirement import retired
     if retired(store):
         raise StateError('本节点已退役，原面板已封存。')
+    node_id, schema = store.verify_schema()
     seeds = SeedDeployments(store, config.seed_targets)
     seeds.recover_confirmed_starts()
     build, packaged_web, package_digest = running_build()
@@ -519,6 +519,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.store = store
+    app.state.installed_package = (build.get('commit'), package_digest)
     app.state.retirement = voter_service.retirement
     app.state.config = config
     app.add_middleware(RequestBodyLimit)

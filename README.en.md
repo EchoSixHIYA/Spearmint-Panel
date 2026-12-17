@@ -155,6 +155,15 @@ To publish a group update, run `python -m scripts.sign_update <archive-directory
 
 The default state directory is `~/.local/state/spearmint/` on Linux and `%LOCALAPPDATA%\spearmint\` on Windows. Set `SPEARMINT_STATE_DIR` to use a different absolute path. Stop the panel and run `spearmint backup <backup-directory>` as its service account, then verify it with `spearmint verify-backup <backup-directory>`. To restore, keep the panel stopped and run `spearmint restore <backup-directory>`. Use `spearmint.exe` on Windows.
 
+## Retiring a node or closing a Grove
+
+Review the scope in Platform Maintenance. To retire one node, transfer its vote first and start from another member. Closing the Grove retires every member. All members must be online and agree on the removal policy. Hand panel-dependent programs over to the host and verify independent operation. A failed handoff keeps the registration.
+
+Check the targets and enter the exact Grove name, administrator password and one-time code. A voting majority must approve before the 60-second countdown. Any administrator can cancel during that time. Each member shuts down and cleans up locally after committing. A commit receipt alone cannot confirm file removal.
+
+- The original state directory retains `retirement-history.sqlite3` with audits, operations, receipts and service settings. Each node verifies the archived rows before removing its active database, node keys and panel caches. Application code, configuration, volumes, backups and earlier releases remain in place. Restrict access to archives and backups because they may contain sensitive settings. Use a fresh state directory for a new installation.
+- Check `panel` and `installation` in the archive's `retirement` table. Only the verified current native release is eligible for removal. On Windows the helper finishes after the panel exits. Look for the filename following `waiting-for-exit` under the installation's `releases` directory. If the OS rejects the helper, the result is missing or it reads `incomplete`, inspect the installation locally. Source checkouts are always retained.
+
 ## Run from source
 
 You need Python 3.12 and the Node.js version in `web/.node-version`. Create `.venv` at the repository root, install dependencies, and build the frontend.

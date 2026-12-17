@@ -113,12 +113,18 @@ class WorkloadTest(unittest.TestCase):
         task = SimpleNamespace(State=4, Enabled=True, Definition=SimpleNamespace(Actions=actions))
         com = MagicMock()
         with (patch.dict('sys.modules', {'win32com': com, 'win32com.client': com.client}),
-              patch('spearmint.windows_seed.existing_task', side_effect=[task, None, task, None])):
+              patch('spearmint.windows_seed.existing_task', side_effect=[task, None] * 3)):
+            folder = com.client.Dispatch.return_value.GetFolder.return_value
             self.assertFalse(retirement_host.disable_windows(state, binary))
             self.assertTrue(task.Enabled)
             action.Arguments = action.Arguments.replace('"other"', quote_task_argument(str(state.directory)))
+            folder.GetTasks.return_value = [SimpleNamespace(Name='Shared', Definition=task.Definition)]
+            self.assertFalse(retirement_host.disable_windows(state, binary))
+            self.assertTrue(task.Enabled)
+            folder.GetTasks.return_value = []
             self.assertTrue(retirement_host.disable_windows(state, binary))
             self.assertFalse(task.Enabled)
+            folder.DeleteTask.assert_called_once_with('Spearmint', 0)
 
     def test_collision_does_not_remove_an_existing_file(self):
         suffix = '.xml' if host.WINDOWS else '.service'

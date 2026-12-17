@@ -24,9 +24,12 @@ COOLING = 60
 WINDOW = 45
 FROZEN = 'retired'
 ALL = 'all'
+UNINSTALL = 'uninstall-panel-v1'
 
 
 def retired(state):
+    if state.retirement_history.exists():
+        return True
     if not state.database.exists():
         return False
     with state.connect(read_only=True) as db:
@@ -50,7 +53,7 @@ def scope(state, db, target, source, actor):
         check(target not in roster, '请先移交目标的投票资格，再单独退役。')
         check(db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?', (target,)).fetchone(),
               '该成员属于创始目录，须先调整成员目录，无法直接移除。')
-    return dict(realm=realm['id'], name=realm['name'], source=source, actor=actor, target=target,
+    return dict(realm=realm['id'], name=realm['name'], source=source, actor=actor, target=target, cleanup=UNINSTALL,
                 members=sorted(origins), voters=roster, configuration=voters.current_id(current),
                 checkpoint=voters.digest(voters.checkpoint(state, db)))
 
@@ -66,6 +69,11 @@ def inventory(state, db, selected):
             and db.execute("SELECT 1 FROM grove_service_group_run WHERE json_extract(job,'$.status')='running'").fetchone()):
         blockers.append('有正在执行的服务组任务')
     if selected:
+        from .retirement_cleanup import panel_files
+        try:
+            panel_files(state)
+        except (OSError, StateError):
+            blockers.append('面板目录包含链接、异常文件或已有退役归档，请先在本机核对')
         for item in services:
             if service_handoff.kind(item) != 'independent':
                 handoffs.append({'name': item.name, 'id': item.id})
@@ -228,12 +236,13 @@ class Retirement:
                 departure = grove_metadata.departure(state)
             check(grove_metadata.store_departure(db, plan['realm'], departure) == target)
         if target in (ALL, self.local):
-            # Leave business files, native tasks, audit history and backups intact.
+            # Finalization is local, after the last RPC and graceful panel shutdown.
             db.execute('UPDATE grove_realm SET frozen=?', (FROZEN,))
             db.execute('UPDATE peer SET enabled=0')
             db.execute('DELETE FROM session')
         signed = grove_transition.sign(state, RECEIPT, {'plan': digest, 'id': plan['id'],
-                                       'target': target, 'at': int(time.time())})
+                                       'target': target, 'at': int(time.time()), 'realm': plan['realm'],
+                                       'cleanup': plan['cleanup']})
         saved = voters.local_state(db)
         saved['last_retirement'] = signed
         voters.save_local_state(db, saved)
@@ -268,6 +277,7 @@ class Retirement:
                     passed=not any(r['blockers'] for r in rows)), plan
 
     async def begin(self, identity, body):
+        check(body.get('cleanup') == UNINSTALL, '请刷新页面，核对本次卸载范围。')
         check(not self.job and not (self.task and not self.task.done()), '已有退役任务。')
         report, plan = await self.preview(body['target'], identity)
         check(report['passed'] and report['review'] == body['review'], '清单已变化或有阻止项，请重新核对。')
@@ -367,7 +377,7 @@ class Retirement:
         async with self.service.lock:
             if action == 'preview':
                 return (await self.preview(body['target'], identity))[0]
-            check(action == 'begin' and set(body) == {'target', 'review', 'confirmation', 'password', 'code'}
+            check(action == 'begin' and set(body) == {'target', 'review', 'confirmation', 'password', 'code', 'cleanup'}
                   and all(isinstance(v, str) for v in body.values()))
             plan = await self.begin(identity, body)
             self.task = asyncio.create_task(self.countdown(plan, actor, identity))
