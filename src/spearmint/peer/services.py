@@ -498,8 +498,10 @@ class PeerServices:
 
     async def dispatch(self, pair: Pair, method: str, params: dict, optional: tuple[str, str] | None) -> dict:
         if self.voter_service is not None:
-            from .. import grove_voters
+            from .. import grove_voters, grove_split_links
             if method == grove_voters.METHOD:
+                if params.get('action') == grove_split_links.ACTION:
+                    return await grove_split_links.receive(self.voter_service, pair, params)
                 return await self.work(self.voter_service.handle, pair, params, rpc=True)
         if method == OBSERVE_METHOD and self.adaptive:
             link = self.manager.neighbors.get(pair.node_id)

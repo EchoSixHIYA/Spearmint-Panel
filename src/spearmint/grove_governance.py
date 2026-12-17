@@ -1,4 +1,4 @@
-"""Read-only voter inventory and split simulation. No signatures or configuration writes."""
+"""Read-only inventory and split planning with temporary authenticated Mesh links."""
 import asyncio
 from functools import cache
 from ipaddress import ip_address
@@ -10,7 +10,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import grove, grove_accounts, grove_availability, grove_continuity, grove_membership
-from . import grove_voters as voters, mesh_enrollment
+from . import grove_voters as voters, mesh_enrollment, grove_split_links
 from .peer.credentials import certificate, validate_mesh_leaf
 from .peer.protocol import PeerError
 from .peer.routing import HOPS
@@ -19,6 +19,7 @@ from .state import StateError
 
 Node = Annotated[str, Field(pattern=r'^spm1-[a-f0-9]{64}$')]
 CACHE_SECONDS = 15
+RECHECK_DELAYS = (.8, 1.6, 2.4)
 SURVEY = 'voter-health-v1'
 
 
@@ -81,6 +82,7 @@ def local_report(service, db, direct, relay, split_admin=None):
     anchor = current[1]
     active = {row[0]: row[1] for row in db.execute('SELECT node_id,origin FROM grove_member WHERE enabled=1')}
     result = {'node': local, 'configuration': voters.current_id(anchor),
+              'rehearsal': getattr(service.remote.manager, 'scheduler', None) is not None,
               'direct': sorted(set(direct) & active.keys()), 'relay': relay,
               'checkpoint': voters.digest(voters.checkpoint(service.state, db))}
     if local not in active or not grove_availability.status(db)['identity_changes']:
@@ -138,6 +140,7 @@ def checked_report(reply, node, catalog):
         return {'status': 'unknown'}
     can_vote = data.get('can_vote') if catalog.get('split_admin') else True
     return {'status': 'ready', 'public': data['public'], 'relay': data['relay'],
+            'rehearsal': data.get('rehearsal') is True,
             'can_vote': can_vote if type(can_vote) is bool else None,
             'direct': sorted((set(direct) & catalog['nodes'].keys()) - {node})}
 
@@ -369,6 +372,7 @@ class Planner:
         self.service = service
         self.lock = asyncio.Lock()
         self.cached = None
+        self.rehearsed = None
 
     async def collect(self, catalog):
         remote = self.service.remote
@@ -401,7 +405,49 @@ class Planner:
             pass
         return reports
 
-    async def preview(self, request, admin=None):
+    async def resurvey(self, catalog, admin, key):
+        reports = await self.collect(catalog)
+        if catalog != await self.service.remote.work(inventory, self.service.state, admin):
+            self.cached = None
+            raise PeerError('CONFLICT', '成员、投票名单或服务组已变更，请重新预检。')
+        self.cached = (key, time.monotonic(), reports, int(time.time()))
+        return reports
+
+    async def rehearse(self, catalog, request, admin, identity, key, result):
+        reports = self.cached[2]
+        moving = set(request.moving)
+        if (not moving or moving >= catalog['nodes'].keys() or result['issues']
+                or any(row['status'] != 'ready' for row in reports.values())):
+            return result
+        # Renew only while a matching wizard stays open. At final confirmation
+        # protect established links even if another panel ran the first preview.
+        retain = identity is not None or self.rehearsed == (key, moving)
+        if result['passed'] and not retain:
+            return result
+        requests = grove_split_links.targets(moving, reports, links(reports), result, retain=retain)
+        if not requests:
+            return result
+        unsupported = [n for n in requests if not reports[n].get('rehearsal')]
+        for node in unsupported:
+            del requests[node]  # Never send an unknown administrative method to an old peer.
+        accepted = await grove_split_links.schedule(self.service, catalog, moving, requests, admin, identity)
+        if accepted:
+            self.rehearsed = (key, moving)
+        if accepted and not result['passed']:
+            # A scheduling acknowledgement is never proof of connectivity. Re-read
+            # both ends, including the rest of the Grove, before recomputing votes.
+            started = time.monotonic()
+            for delay in RECHECK_DELAYS:
+                await asyncio.sleep(delay)
+                reports = await self.resurvey(catalog, admin, key)
+                result = await asyncio.to_thread(plan, catalog, reports, request)
+                if result['passed'] or time.monotonic() - started >= 6:
+                    break
+        result['rehearsal'] = {'scheduled': len(accepted), 'unconfirmed': sorted(requests.keys() - accepted),
+                               'unsupported': sorted(unsupported)}
+        return result
+
+    async def preview(self, request, admin=None, *, identity=None):
         # Coalesce overlapping refreshes, but always recheck an existing
         # snapshot, even when the Windows clock hasn't advanced yet.
         previous = self.cached
@@ -411,12 +457,11 @@ class Planner:
             key = (catalog['configuration'], catalog['checkpoint'], catalog['nodes'], catalog['pending'],
                    catalog['current'], catalog['split_admin'])
             now = time.monotonic()
-            if (not self.cached or self.cached[0] != key or now - self.cached[1] >= CACHE_SECONDS
+            if (identity is not None or not self.cached or self.cached[0] != key or now - self.cached[1] >= CACHE_SECONDS
                     or request.refresh and self.cached is previous):
-                reports = await self.collect(catalog)
-                check = await remote.work(inventory, self.service.state, admin)
-                if catalog != check:
-                    raise PeerError('CONFLICT', '成员、投票名单或服务组已变更，请重新预检。')
-                self.cached = (key, time.monotonic(), reports, int(time.time()))
+                await self.resurvey(catalog, admin, key)
             result = await asyncio.to_thread(plan, catalog, self.cached[2], request)
+            if (request.split and
+                    (identity is not None or (admin is not None and not isinstance(admin, str)))):
+                result = await self.rehearse(catalog, request, admin, identity, key, result)
             return {**result, 'checked_at': self.cached[3]}

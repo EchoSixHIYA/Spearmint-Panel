@@ -10,7 +10,7 @@ import zlib
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
-from . import grove_transition, grove_retirement
+from . import grove_transition, grove_retirement, grove_split_links
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
@@ -71,7 +71,7 @@ class VoterService:
                         require_member(db, self.remote.local_id, pair, transport=True)
                     manager = self.remote.manager
                     direct = [node for node, link in manager.neighbors.copy().items()
-                              if not link.session.closed and link.pair.enabled and not link.pair.legacy]
+                              if link.pair.enabled and not link.pair.legacy and link.session.heartbeat_current()]
                     return {'survey': grove_governance.local_report(self, db, direct, manager.relay_enabled,
                                                                   params['known'].get('split_admin'))}
                 current = grove_continuity.read_anchor(db)
@@ -91,6 +91,8 @@ class VoterService:
 
     async def rpc(self, node, params):
         if node == self.remote.local_id:
+            if params.get('action') == grove_split_links.ACTION:
+                return await grove_split_links.receive(self, None, params)
             return await self.remote.work(self.handle, None, params)
         return await self.remote.call(node, voters.METHOD, params, diagnostic=True)
 
@@ -290,6 +292,8 @@ class VoterService:
             self.wake.clear()
             try:
                 pending = await self.remote.work(grove_transition.tick, self.state)
+                if pending:
+                    grove_split_links.protect_cutover(self.remote.manager, pending)
                 if pending and pending['source'] == self.remote.local_id:
                     await self.gather(set(pending.get('local_nodes', pending['nodes'])) - {pending['source']}, {
                         'action': 'transition', 'phase': 'commit', 'proof': pending['decision']})

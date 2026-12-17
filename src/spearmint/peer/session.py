@@ -100,6 +100,10 @@ class Session:
         self.latency = Latency()
         self.closed = False
 
+    def heartbeat_current(self) -> bool:
+        """Only a returned ping on this session proves recent bidirectional traffic."""
+        return not self.closed and bool(self.heartbeat_samples) and self.loop.time() - self.last_pong <= 2 * HEARTBEAT
+
     def link_metrics(self) -> dict:
         missed = sum(self.heartbeat_samples)
         elapsed_now = time.perf_counter()

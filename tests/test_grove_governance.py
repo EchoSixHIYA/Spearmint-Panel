@@ -210,7 +210,8 @@ def connected_fixture(root):
     fixture = VoterFixture(root, new_count=3)
     for node, service in fixture.services.items():
         service.remote.manager = SimpleNamespace(relay_enabled=True, neighbors={
-            other: SimpleNamespace(session=SimpleNamespace(closed=False), pair=SimpleNamespace(enabled=True, legacy=False))
+            other: SimpleNamespace(session=SimpleNamespace(closed=False, heartbeat_current=lambda: True),
+                                   pair=SimpleNamespace(enabled=True, legacy=False))
             for other in fixture.services if other != node})
         service.remote.connection_for = lambda target: target if target in fixture.reachable else None
     return fixture

@@ -199,7 +199,7 @@ async def coordinate(service, request, identity):
                                  compact=request.compact, refresh=True)
     with state.connect(read_only=True) as db:
         actor_id = voters.authorize(state, db, identity, None)[1]
-    result = await service.planner.preview(preview, actor_id)
+    result = await service.planner.preview(preview, actor_id, identity=identity)
     check(result['configuration'] == request.configuration and result['passed'] and not result['remaining']['unready'],
           '分裂需要全部成员升级并在线，两侧均须通过预检。')
     check(request.review is None or result['review'] == request.review, '节点分配、投票名单或风险已变化，请重新核对方案。')

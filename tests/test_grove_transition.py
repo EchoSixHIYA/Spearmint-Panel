@@ -17,15 +17,20 @@ from spearmint import (grove_continuity, grove_governance, grove_login, grove_tr
 from spearmint.peer.protocol import PeerError
 
 
+def split_fixture(root):
+    fixture = connected_fixture(root)
+    for state in fixture.all_states:
+        with state.connect(write=True) as db:
+            db.execute('INSERT INTO grove_member_departure VALUES (?,?)', (fixture.owner.identity()[0], '{}'))
+            db.execute('UPDATE grove_member SET enabled=0 WHERE node_id=?', (fixture.owner.identity()[0],))
+    return fixture
+
+
 class TransitionTest(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.f = f = connected_fixture(Path(self.temp.name))
-        for state in f.all_states:
-            with state.connect(write=True) as db:
-                db.execute('INSERT INTO grove_member_departure VALUES (?,?)', (f.owner.identity()[0], '{}'))
-                db.execute('UPDATE grove_member SET enabled=0 WHERE node_id=?', (f.owner.identity()[0],))
+        self.f = f = split_fixture(Path(self.temp.name))
         self.request = transition.Split(configuration=grove_governance.inventory(f.states[0])['configuration'],
             name='Orchard', moving=[f.states[0].identity()[0]], selected=f.voters, compact=True, confirm=True)
 
