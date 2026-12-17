@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
@@ -18,7 +19,6 @@ class WorkloadTest(unittest.TestCase):
             setattr(self, name, self.enterContext(patch.object(host, name)))
         self.enterContext(patch('spearmint.service_removal.process_driver', return_value=test_workspace.Driver()))
         self.enterContext(patch.object(host, 'time'))
-        self.enterContext(patch.dict(host.os.environ, USERDOMAIN='LAB', USERNAME='dev'))
 
     def check_registered(self, expected):
         with self.f.state.connect() as db:
@@ -31,6 +31,8 @@ class WorkloadTest(unittest.TestCase):
         self.check_registered(False)
         self.assertEqual(self.running.call_count, 2)
         self.assertTrue(self.register.call_args.args[1].is_file())
+        settings = self.register.call_args.args[1].with_suffix('.json')
+        self.assertEqual(json.loads(settings.read_bytes())['spec'], self.f.service.spec)
         self.rollback.assert_not_called()
 
     def test_existing_task_or_stale_version_is_left_alone(self):
@@ -48,6 +50,7 @@ class WorkloadTest(unittest.TestCase):
         with self.assertRaises(PeerError):
             self.f.workspace.request(self.f.actor, 'handoff', self.body)
         self.rollback.assert_called_once()
+        self.assertFalse(self.register.call_args.args[1].with_suffix('.json').exists())
         self.check_registered(True)
 
     def test_authority_lost_during_start_rolls_back(self):
