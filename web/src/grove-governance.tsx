@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { api, ApiError } from './api'
 import { useConsole } from './console-data'
 import { VoterDialog } from './grove-voters'
@@ -9,8 +9,13 @@ import './grove-governance.css'
 
 export function Governance({ split }: { split: boolean }) {
   const { session, listedNodes, onUnauthorized } = useConsole()
-  const [draft, choose] = useState<Choice>()
-  const choice = split ? draft : undefined
+  const [applied, setApplied] = useState<Choice>()
+  const [voterDraft, setVoterDraft] = useState<string[]>()
+  const choice = split ? applied : undefined
+  function choose(next?: Choice) {
+    setVoterDraft(undefined)
+    setApplied(next)
+  }
   const [sample, setSample] = useState<{ data: Summary | Simulation; choice?: Choice }>()
   const [refresh, retry] = useState(0)
   const [error, setError] = useState('')
@@ -23,16 +28,22 @@ export function Governance({ split }: { split: boolean }) {
   const byId = new Map(listedNodes.map(n => [n.id, n]))
   const label = (id: string) => byId.get(id)?.name || shortId(id)
   const manual = useRef(false)
+  const editingRoster = useEffectEvent(() => split && voterDraft !== undefined)
   useEffect(() => { if (!split) choose(undefined) }, [split])
   useEffect(() => {
     const controller = new AbortController()
-    setBusy(true)
     let poll: ReturnType<typeof setTimeout> | undefined
     function refreshVisible() {
-      if (document.hidden) poll = setTimeout(refreshVisible, 30000)
+      if (document.hidden || editingRoster()) poll = setTimeout(refreshVisible, 30000)
       else retry(n => n + 1)
     }
+    if (editingRoster()) {
+      poll = setTimeout(refreshVisible, 30000)
+      return () => clearTimeout(poll)
+    }
+    setBusy(true)
     const timer = setTimeout(async () => {
+      let nextCheck = 30000
       const force = manual.current
       manual.current = false
       try {
@@ -42,6 +53,7 @@ export function Governance({ split }: { split: boolean }) {
           body: JSON.stringify({ split: !!choice, ...choice, compact: !!choice, refresh: force || !!choice }),
         })
         if (controller.signal.aborted) return
+        if ('rehearsal' in result && result.rehearsal?.more) nextCheck = 2500
         setSample({ data: result, choice }); setError('')
       } catch (failure) {
         if (controller.signal.aborted) return
@@ -50,7 +62,7 @@ export function Governance({ split }: { split: boolean }) {
       } finally {
         if (!controller.signal.aborted) {
           setBusy(false)
-          poll = setTimeout(refreshVisible, 30000)
+          poll = setTimeout(refreshVisible, nextCheck)
         }
       }
     }, 160)
@@ -68,7 +80,7 @@ export function Governance({ split }: { split: boolean }) {
     <header className="vote-title"><div><a className="back-link" href="#/nodes"><Icon name="arrow-left" size={15} />返回节点</a>
       <h1 id="page-title" tabIndex={-1}>投票与分裂</h1></div>
       <div className="vote-actions">{data && <small>{new Date(data.checked_at*1000).toLocaleTimeString()} 核对</small>}
-        <button className="btn btn-secondary btn-small" onClick={refreshNow} disabled={busy}>
+        <button className="btn btn-secondary btn-small" onClick={refreshNow} disabled={busy || !!voterDraft}>
           <Icon name="refresh" size={14} />{busy ? '核对中' : '重新核对'}</button></div>
     </header>
     <nav className="vote-switch" aria-label="投票管理">
@@ -79,7 +91,7 @@ export function Governance({ split }: { split: boolean }) {
     {!data && busy && <Loading label="正在核对各成员的投票状态…" />}
     {data && <>
       {split ? <SplitWizard members={data.members} label={label} choice={choice} choose={choose}
-        plan={simulation} stale={recalculating || !!error} busy={busy} /> : <>
+        voterDraft={voterDraft} editVoters={setVoterDraft} plan={simulation} stale={recalculating || !!error} busy={busy} /> : <>
       <div className="vote-current">
         <div><small>当前投票节点</small><strong>{roster.size} 台</strong></div>
         <div><small>已核实就绪</small><strong>{data.ready} 台</strong></div>

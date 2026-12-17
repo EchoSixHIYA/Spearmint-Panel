@@ -11,10 +11,12 @@ type Side = { members: number; voters: string[]; votes: number; required: number
   unknown: string[]; limited: boolean; disconnected: string[] }
 export type Summary = { configuration: string; checked_at: number; roster: string[]; required: number; ready: number
   admins: number; current: boolean; pending: boolean; members: Member[]; min_voters: number; max_voters: number }
+type LinkProblem = { node: string; source?: string; target?: string; reason: string }
 export type Simulation = Summary & { moving: Side; remaining: Side; groups: string[]; issues: string[]; passed: boolean
   alternatives: string[]; review: string
-  rehearsal?: { scheduled: number; unconfirmed: string[]; unsupported: string[] } }
+  rehearsal?: { scheduled: number; unconfirmed: string[]; unsupported: string[]; more?: boolean; probing?: boolean; problems?: LinkProblem[] } }
 export type Choice = { moving: string[]; selected?: string[] }
+type RosterEditor = { voterDraft?: string[]; editVoters: (ids?: string[]) => void }
 type Label = (id: string) => string
 type Transition = { id?: string; phase: 'preparing' | 'committing' | 'done' | 'expired' | 'idle'; name?: string }
 export const state: Record<string, string> = { ready: '已就绪', upgrade: '待升级核实', mesh: '检查 Mesh 配置',
@@ -25,6 +27,9 @@ const sides = ['remaining', 'moving'] as const
 const title = { remaining: '原 Grove', moving: '新 Grove' }
 const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(n => n !== id) : [...ids, id]
 const voters = (plan: Simulation) => [...plan.remaining.voters, ...plan.moving.voters]
+function countVoters(ids: string[], choice: Choice, key: typeof sides[number]) {
+  return ids.filter(id => choice.moving.includes(id) === (key === 'moving')).length
+}
 
 function Allocation({ members, label, moving, change }: {
   members: Member[]; label: Label; moving: string[]; change: (moving: string[]) => void
@@ -92,6 +97,16 @@ function Allocation({ members, label, moving, change }: {
   </>
 }
 
+const linkReasons: Record<string, string> = {
+  tls_timeout: 'TLS 握手超时', timeout: '连接超时', refused: '连接被拒绝',
+  capacity: '连接名额暂满', failed: '直连未成功',
+}
+
+function linkProblem(problem: LinkProblem, label: Label) {
+  if (!problem.source || !problem.target) return label(problem.node)+' 与组内其他节点之间没有可用的 Mesh 拨号地址。'
+  return label(problem.source)+' → '+label(problem.target)+' · 最近一次直连 · '+(linkReasons[problem.reason] ?? '未成功')
+}
+
 function outcome(side: Side, label: Label) {
   const { issues, voters, critical, unready, disconnected } = side
   if (unready.length) return '请先恢复连接或完成同步。'
@@ -101,7 +116,7 @@ function outcome(side: Side, label: Label) {
   if (issues.includes('duplicate_origin')) return '投票节点的面板地址重复，请选择不同地址的节点。'
   if (issues.includes('size')) return voters.length < side.minimum
     ? '还需 '+(side.minimum-voters.length)+' 台具有独立面板地址的投票节点。' : '投票节点过多，请减少投票人数。'
-  if (disconnected.length) return disconnected.map(label).join('、')+' 尚未确认与本组其他节点直连。分裂后无法再借另一组中转。'
+  if (disconnected.length) return disconnected.map(label).join('、')+' 尚未连通本组。分裂后不能再借另一组中转。'
   if (side.limited) return '暂未找到合适的投票组合。可在高级设置中指定名单后重新验证。'
   if (issues.includes('quorum')) return '分开后最多可联系 '+side.votes+' 票，需要 '+side.required+' 票。请加入能连接两端的节点。'
   if (issues.includes('isolated')) return side.isolated.map(label).join('、')+' 无法联系组内多数投票节点。'
@@ -110,20 +125,27 @@ function outcome(side: Side, label: Label) {
   return '任意一台节点离线后，仍能形成多数票。'
 }
 
-function Planning({ plan, choice, label, choose, disabled }: {
+function Planning({ plan, choice, label, choose, disabled, voterDraft, editVoters }: RosterEditor & {
   plan: Simulation; choice: Choice; label: Label; choose: (c: Choice) => void; disabled: boolean
 }) {
-  const proposed = choice.selected ?? voters(plan)
+  const proposed = voterDraft ?? choice.selected ?? voters(plan)
+  const checking = !plan.passed && plan.rehearsal?.more
+  const probed = plan.rehearsal?.probing ?? !!plan.rehearsal?.scheduled
+  const outdated = !plan.rehearsal && !plan.issues.length && sides.some(key => plan[key].disconnected.length)
+    && sides.every(key => !plan[key].unready.length)
+  const incomplete = outdated || checking || !!plan.rehearsal?.unsupported.length || !!plan.rehearsal?.unconfirmed.length
   return <>
-    <div className="split-tools"><div><h2>{plan.passed && !plan.remaining.unready.length
-      ? '两边都可以独立运行' : '还需要调整分裂方案'}</h2>
-      <p>{plan.rehearsal?.scheduled ? '已预演组内连接并复核双向心跳。' : '只计算各自组内的连接。'}
-        {choice.selected ? '当前使用手动名单。' : '已自动规划投票名单。'}</p></div></div>
+    <div className="split-tools"><div><h2>{voterDraft ? '上次核对结果' : plan.passed && !plan.remaining.unready.length
+      ? '两边都可以独立运行' : checking ? '正在尝试其他组内路径' : '分裂预检尚未通过'}</h2>
+      {voterDraft ? <p>正在编辑投票名单，已暂停路径核对。</p> :
+        <p>{checking ? '保留当前分组，稍后自动核对。' : probed ? '已预演组内连接并复核双向心跳。' : '只计算各自组内的连接。'}
+          {choice.selected ? '当前使用手动名单。' : '已自动规划投票名单。'}</p>}</div></div>
+    {outdated && <Notice tone="amber">当前面板未执行组内连接预演。请更新发起面板后重新核对。</Notice>}
     {!plan.passed && !!plan.rehearsal?.unsupported.length && <Notice tone="amber">
       {plan.rehearsal.unsupported.map(label).join('、')} 暂不支持自动预演。请在「平台维护」更新后重新核对。
     </Notice>}
     {!plan.passed && !!plan.rehearsal?.unconfirmed.length && <Notice tone="amber">
-      {plan.rehearsal.unconfirmed.map(label).join('、')} 未确认预演请求，稍后会自动重试。
+      {plan.rehearsal.unconfirmed.map(label).join('、')} 未确认预演请求。{!voterDraft && '稍后会自动重试。'}
     </Notice>}
     {plan.issues.filter(code => blockers[code]).map(code => <Notice key={code} tone="amber">{blockers[code]}</Notice>)}
     <div className="split-columns">{sides.map(key => {
@@ -131,13 +153,15 @@ function Planning({ plan, choice, label, choose, disabled }: {
       const blocked = !!(side.issues.length || side.unready.length)
       const fragile = !!side.critical.length
       const affected = side.unready.length ? side.unready : side.issues.includes('login') ? side.unknown : []
+      const problems = plan.rehearsal?.problems?.filter(p => side.disconnected.includes(p.node) || side.isolated.includes(p.node))
       return <section className={'split-list split-result '+key} key={key}>
         <header><Icon name={key === 'moving' ? 'sprout' : 'leaf'} size={17} /><strong>{title[key]}</strong>
           <span>{side.members} 台</span><Badge tone={blocked ? 'red' : fragile ? 'amber' : 'green'}>
-            {blocked ? '需调整' : fragile ? '存在单点风险' : '可独立运行'}</Badge></header>
+            {blocked ? checking && !voterDraft ? '核对中' : '未通过' : fragile ? '存在单点风险' : '可独立运行'}</Badge></header>
         <div className="split-diagnosis">
           <p className={blocked ? 'blocked' : fragile ? 'fragile' : ''}>
             <Icon name={blocked || fragile ? 'alert-triangle' : 'check-circle'} size={16} />{outcome(side, label)}</p>
+          {problems?.map(problem => <p key={problem.node}>{linkProblem(problem, label)}</p>)}
           {affected.length > 0 && <p>{affected.map(id => label(id)+' · '+(side.unready.length
             ? state[plan.members.find(n => n.id === id)!.status] : '待升级')).join('、')}</p>}
           <strong>{blocked ? '候选投票节点' : '投票节点'} · {side.voters.length} 台</strong>
@@ -146,26 +170,29 @@ function Planning({ plan, choice, label, choose, disabled }: {
         </div>
       </section>
     })}</div>
-    {plan.alternatives.length > 0 && <div className="split-suggestions"><strong>以下任一调整都能通过当前预检</strong>
-      {plan.alternatives.map(id => <button key={id} className="btn btn-secondary btn-small" disabled={disabled}
+    {!incomplete && plan.alternatives.length > 0 && <div className="split-suggestions"><strong>可选分组方案</strong>
+      {plan.alternatives.map(id => <button key={id} className="btn btn-secondary btn-small" disabled={disabled || !!voterDraft}
         onClick={() => choose({ moving: toggle(choice.moving, id) })}>
         将{label(id)}{choice.moving.includes(id) ? '移回原 Grove' : '移入新 Grove'}</button>)}</div>}
     {!!plan.groups.length && <p>服务组「{plan.groups.join('」「')}」会按节点归属拆分，服务留在原机器上。</p>}
     <details className="split-advanced"><summary><Icon name="sliders" size={15} />高级设置 · 调整投票名单</summary>
       <div className="vote-intro">每侧最多 {plan.max_voters} 台。不能验证管理员登录的节点仍可作为普通成员和中继。
-        <button className="text-link" disabled={disabled || !choice.selected}
+        <button className="text-link" disabled={disabled || !!voterDraft || !choice.selected}
           onClick={() => choose({ moving: choice.moving })}>恢复自动规划</button></div>
-      <div className="split-columns">{sides.map(key => <section key={key}><strong>{title[key]}</strong>
+      <div className="split-columns">{sides.map(key => {
+        const count = countVoters(proposed, choice, key)
+        return <section key={key}><strong>{title[key]} · 已选 {count} 台</strong>
+        <span className="muted">{count ? ' · 至少需要 '+(Math.floor(count/2)+1)+' 票' : ' · 至少选择 1 台'}</span>
         {plan.members.filter(n => choice.moving.includes(n.id) === (key === 'moving')).map(n =>
           <label key={n.id}><input type="checkbox" disabled={disabled || (!proposed.includes(n.id) && (!n.can_vote || n.status !== 'ready'))}
-            checked={proposed.includes(n.id)} onChange={() => choose({ ...choice, selected: toggle(proposed, n.id) })} />
+            checked={proposed.includes(n.id)} onChange={() => editVoters(toggle(proposed, n.id))} />
             {label(n.id)} {n.status !== 'ready' ? state[n.status] : n.can_vote === null ? '待升级' : !n.can_vote ? '仅普通成员' : ''}</label>)}
-      </section>)}</div>
+      </section>})}</div>
     </details>
   </>
 }
 
-export function SplitWizard({ members, label, choice, choose, plan, stale, busy }: {
+export function SplitWizard({ members, label, choice, choose, plan, stale, busy, voterDraft, editVoters }: RosterEditor & {
   members: Member[]; label: Label; choice?: Choice; choose: (c?: Choice) => void; plan?: Simulation; stale: boolean; busy: boolean
 }) {
   const { session, onUnauthorized, groveDetails } = useConsole()
@@ -184,7 +211,11 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
   const waiting = job?.phase === 'preparing' || job?.phase === 'committing'
   const locked = submitting || waiting || !!accepted
   const disabled = stale || busy || locked
-  const valid = plan?.passed && !plan.remaining.unready.length
+  const valid = !voterDraft && plan?.passed && !plan.remaining.unready.length
+  const invalidSide = voterDraft && choice && plan && sides.find(key => {
+    const count = countVoters(voterDraft, choice, key)
+    return count < 1 || count > plan.max_voters
+  })
   const mismatch = review && plan && (review !== plan.review || !valid)
   const target = name.trim()
   const sameName = target === groveDetails?.realm?.name
@@ -239,7 +270,8 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
       <section className="panel split-panel" aria-busy={busy}>
         {step === 1 && <Allocation members={members} label={label} moving={draft} change={allocate} />}
         {step === 2 && choice && (plan ? <Planning label={label} plan={plan} choice={choice} choose={propose}
-          disabled={disabled} /> : busy ? <Loading label="正在尝试组内直连并核对投票条件…" /> : <p>未取得方案，请重新核对。</p>)}
+          voterDraft={voterDraft} editVoters={editVoters} disabled={disabled} /> :
+          busy ? <Loading label="正在尝试组内直连并核对投票条件…" /> : <p>未取得方案，请重新核对。</p>)}
         {step === 3 && choice && plan && <div className="split-confirm">
           <label>新 Grove 名称<input className="input" maxLength={40} autoFocus value={name} placeholder="输入名称"
             disabled={locked} onChange={e => setName(e.target.value)} /></label>
@@ -264,7 +296,13 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
           </ul>
           {error && <p role="alert">暂时无法确认分裂任务状态，正在重试。</p>}
         </div>}
-        <footer>
+        {step === 2 && voterDraft && choice && plan ? <footer>
+          <button className="btn btn-secondary" disabled={locked} onClick={() => editVoters(undefined)}>取消调整</button>
+          <span role="status">{invalidSide ? title[invalidSide]+' 需选 1 至 '+plan.max_voters+' 台投票节点'
+            : '路径核对已暂停，调整完成后请核对名单'}</span>
+          <button className="btn btn-primary" disabled={disabled || !!invalidSide}
+            onClick={() => propose({ ...choice, selected: voterDraft })}>核对名单</button>
+        </footer> : <footer>
           {step === 1 ? <button className="text-link" disabled={!draft.length} onClick={() => allocate([])}>重置分配</button>
             : <button className="btn btn-secondary" disabled={locked} onClick={() => {
               setNotice(''); if (step === 3) setReview(undefined); else choose(undefined)
@@ -279,7 +317,7 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
           {step === 3 && <button className="btn btn-primary"
             disabled={disabled || !target || sameName || !!mismatch || !valid || !job || !!error} onClick={execute}>
             {submitting ? '正在核对全部节点…' : '确认并分裂'}</button>}
-        </footer>
+        </footer>}
       </section>
     </>}
     {job?.phase === 'done' && !accepted && <details><summary>上次已切换至 {job.name}</summary>
