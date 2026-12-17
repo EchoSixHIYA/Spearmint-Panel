@@ -17,9 +17,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import grove, grove_authorization, seed_packages, update_release as release, update_worker as worker
-from .peer.grove_endpoints import trusted_members
+from .peer.grove_endpoints import GroveMembers, mesh_transport_members, trusted_members
 from .peer import quarantine
-from .peer.grove_service_admin import admin_revision, require_member, source_grant
+from .peer.grove_service_admin import admin_revision, parse_identity, require_member, source_grant
 from .peer.outbound import account_admin
 from .peer.pairing import configured
 from .peer.policy import credentials_current, require_pair
@@ -43,6 +43,33 @@ STATUSES = TERMINAL | {'queued', 'downloading', 'waiting_package', 'waiting_grov
 
 def blocks_group_start(row: dict) -> bool:
     return row['status'] not in TERMINAL and not (row['status'] == 'queued' and row.get('reason') == 'waiting_node')
+
+
+def group_for_directory(batch: dict | None, directory: GroveMembers | None) -> dict | None:
+    """Project a saved job onto its remaining members without rewriting its receipts."""
+    if not batch or not directory:
+        return None
+    identity = batch.get('identity')
+    try:
+        revision = parse_identity(identity) if isinstance(identity, list) else grove_authorization.revision(identity)
+    except PeerError:
+        return None
+    if revision[0] != directory.realm_id:
+        return None
+    nodes = {}
+    for node, row in batch['nodes'].items():
+        if node not in directory.origins:
+            continue
+        if 'package_source_node' in row and row['package_source_node'] not in directory.origins:
+            row = {key: value for key, value in row.items() if key != 'package_source_node'}
+        nodes[node] = row
+    return {**batch, 'nodes': nodes} if nodes else None
+
+
+def group_receipt(batch: dict | None) -> dict:
+    if not batch:
+        return {'job': None}
+    return {key: batch[key] for key in ('job', 'release', 'nodes', 'expires')}
 
 
 def unreachable_group_row(row: dict, now: int) -> dict:
@@ -112,10 +139,18 @@ class UpdateCoordinator:
         self.group_version_check_at = 0.0
         self.group_version_cursor = 0
 
+    def group_directory(self, *, history: bool = False) -> GroveMembers | None:
+        with self.state.connect(read_only=True) as db:
+            db.execute('BEGIN')
+            if history:
+                # An offline member still belongs in the history. Never use
+                # this snapshot to authorize a new job or contact a peer.
+                return mesh_transport_members(db, self.local_id)
+            return trusted_members(db, self.local_id, operational=True)
+
     def members(self) -> list[str]:
-        with self.state.connect() as db:
-            trust = trusted_members(db, self.local_id, operational=True)
-            return sorted(trust.origins) if trust else []
+        directory = self.group_directory()
+        return sorted(directory.origins) if directory else []
 
     def identity(self, actor) -> list:
         with self.state.connect() as db:
@@ -323,37 +358,41 @@ class UpdateCoordinator:
 
     async def start(self, intent: StartUpdate, actor) -> dict:
         identity = await self.remote.work(source_grant, self.state, self.local_id, None, actor, 'updates')
-        members = await self.remote.work(self.members)
-        if not members:
-            raise PeerError('UNAVAILABLE', 'The Grove member directory is not current')
+        realm_id, user_id = grove_authorization.revision(identity)[:2]
         candidate = self.catalog
         if candidate is None or (candidate.tag, candidate.commit) != (intent.tag, intent.commit):
             raise PeerError('CONFLICT', 'Check for an update again before starting')
         if set(candidate.packages) != set(release.TARGETS):
             raise PeerError('UNAVAILABLE', 'Release does not contain all supported platforms')
         rolling = await self.remote.work(grove_authorization.rolling_update_proof, self.state, actor, self.local_id)
-        current = worker.read_record(self.group_path)
+        directory = await self.remote.work(self.group_directory)
+        if not directory or directory.realm_id != realm_id or not directory.origins:
+            raise PeerError('UNAVAILABLE', 'The Grove member directory is not current')
+        current = group_for_directory(worker.read_record(self.group_path), directory)
         now = int(time.time())
         if current and current['expires'] > now and any(blocks_group_start(row) for row in current['nodes'].values()):
             if current['release'] == candidate.model_dump():
-                return self.group_status()
+                return group_receipt(current)
             raise PeerError('CONFLICT', 'A Grove update is already in progress')
         job = token_hex(16)
         batch = {'job': job, 'release': candidate.model_dump(), 'identity': identity,
-                 'expires': now + JOB_TTL, 'nodes': {node: {'status': 'queued'} for node in members}}
+                 'expires': now + JOB_TTL, 'nodes': {node: {'status': 'queued'} for node in sorted(directory.origins)}}
         if rolling:
             batch['rolling_update'] = rolling
             batch['rolling_nodes'] = []
         worker.write_record(self.group_path, batch)
         self.prepare_group_archives(candidate)
-        await self.remote.work(self.audit_event, grove_authorization.revision(identity)[1], actor.address, 'started', job)
-        return self.group_status()
+        await self.remote.work(self.audit_event, user_id, actor.address, 'started', job)
+        return await asyncio.to_thread(self.group_status)
+
+    def read_group(self, *, history: bool = False) -> dict | None:
+        batch = worker.read_record(self.group_path)
+        if not batch or (not history and all(row['status'] == 'succeeded' for row in batch['nodes'].values())):
+            return None
+        return group_for_directory(batch, self.group_directory(history=history))
 
     def group_status(self) -> dict:
-        batch = worker.read_record(self.group_path)
-        if not batch:
-            return {'job': None}
-        return {key: batch[key] for key in ('job', 'release', 'nodes', 'expires')}
+        return group_receipt(self.read_group(history=True))
 
     def local_status(self, offer: Offer, source: str) -> dict | None:
         job = worker.read_record(self.local_path)
@@ -773,12 +812,12 @@ class UpdateCoordinator:
             self.node_task = asyncio.create_task(self.run_node(job))
 
     async def refresh_group_receipts(self) -> dict:
-        batch = worker.read_record(self.group_path)
+        batch = await asyncio.to_thread(self.read_group)
         if batch:
             before = dict(batch['nodes'])
             await self.reconcile_group_versions(batch, force=True)
             self.save_group_rows(batch, before)
-        return self.group_status()
+        return await asyncio.to_thread(self.group_status)
 
     def save_group_rows(self, batch: dict, before: dict) -> None:
         changes = {node: row for node, row in batch['nodes'].items() if row != before.get(node)}
@@ -852,7 +891,7 @@ class UpdateCoordinator:
                     nodes[node] = result
 
     async def tick_group(self) -> None:
-        batch = worker.read_record(self.group_path)
+        batch = await asyncio.to_thread(self.read_group)
         if not batch:
             return
         expires = batch['expires']

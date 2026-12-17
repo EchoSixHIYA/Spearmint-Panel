@@ -3,17 +3,17 @@ import { usePoll } from './api'
 import { GroveUpdatePanel } from './grove-updates'
 import { GroveRetirement } from './grove-retirement'
 import { Badge, Icon, PageHeading, Panel, shortId } from './ui'
-import { updatePresentation, updateProgress, type GroveUpdate } from './grove-update-state'
+import { updateForMembers, updatePresentation, updateProgress, type GroveUpdate } from './grove-update-state'
 
 type NodeVersion = { node_id: string; build: { version: string | null; commit?: string | null } }
 
 function TargetVersion({ id }: { id: string }) {
-  const { local, listedNodes, onUnauthorized, grove } = useConsole()
+  const { local, listedNodes, memberNodes, onUnauthorized, grove } = useConsole()
   const node = listedNodes.find(item => item.id === id)
   const isLocal = id === local.data?.node_id
   const version = usePoll<NodeVersion>(node && !isLocal ? `/grove/deployments/${id}` : null, onUnauthorized, 15_000)
   const status = usePoll<GroveUpdate>(grove.data?.realm ? '/grove/updates' : null, onUnauthorized, 4000, undefined, grove.data?.realm?.id)
-  const batch = status.data?.job ? status.data : undefined
+  const batch = updateForMembers(status.data, (memberNodes ?? []).map(item => item.id))
   const build = isLocal ? local.data?.build : version.data?.node_id === id ? version.data.build : undefined
   const value = build?.commit && build.commit === batch?.release.commit ? batch.release.tag : build?.version ? `v${build.version}` : '—'
   const result = batch?.nodes[id]

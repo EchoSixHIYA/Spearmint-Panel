@@ -21,6 +21,8 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         self.latest = self.release(2)
         self.updates = grove_updates.UpdateCoordinator.__new__(grove_updates.UpdateCoordinator)
         self.updates.local_id = 'local'
+        self.identity = ['realm', 'user', 1, 0, 0]
+        self.updates.group_directory = Mock(return_value=self.directory('local', 'peer-a', 'peer-b', 'peer-c'))
         self.updates.github_checked = grove_updates.time.monotonic()
         self.updates.github_catalog = self.previous
         self.updates.check_task = None
@@ -30,6 +32,9 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         self.updates.remote = SimpleNamespace(work=AsyncMock(return_value=['local', 'peer-a', 'peer-b']))
         self.updates.group_version_check_at = 0.0
         self.updates.group_version_cursor = 0
+
+    def directory(self, *nodes, realm='realm'):
+        return grove_updates.GroveMembers(realm, dict.fromkeys(nodes, 'https://example.org'))
 
     def release(self, sequence):
         index = {
@@ -157,12 +162,68 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {'status': 'unsupported', 'reason': 'upgrade_from_older_panel'})
         self.assertEqual([call.args[2]['action'] for call in self.updates.remote.call.await_args_list], ['offer', 'catalog'])
 
+    async def test_split_scopes_history_and_reconciliation_without_erasing_receipts(self):
+        panel = self.updates
+        remaining = ['local', 'offline', 'b', 'c', 'd', 'e']
+        moved = [f'moved-{index}' for index in range(7)]
+        panel.group_directory.return_value = self.directory(*remaining, 'joined-later')
+        panel.remote.peer_deployment = AsyncMock(side_effect=PeerError('OFFLINE', 'offline'))
+        panel.ask = AsyncMock(return_value=None)
+        panel.prepare_group_archives = Mock()
+        panel.remote.work.return_value = remaining
+        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(),
+                 'identity': grove_authorization.issue(self.key, {'identity': self.identity}, []),
+                 'expires': int(grove_updates.time.time()) + 600,
+                 'nodes': {node: {'status': 'succeeded'} for node in remaining + moved}}
+        with TemporaryDirectory() as directory:
+            panel.group_path = Path(directory) / 'group.json'
+            grove_updates.worker.write_record(panel.group_path, batch)
+            status = panel.group_status()
+            self.assertEqual(set(status['nodes']), set(remaining))
+            self.assertEqual(await panel.refresh_group_receipts(), status)
+            batch['nodes']['offline'] = {'status': 'queued', 'reason': 'waiting_node'}
+            batch['nodes'][moved[0]] = {'status': 'failed'}
+            batch['nodes'][moved[1]] = {'status': 'installing'}
+            grove_updates.worker.write_record(panel.group_path, batch)
+            status = await panel.refresh_group_receipts()
+            self.assertEqual(set(status['nodes']), set(remaining))
+            panel.remote.peer_deployment.assert_awaited_once_with('offline')
+            await panel.tick_group()
+            self.assertEqual([call.args[0] for call in panel.ask.await_args_list], ['offline'])
+            self.assertEqual(grove_updates.worker.read_record(panel.group_path), batch)
+            batch['nodes']['b'] = {'status': 'downloading', 'reason': 'fetching_from_grove',
+                                   'package_source_node': moved[2]}
+            grove_updates.worker.write_record(panel.group_path, batch)
+            self.assertNotIn('package_source_node', panel.group_status()['nodes']['b'])
+            self.assertEqual(grove_updates.worker.read_record(panel.group_path), batch)
+
+    async def test_new_grove_cannot_inherit_or_resume_the_previous_groves_job(self):
+        panel = self.updates
+        panel.group_path = Path('group.json')
+        panel.remote.peer_deployment = AsyncMock()
+        panel.ask = AsyncMock()
+        batch = {'job': 'b' * 32, 'release': self.latest.model_dump(), 'identity': self.identity,
+                 'expires': int(grove_updates.time.time()) + 600,
+                 'nodes': {'local': {'status': 'succeeded'}, 'peer-a': {'status': 'installing'},
+                           'peer-b': {'status': 'failed'}}}
+        with patch.object(grove_updates.worker, 'read_record', return_value=batch), \
+                patch.object(grove_updates.worker, 'write_record') as saved:
+            for directory in (None, self.directory('local', 'peer-a', 'peer-b', realm='new')):
+                panel.group_directory.return_value = directory
+                self.assertEqual(panel.group_status(), {'job': None})
+                self.assertEqual(await panel.refresh_group_receipts(), {'job': None})
+                await panel.tick_group()
+            panel.remote.peer_deployment.assert_not_awaited()
+            panel.ask.assert_not_awaited()
+            saved.assert_not_called()
+
     async def test_waiting_nodes_allow_retry_or_new_release_and_resume_on_reconnect(self):
         panel = self.updates
         panel.local_id = 'spm1-' + '0' * 64
         offline = 'spm1-' + '1' * 64
         online = 'spm1-' + '2' * 64
         members = [panel.local_id, offline, online]
+        panel.group_directory.return_value = self.directory(*members)
         now = int(grove_updates.time.time())
         reachable = {online}
         panel.prepare_group_archives = Mock()
@@ -170,24 +231,26 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         panel.ask = AsyncMock(side_effect=lambda node, _: {'status': 'succeeded'} if node in reachable else None)
         panel.state = SimpleNamespace()
         actor = SimpleNamespace(address='fixture')
-        proof = {'fixture': 'updates session'}
+        proof = grove_authorization.issue(self.key, {'identity': self.identity}, [])
 
         async def work(fn, *_args):
             if fn is grove_updates.source_grant:
                 return proof
             if fn == panel.members:
                 return members
+            if fn == panel.group_directory:
+                return panel.group_directory()
             return None
 
         panel.remote.work = work
         work_dir = Path.cwd() / 'work/tmp/test-grove-offline-updates'
         work_dir.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=work_dir) as directory, \
-                patch.object(grove_authorization, 'revision', return_value=['fixture', 'admin']):
+        with TemporaryDirectory(dir=work_dir) as directory:
             panel.group_path = Path(directory) / 'group.json'
             previous = {'job': 'a' * 32, 'release': self.previous.model_dump(), 'identity': proof,
                         'expires': now + 600, 'nodes': {panel.local_id: {'status': 'succeeded'},
-                        offline: {'status': 'queued', 'reason': 'waiting_node'}, online: {'status': 'failed'}}}
+                        offline: {'status': 'queued', 'reason': 'waiting_node'}, online: {'status': 'failed'},
+                        'departed': {'status': 'installing'}}}
             for release in (self.previous, self.latest):
                 with self.subTest(release=release.tag):
                     reachable.discard(offline)
@@ -196,6 +259,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
                     intent = grove_updates.StartUpdate(tag=release.tag, commit=release.commit)
                     first, duplicate = await asyncio.gather(panel.start(intent, actor), panel.start(intent, actor))
                     self.assertNotEqual(first['job'], previous['job'])
+                    self.assertEqual(set(first['nodes']), set(members))
                     self.assertEqual(first['job'], duplicate['job'])
                     self.assertEqual(first['release']['commit'], release.commit)
                     other = self.previous if release == self.latest else self.latest
@@ -217,7 +281,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         panel.prepare_group_archives = Mock()
         panel.ask = AsyncMock(return_value=None)
         now = int(grove_updates.time.time())
-        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(), 'identity': {}, 'expires': now + 600,
+        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(), 'identity': self.identity, 'expires': now + 600,
                  'nodes': {'local': {'status': 'succeeded'}, 'peer-a': {'status': 'installing'}}}
         with patch.object(grove_updates.worker, 'read_record', return_value=batch), \
                 patch.object(grove_updates.worker, 'write_record'):
@@ -236,7 +300,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         self.updates.group_path = 'group.json'
         self.updates.prepare_group_archives = Mock()
         now = int(grove_updates.time.time())
-        login = {'fixture': 'session'}
+        login = grove_authorization.issue(self.key, {'identity': self.identity}, [])
         rolling = grove_authorization.issue(self.key, {'expires_at': now + 5}, [])
         batch = {'job': 'b' * 32, 'release': self.latest.model_dump(), 'identity': login,
                  'rolling_update': rolling, 'rolling_nodes': [], 'expires': now + 60,
@@ -269,6 +333,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         removed = {'status': 'unsupported', 'reason': 'member_removed'}
         current = {'status': 'succeeded', 'reason': 'already_current'}
         batch = {'job': 'b' * 32, 'release': self.latest.model_dump(), 'expires': int(grove_updates.time.time()) - 1,
+                 'identity': self.identity,
                  'nodes': {'local': failed, 'peer-a': failed, 'peer-b': failed, 'peer-c': failed, 'peer-d': removed}}
         self.updates.remote.peer_deployment = AsyncMock(side_effect=[
             {'build': {'commit': self.latest.commit}},
@@ -305,7 +370,9 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         current = {'status': 'succeeded', 'reason': 'already_current'}
         newer = {'status': 'succeeded', 'reason': 'older_release'}
         batch = {'job': 'b' * 32, 'release': self.previous.model_dump(), 'expires': int(grove_updates.time.time()) + 60,
+                 'identity': self.identity,
                  'nodes': {'local': failed, 'newer': failed, 'same': waiting, 'offline': waiting}}
+        panel.group_directory.return_value = self.directory(*batch['nodes'])
         panel.remote.peer_deployment = AsyncMock(side_effect=[
             {'build': {'commit': self.latest.commit}},
             PeerError('OFFLINE', 'The panel is offline'),
@@ -343,6 +410,7 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_late_version_reconciliation_leaves_a_new_group_job_intact(self):
         self.updates.group_path = 'group.json'
         batch = {'job': 'b' * 32, 'release': self.latest.model_dump(), 'expires': int(grove_updates.time.time()) + 60,
+                 'identity': self.identity,
                  'nodes': {'peer-a': {'status': 'failed', 'reason': 'user_authorization_required'}}}
         replacement = {**batch, 'job': 'c' * 32, 'nodes': {'peer-a': {'status': 'queued'}}}
         self.updates.remote.peer_deployment = AsyncMock(return_value={'build': {'commit': self.latest.commit}})
@@ -373,8 +441,9 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
         self.updates.local_id = origin
         self.updates.group_path = 'group.json'
         self.updates.remote.work.return_value = [origin, supplier, receiving, legacy, finished]
+        self.updates.group_directory.return_value = self.directory(origin, supplier, receiving, legacy, finished)
         self.updates.prepare_group_archives = Mock()
-        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(), 'identity': [],
+        batch = {'job': 'a' * 32, 'release': self.latest.model_dump(), 'identity': self.identity,
                  'expires': int(grove_updates.time.time()) + 60,
                  'nodes': {origin: {'status': 'succeeded'}, supplier: {'status': 'succeeded'},
                            receiving: {'status': 'queued'}, legacy: {'status': 'queued'}, finished: {'status': 'queued'}}}

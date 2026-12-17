@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, usePoll } from './api'
 import { useConsole, refreshConsole } from './console-data'
 import { Badge, Icon, Panel, shortId } from './ui'
-import { updateCounts, updateCoversMembers, updateNeedsAttention, updatePresentation, updateProgress,
+import { updateCounts, updateCoversMembers, updateForMembers, updateNeedsAttention, updatePresentation, updateProgress,
   type GroveUpdate, type UpdateRelease } from './grove-update-state'
 
 type Action = 'checking' | 'starting' | 'retrying' | 'refreshing'
@@ -36,9 +36,9 @@ export function GroveUpdatePanel() {
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
   const data = accepted && (status.requestedAt ?? -Infinity) < accepted.receivedAt ? accepted.data : status.data
-  const batch = data?.job ? data : undefined
   const names = new Map(listedNodes.map(node => [node.id, node.name]))
   const members = (memberNodes ?? []).map(node => node.id)
+  const batch = updateForMembers(data, members)
   const rows = Object.entries(batch?.nodes ?? {}).map(([id, row]) => [id, updateProgress(row, batch!.expires)] as const)
     .sort(([a], [b]) => Number(b === local.data?.node_id) - Number(a === local.data?.node_id)
       || (names.get(a) ?? a).localeCompare(names.get(b) ?? b, 'zh-CN') || a.localeCompare(b))
@@ -150,7 +150,7 @@ export function GroveUpdatePanel() {
         <div><span className="muted">更新版本</span><strong>{candidate.tag}</strong><span className="muted">
           {active ? '当前任务完成后可发起下一次更新' : `更新范围：${scope}`}</span></div>
         <div className="maintenance-offer-actions">{completedBefore && <Badge tone="green"><Icon name="check" size={12} />上次已完成</Badge>}
-          <button type="button" className={`btn ${completedBefore ? 'btn-secondary' : 'btn-primary'}`} disabled={!!action || active || !!status.error || !status.data}
+          <button type="button" className={`btn ${completedBefore ? 'btn-secondary' : 'btn-primary'}`} disabled={!!action || active || !members.length || !!status.error || !status.data}
             title={completedBefore ? '重新核对全组节点，已是目标版本的节点会自动跳过' : undefined}
             onClick={() => void perform('starting', signal => start(candidate, signal))}><Icon name="download" size={14} />
             {action === 'starting' ? actionLabels.starting : completedBefore ? '重新检查并更新' : `更新${scope}`}</button></div>
@@ -186,7 +186,7 @@ export function GroveUpdatePanel() {
           })}</tbody></table></div>
         {!active && counts.retryable > 0 && !candidate && <p className="maintenance-footnote muted">重试会重新发起群组更新，已是目标版本的节点会自动跳过。</p>}
       </div> : !candidate && !feedback && <p className="maintenance-feedback muted">{status.error ? '暂时无法读取更新记录，可重新检查更新。'
-        : status.data ? '暂无更新记录。点击「检查更新」查看可用版本。' : '正在读取更新记录…'}</p>}
+        : status.data && memberNodes ? '暂无更新记录。点击「检查更新」查看可用版本。' : '正在读取更新记录…'}</p>}
       {!batch && status.error && <div className="maintenance-inline-actions"><span className="muted tiny">连接恢复后会继续刷新更新状态。</span>
         <button className="text-link plain-button" disabled={!!action} onClick={() => void perform('refreshing', async signal => { await refresh(signal) })}>刷新状态</button></div>}
     </>}

@@ -3,6 +3,19 @@ export type NodeUpdate = { status: string; reason?: string; package_source_node?
 export type UpdateBatch = { job: string; release: UpdateRelease; nodes: Record<string, NodeUpdate>; expires: number }
 export type GroveUpdate = { job: null } | UpdateBatch
 
+// The directory and update receipt refresh independently during a split.
+export function updateForMembers(data: GroveUpdate | undefined, members: readonly string[]): UpdateBatch | undefined {
+  if (!data?.job || !members.length) return
+  const current = new Set(members)
+  const nodes: UpdateBatch['nodes'] = {}
+  for (const [id, row] of Object.entries(data.nodes)) {
+    if (!current.has(id)) continue
+    nodes[id] = row.package_source_node && !current.has(row.package_source_node)
+      ? { ...row, package_source_node: undefined } : row
+  }
+  return Object.keys(nodes).length ? { ...data, nodes } : undefined
+}
+
 const terminal = new Set(['succeeded', 'failed', 'unsupported', 'expired'])
 const labels: Record<string, string> = {
   queued: '等待更新', downloading: '正在获取安装包', waiting_package: '等待安装包', waiting_grove: '等待权限同步',
