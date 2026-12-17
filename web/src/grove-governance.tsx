@@ -9,7 +9,8 @@ import './grove-governance.css'
 
 export function Governance({ split }: { split: boolean }) {
   const { session, listedNodes, onUnauthorized } = useConsole()
-  const [choice, choose] = useState<Choice>()
+  const [draft, choose] = useState<Choice>()
+  const choice = split ? draft : undefined
   const [sample, setSample] = useState<{ data: Summary | Simulation; choice?: Choice }>()
   const [refresh, retry] = useState(0)
   const [error, setError] = useState('')
@@ -22,21 +23,23 @@ export function Governance({ split }: { split: boolean }) {
   const byId = new Map(listedNodes.map(n => [n.id, n]))
   const label = (id: string) => byId.get(id)?.name || shortId(id)
   const manual = useRef(false)
-  useEffect(() => {
-    const timer = setInterval(() => { if (!document.hidden) retry(n => n + 1) }, 30000)
-    return () => clearInterval(timer)
-  }, [])
+  useEffect(() => { if (!split) choose(undefined) }, [split])
   useEffect(() => {
     const controller = new AbortController()
     setBusy(true)
+    let poll: ReturnType<typeof setTimeout> | undefined
+    function refreshVisible() {
+      if (document.hidden) poll = setTimeout(refreshVisible, 30000)
+      else retry(n => n + 1)
+    }
     const timer = setTimeout(async () => {
       const force = manual.current
       manual.current = false
       try {
         const result = await api<Summary | Simulation>('/grove/voters/preview', {
-          method: 'POST', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(14000)]),
+          method: 'POST', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(choice ? 35000 : 14000)]),
           headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
-          body: JSON.stringify({ split: !!choice, ...choice, compact: !!choice, refresh: force }),
+          body: JSON.stringify({ split: !!choice, ...choice, compact: !!choice, refresh: force || !!choice }),
         })
         if (controller.signal.aborted) return
         setSample({ data: result, choice }); setError('')
@@ -44,9 +47,14 @@ export function Governance({ split }: { split: boolean }) {
         if (controller.signal.aborted) return
         if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
         else setError(failure instanceof ApiError ? failure.message : '尚未完成核对，请稍后刷新。')
-      } finally { if (!controller.signal.aborted) setBusy(false) }
+      } finally {
+        if (!controller.signal.aborted) {
+          setBusy(false)
+          poll = setTimeout(refreshVisible, 30000)
+        }
+      }
     }, 160)
-    return () => { clearTimeout(timer); controller.abort() }
+    return () => { clearTimeout(timer); clearTimeout(poll); controller.abort() }
   }, [choice, split, refresh, session.csrf_token, onUnauthorized])
   const roster = new Set(data?.roster)
   const rows = [...(data?.members || [])]

@@ -12,7 +12,8 @@ type Side = { members: number; voters: string[]; votes: number; required: number
 export type Summary = { configuration: string; checked_at: number; roster: string[]; required: number; ready: number
   admins: number; current: boolean; pending: boolean; members: Member[]; min_voters: number; max_voters: number }
 export type Simulation = Summary & { moving: Side; remaining: Side; groups: string[]; issues: string[]; passed: boolean
-  alternatives: string[]; review: string }
+  alternatives: string[]; review: string
+  rehearsal?: { scheduled: number; unconfirmed: string[]; unsupported: string[] } }
 export type Choice = { moving: string[]; selected?: string[] }
 type Label = (id: string) => string
 type Transition = { id?: string; phase: 'preparing' | 'committing' | 'done' | 'expired' | 'idle'; name?: string }
@@ -100,7 +101,7 @@ function outcome(side: Side, label: Label) {
   if (issues.includes('duplicate_origin')) return '投票节点的面板地址重复，请选择不同地址的节点。'
   if (issues.includes('size')) return voters.length < side.minimum
     ? '还需 '+(side.minimum-voters.length)+' 台具有独立面板地址的投票节点。' : '投票节点过多，请减少投票人数。'
-  if (disconnected.length) return disconnected.map(label).join('、')+' 在组内没有双向连接，请保留可用的中继节点。'
+  if (disconnected.length) return disconnected.map(label).join('、')+' 尚未确认与本组其他节点直连。分裂后无法再借另一组中转。'
   if (side.limited) return '暂未找到合适的投票组合。可在高级设置中指定名单后重新验证。'
   if (issues.includes('quorum')) return '分开后最多可联系 '+side.votes+' 票，需要 '+side.required+' 票。请加入能连接两端的节点。'
   if (issues.includes('isolated')) return side.isolated.map(label).join('、')+' 无法联系组内多数投票节点。'
@@ -116,7 +117,14 @@ function Planning({ plan, choice, label, choose, disabled }: {
   return <>
     <div className="split-tools"><div><h2>{plan.passed && !plan.remaining.unready.length
       ? '两边都可以独立运行' : '还需要调整分裂方案'}</h2>
-      <p>只计算各自组内的连接。{choice.selected ? '当前使用手动名单。' : '已自动规划投票名单。'}</p></div></div>
+      <p>{plan.rehearsal?.scheduled ? '已预演组内连接并复核双向心跳。' : '只计算各自组内的连接。'}
+        {choice.selected ? '当前使用手动名单。' : '已自动规划投票名单。'}</p></div></div>
+    {!plan.passed && !!plan.rehearsal?.unsupported.length && <Notice tone="amber">
+      {plan.rehearsal.unsupported.map(label).join('、')} 暂不支持自动预演。请在「平台维护」更新后重新核对。
+    </Notice>}
+    {!plan.passed && !!plan.rehearsal?.unconfirmed.length && <Notice tone="amber">
+      {plan.rehearsal.unconfirmed.map(label).join('、')} 未确认预演请求，稍后会自动重试。
+    </Notice>}
     {plan.issues.filter(code => blockers[code]).map(code => <Notice key={code} tone="amber">{blockers[code]}</Notice>)}
     <div className="split-columns">{sides.map(key => {
       const side = plan[key]
@@ -231,7 +239,7 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
       <section className="panel split-panel" aria-busy={busy}>
         {step === 1 && <Allocation members={members} label={label} moving={draft} change={allocate} />}
         {step === 2 && choice && (plan ? <Planning label={label} plan={plan} choice={choice} choose={propose}
-          disabled={disabled} /> : busy ? <Loading label="正在核对内部路径和投票名单…" /> : <p>未取得方案，请重新核对。</p>)}
+          disabled={disabled} /> : busy ? <Loading label="正在尝试组内直连并核对投票条件…" /> : <p>未取得方案，请重新核对。</p>)}
         {step === 3 && choice && plan && <div className="split-confirm">
           <label>新 Grove 名称<input className="input" maxLength={40} autoFocus value={name} placeholder="输入名称"
             disabled={locked} onChange={e => setName(e.target.value)} /></label>
@@ -263,7 +271,7 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy 
             }}><Icon name="arrow-left" size={14} />{step === 3 ? '返回规划' : '调整分组'}</button>}
           <span role="status">{step === 1 ? !remaining.length ? '原 Grove 至少保留一台节点' :
             draft.length ? '将分出 '+draft.length+' 台节点' : '请将节点移入新 Grove'
-            : busy ? '正在核对…' : step === 2 ? '确认前不会修改任何节点' : '执行前将自动备份并预演'}</span>
+            : busy ? '正在核对组内连接…' : step === 2 ? '预演只临时建链，确认前不会分裂' : '执行前将自动备份并预演'}</span>
           {step === 1 && <button className="btn btn-primary" disabled={!validAllocation || busy || locked}
             onClick={() => propose({ moving: draft })}>自动规划 <Icon name="arrow-right" size={15} /></button>}
           {step === 2 && <button className="btn btn-primary" disabled={disabled || !valid}

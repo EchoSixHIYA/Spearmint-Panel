@@ -105,6 +105,7 @@ export function RouteDetails({ diagnostics, neighbor, names, showSelection = tru
   const roles: Record<string, string> = { active: '当前使用', trial: '备路试用', direct: '直连备路', inbound: '对端建立的中继' }
   const neighborRoles = { fixed: '固定邻居', trial: '候补试连', automatic: '自动邻居', candidate: '待选邻居' }
   const protections: Record<string, string> = { fixed: '固定配置', in_flight_rpc: '正在传输请求',
+    split_rehearsal: '分裂预演', recovering: '正在恢复连接',
     relay_circuit: '承载中继通道', sole_first_hop: '近期目的的唯一首跳', recent_business: '近期业务路径' }
   const { comparison } = diagnostics
   const standbys = diagnostics.candidate_sessions.filter(route => route.role !== 'active')
