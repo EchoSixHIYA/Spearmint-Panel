@@ -29,6 +29,7 @@ import './overview.css'
 import { NodesWorkspace, NodeTerminalDialogs } from './nodes-workspace'
 import { Governance } from './grove-governance'
 import { Federation } from './federation'
+import { deliverReturn } from './graft-invite'
 
 function webAssetId(url: string, extension: 'js' | 'css') {
   const path = new URL(url).pathname
@@ -167,4 +168,4 @@ function App() {
   </ConsoleData>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+if (!deliverReturn()) createRoot(document.getElementById('root')!).render(<App />)

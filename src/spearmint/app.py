@@ -1032,6 +1032,20 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         body = await read_grove_body(request, 4096)
         return await deployment_call('local', 'clone-' + action, body, actor)
 
+    @app.post('/api/v1/grove/federation/proof')
+    def federation_proof(data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
+        from . import grove_availability, grove_federation
+        if not actor.grove:
+            raise PeerError('DENIED', '请使用 Grove 管理员登录。')
+        with store.connect(read_only=True) as db:
+            grove_availability.require_current(db)
+            realm = db.execute('SELECT id,name FROM grove_realm').fetchone()
+            if data.get('action') == 'sign':
+                return grove_federation.issue(data, realm, config.origin, store.signing_key())
+            if data.get('action') == 'verify':
+                return grove_federation.verify(data, realm, node_id)
+        raise PeerError('INVALID_REQUEST', '未知的连接请求。')
+
     @app.post('/api/v1/grove/federation')
     def share_services(request: Request, data: dict = Depends(grove_body),
                        actor: auth.Actor = Depends(require_admin_write)):
@@ -1046,14 +1060,22 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                 or len(set(ids)) != len(ids) or not isinstance(data.get('origin'), str)):
             raise PeerError('INVALID_REQUEST', '连接或服务范围无效。')
         origin = grove.origin(data['origin'])
-        if origin == request.headers.get('origin'):
+        remote = data.get('remote')
+        if remote is not None and (not isinstance(remote, dict)
+                or not isinstance(remote.get('realm'), str) or not re.fullmatch('grv1-[a-f0-9]{32}', remote['realm'])
+                or not isinstance(remote.get('node'), str) or not re.fullmatch('spm1-[a-f0-9]{64}', remote['node'])):
+            raise PeerError('INVALID_REQUEST', '对方节点信息不完整。')
+        if remote is None and origin == request.headers.get('origin'):
             raise PeerError('INVALID_REQUEST', '请选择其他 Grove 的面板。')
         if action == 'share' and not set(ids) <= {item.id for item in list_services(store)}:
             raise PeerError('NOT_FOUND', '共享列表中的服务已取消登记。')
         with store.connect(write=True) as db:
             grove_availability.require_current(db)
             realm = db.execute('SELECT id,name FROM grove_realm').fetchone()
-            audit(db, actor.operation_actor, actor.address, 'grove.federation_' + action, origin,
+            if remote and (remote['realm'] == realm['id'] or remote['node'] == node_id):
+                raise PeerError('INVALID_REQUEST', '请选择另一个独立的 Grove。')
+            target = remote['node'] if remote else origin
+            audit(db, actor.operation_actor, actor.address, 'grove.federation_' + action, target,
                   reason=','.join(ids) if ids else None)
         return {'name': realm['name'], 'realm': realm['id'], 'node': node_id}
 

@@ -17,7 +17,11 @@ Each device runs its own panel. Once devices join the same Grove, a Grove admini
 
 Each node supports up to 128 relay sessions, including sessions from a single origin, replacing the previous four-session origin cap. Verified standbys no longer occupy measurement slots; background sampling reserves capacity for primary and failover connections. Selection uses measured end-to-end latency. Existing bidirectional sessions are reused, and idle or duplicate sessions are retired after outstanding requests and replies drain. Intermediate nodes on older versions retain their earlier capacity limits.
 
-The console has six areas: overview, services, nodes, operations, identity, and maintenance. Local and remote services share one workspace for control, logs, metadata editing, and unregistration. Nodes include topology, resources, enrollment, and the xterm.js terminal/file workspace. Personal sessions and display preferences live in the account menu. Planned mobile-node and Grove-federation pages remain visible and marked unfinished.
+The console includes overview, services, nodes, operations, identity, and maintenance. Local and remote services share one workspace for control, logs, metadata editing, and unregistration. Nodes include topology, resources, enrollment, and the xterm.js terminal/file workspace. Personal sessions and display preferences live in the account menu.
+
+To connect two Groves, sign in as an administrator on each panel and open the cross-Grove page. Generate an invitation on one side and accept it on the other. Return the response in the same browser or copy the response code back to the inviting tab. Keep both pages open. Invitations expire after five minutes. Anyone with the code can take part in pairing, so send it only to a trusted recipient. Services remain private until selected.
+
+The browsers need a direct WebRTC path. Using one computer or the same LAN works best. The panels do not need to reach each other. Update all members before splitting a Grove. Each member checks its Mesh port before switching and retains the ports for its own group.
 
 | Feature | What it does |
 | --- | --- |

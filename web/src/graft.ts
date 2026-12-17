@@ -1,5 +1,4 @@
 import { api, ApiError, type Session } from './api'
-import { panelOrigin } from './personal'
 
 export type Endpoint = { name: string; realm: string; node: string }
 export type Shared = { id: string; name: string; state: string; at: number | null }
@@ -16,12 +15,6 @@ const fresh = () => crypto.randomUUID().replaceAll('-', '')
 export function post<T>(session: Session, url: string, body: object, signal?: AbortSignal) {
   return api<T>(url, { method: 'POST', headers: { 'X-CSRF-Token': session.csrf_token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body), signal })
-}
-
-export function panel(value: string) {
-  const url = panelOrigin(value.trim().replace(/\/$/, ''))
-  if (url === location.origin) throw Error('请选择另一个 Grove 的面板。')
-  return url
 }
 
 export function errorText(error: unknown) {

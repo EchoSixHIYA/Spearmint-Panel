@@ -1,0 +1,21 @@
+.graft-pair .columns-2 { align-items: stretch }
+.graft-pair textarea, .graft-code textarea {
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+  font: 12px/1.55 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.graft-code { display: flex; align-items: center; gap: 12px }
+.graft-code textarea {
+  border: 1px solid var(--border, #d1e1d6);
+  border-radius: 9px;
+  padding: 10px 12px;
+  color: inherit;
+  background: transparent;
+}
+.graft-code button { flex: none }
+@media (max-width: 640px) {
+  .graft-code { align-items: start; flex-direction: column }
+  .graft-pair .columns-2 { grid-template-columns: minmax(0, 1fr) }
+}

@@ -3,22 +3,15 @@ import { useConsole } from './console-data'
 import { Badge, Modal, Notice, PageHeading, Panel, StateBadge } from './ui'
 import { timestamp } from './api'
 import { Merge } from './grove-merge'
-import { errorText, Graft, panel, post, type Endpoint, type Offer, type Shared } from './graft'
+import { errorText, Graft, post, type Endpoint, type Offer, type Shared } from './graft'
 
-function invitation() {
-  const params = new URLSearchParams(location.hash.split('?')[1])
-  const nonce = params.get('nonce')
-  if (window.opener && nonce && /^[a-f0-9-]{36}$/.test(nonce)) {
-    try { return { nonce, origin: panel(params.get('from') || '') } }
-    catch { return null }
-  }
-  return null
-}
+import { GraftPairing, type Connection } from './graft-pairing'
+import type { GraftChannel } from './graft-channel'
 
 export function Federation() {
-  const { session, services, localName } = useConsole()
-  const [invite, setInvite] = useState(invitation)
-  const [address, edit] = useState('')
+  const { session, services, localName, local: node, grove } = useConsole()
+  const realmId = grove.data?.realm?.id
+  const nodeId = node.data?.node_id
   const [link, connect] = useState<Graft>()
   const [other, identify] = useState<Endpoint>()
   const [shared, select] = useState<string[]>([])
@@ -29,7 +22,8 @@ export function Federation() {
   const [sending, sendingTo] = useState<string>()
   const [name, rename] = useState('')
   const [busy, setBusy] = useState(false)
-  const stop = useRef<() => void>(() => {})
+  const [attempt, next] = useState(0)
+  const channel = useRef<GraftChannel | undefined>(undefined)
   const accepting = useRef(false)
   const active = useRef<Graft | undefined>(undefined)
   const peer = useRef<Endpoint | undefined>(undefined)
@@ -38,39 +32,53 @@ export function Federation() {
   const local = services.data || []
 
   function record(origin: string, action: string, ids: string[] = []) {
-    return post<Endpoint>(session, '/grove/federation', { origin, action, services: ids })
+    const remote = peer.current && { node: peer.current.node, realm: peer.current.realm }
+    return post<Endpoint>(session, '/grove/federation', { origin, action, services: ids, remote })
   }
   function disconnect(text = '连接已结束。') {
-    stop.current()
+    channel.current?.close()
+    channel.current = undefined
     if (active.current) {
       const conn = active.current
       conn.close()
       void record(conn.origin, 'close').catch(() => {})
     }
     active.current = undefined; peer.current = undefined
+    next(i => i + 1)
     accepting.current = false
-    connect(undefined); identify(undefined); setInvite(null); select([]); display([]); show(undefined)
+    connect(undefined); identify(undefined); select([]); display([]); show(undefined)
     sendingTo(undefined); setOutgoing(undefined); setBusy(false); tell(text)
   }
-  useEffect(() => () => { stop.current(); active.current?.close() }, [])
-  function attach(port: MessagePort, origin: string, me: Endpoint) {
-    stop.current()
+  useEffect(() => () => {
+    channel.current?.close()
+    channel.current = undefined
+    active.current?.close()
+  }, [])
+  async function attach({ channel: transport, port, remote }: Connection) {
+    channel.current = transport
+    peer.current = { name: remote.name, node: remote.node, realm: remote.realm }
+    const origin = remote.origin
+    let me: Endpoint
+    try { me = await record(origin, 'accept') }
+    catch (err) { if (channel.current === transport) disconnect(errorText(err)); return }
+    if (channel.current !== transport) return
+    if (me.realm !== realmId || me.node !== nodeId) { disconnect('本机身份已变化，请重新连接。'); return }
     const conn = new Graft(port, origin, session)
     active.current = conn
-    connect(conn); setInvite(null); setBusy(false); tell('')
+    connect(conn); setBusy(false); tell('')
+    let helloReceived = false
     port.onmessage = event => {
       if (active.current !== conn) return
       const data = event.data
       if (!data || data.close) { disconnect('对方已断开连接。'); return }
-      if (data.hello && !peer.current) {
+      if (data.hello && !helloReceived) {
         const hello = data.hello
-        if (typeof hello.name !== 'string' || !/^grv1-[a-f0-9]{32}$/.test(hello.realm) ||
-            !/^spm1-[a-f0-9]{64}$/.test(hello.node) || hello.realm === me.realm || hello.node === me.node) {
+        if (hello.name !== remote.name || hello.realm !== remote.realm || hello.node !== remote.node) {
           disconnect('请连接另一个独立的 Grove。'); return
         }
-        peer.current = hello; identify(hello)
+        helloReceived = true; identify(peer.current)
       }
-      if (!peer.current) return
+      if (!helloReceived || !peer.current) return
       conn.last = Date.now()
       if (Array.isArray(data.rows)) display(data.rows.slice(0, 64).filter((row: Shared) =>
         row && typeof row.name === 'string' && typeof row.state === 'string' && typeof row.id === 'string'
@@ -84,47 +92,11 @@ export function Federation() {
     }
     port.postMessage({ hello: me })
   }
-  async function authorize() {
-    if (!invite) return
-    const opener = window.opener
-    setBusy(true)
-    try {
-      const me = await record(invite.origin, 'accept')
-      const receive = (event: MessageEvent) => {
-        if (event.source !== opener || event.origin !== invite.origin || event.data?.nonce !== invite.nonce || !event.ports[0]) return
-        window.opener = null
-        history.replaceState(null, '', '#/federation')
-        attach(event.ports[0], invite.origin, me)
-      }
-      window.addEventListener('message', receive)
-      const timeout = setTimeout(() => disconnect('邀请已失效，请重新连接。'), 15000)
-      stop.current = () => { clearTimeout(timeout); window.removeEventListener('message', receive) }
-      opener.postMessage({ ready: invite.nonce }, invite.origin)
-    } catch (err) { setBusy(false); tell(errorText(err)) }
-  }
-  function start() {
-    try {
-      const origin = panel(address)
-      const nonce = crypto.randomUUID()
-      const popup = window.open(origin + '/#/federation?' + new URLSearchParams({ nonce, from: location.origin }), '_blank')
-      if (!popup) throw Error('请允许浏览器打开目标面板。')
-      setBusy(true); tell('等待对方在新窗口确认连接…')
-      const ready = async (event: MessageEvent) => {
-        if (event.source !== popup || event.origin !== origin || event.data?.ready !== nonce) return
-        try {
-          const me = await record(origin, 'accept')
-          if (stop.current !== cancel) return
-          const channel = new MessageChannel()
-          attach(channel.port1, origin, me)
-          popup.postMessage({ nonce }, origin, [channel.port2])
-        } catch (err) { disconnect(errorText(err)) }
-      }
-      const timeout = setTimeout(() => disconnect('对方未接受，请重新连接。'), 180000)
-      function cancel() { clearTimeout(timeout); window.removeEventListener('message', ready) }
-      stop.current = cancel
-      window.addEventListener('message', ready)
-    } catch (err) { tell(errorText(err)) }
-  }
+  useEffect(() => {
+    if (!link || other) return
+    const timer = setTimeout(() => disconnect('未能核对对方身份，请重新连接。'), 15000)
+    return () => clearTimeout(timer)
+  }, [link, other])
   useEffect(() => {
     if (!link || !other) return
     function send() {
@@ -169,19 +141,8 @@ export function Federation() {
   return <>
     <PageHeading eyebrow="GROVE / GRAFT" title="跨 Grove 连接" description="使用两个已登录的面板共享服务状态，或将服务复制到另一个 Grove。"/>
     {!session.grove ? <Notice tone="amber">请使用 Grove 管理员账号登录。</Notice> :
-      !link ? <Panel title={invite ? '收到连接邀请' : '连接另一个 Grove'}>
-        <div className="stack">
-          {invite ? <strong>{invite.origin}</strong> : <label className="field-label">对方的 HTTPS 面板地址
-            <input className="input" type="url" placeholder="https://panel.example.com:8765" disabled={busy}
-              value={address} onChange={e => edit(e.target.value)} /></label>}
-          <span className="muted">默认不共享服务。两边分别选择共享项，关闭页面或断开后结束共享。</span>
-          <div className="vote-actions">
-            <button className="btn btn-primary" disabled={busy || (!invite && !address)} onClick={invite ? authorize : start}>
-              {invite ? '接受连接' : '打开并连接'}</button>
-            {(invite || busy) && <button className="btn btn-secondary" onClick={() => disconnect()}>取消</button>}
-          </div>
-        </div>
-      </Panel> : <div className="stack">
+      !link ? (realmId && nodeId ? <GraftPairing key={realmId + nodeId + attempt} me={{ realm: realmId, node: nodeId, session }}
+        connected={attach} ended={disconnect}/> : <Notice>正在读取本机 Grove 身份…</Notice>) : <div className="stack">
         <div className="vote-intro"><span><Badge tone="green">{other ? '已连接' : '正在核对'}</Badge> {localName} ↔ {other?.name} · {link.origin}</span>
           <button className="btn btn-secondary" onClick={() => disconnect()}>断开连接</button></div>
         {other && <div className="columns-2">
