@@ -62,12 +62,31 @@ export type NeighborUse = {
   role: 'fixed' | 'trial' | 'automatic' | 'candidate'; connected: boolean; qualified: boolean
   protected_by: string[]; retry_seconds: number
 }
+// Each realm has one colour, even if its nodes are reached by different paths.
+export function graftGroups(nodes: (Peer | undefined)[]) {
+  const groups = new Map<string, { realm: string; name: string; depth: number; hue?: number; count: number }>()
+  for (const node of nodes) {
+    const graft = node?.graft
+    if (!graft) continue
+    const { realm, name, depth, hue } = graft
+    const row = groups.get(realm)
+    groups.set(realm, { realm, name, hue, depth: Math.min(row?.depth ?? depth, depth), count: (row?.count ?? 0) + 1 })
+  }
+  return [...groups.values()].sort((a, b) => a.depth - b.depth || a.realm.localeCompare(b.realm))
+}
+
+// Use one continuous arc of the hue wheel. The local Grove keeps the green sector.
+function graftPalette(nodes: Peer[]) {
+  const ordered = graftGroups(nodes)
+  return new Map(ordered.map(({ realm }, i) => [realm, (208 + 250 * i / Math.max(1, ordered.length - 1)) % 360]))
+}
+
 export type GraftLink = {
   id: string; name: string; realm: string; gateway: string; remote: string
-  enabled: boolean; online: boolean; nodes: Peer[]; reason?: string
+  enabled: boolean; online: boolean; management: boolean; nodes: Peer[]; reason?: string
 }
 export type Peer = {
-  graft?: { id: string; name: string; profile: NodeProfile }
+  graft?: { id: string; name: string; realm: string; depth: number; management: boolean; profile: NodeProfile; hue?: number }
   node_id?: string; status: string; host?: string; display_host?: string; source_ip?: string | null; enabled?: boolean; mesh_id?: string; direct?: boolean; hops?: number
   path?: string[]; next_hop?: string; tls?: string; rtt_ms?: number | null; connected_at?: number; connected_ip?: string
   automatic_endpoint?: [string, number] | null
@@ -196,7 +215,7 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
   const peers = usePoll<Peer[]>(admin ? '/peers?watch=true' : null, onUnauthorized)
   const scope = `${sessionScope(session)}/${realmId ?? ''}`
   const grafts = usePoll<GraftLink[]>(admin && session.grove && realmId ? '/grove/grafts' : null, onUnauthorized, 4000, undefined, scope)
-  // Never pass the combined inventory to governance, updates, recruitment, or node administration.
+  // Keep the merged node workspace out of governance, updates and enrollment.
   const servicePeers = useMemo(() => {
     if (!peers.data || grafts.error || !grafts.data?.length) return peers.data
     const seen = new Set([local.data?.node_id, ...peers.data.filter(p => p.enabled).map(p => p.node_id),
@@ -206,7 +225,10 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
       seen.add(p.node_id)
       return true
     })
-    return [...peers.data.filter(p => !extra.some(e => e.node_id === p.node_id)), ...extra]
+    const palette = graftPalette(extra)
+    return [...peers.data.filter(p => !extra.some(e => e.node_id === p.node_id)), ...extra.map(p => ({
+      ...p, graft: { ...p.graft!, hue: palette.get(p.graft!.realm) },
+    }))]
   }, [peers.data, grafts.error, grafts.data, local.data, roster.data, grove.data])
   const directories = useRemoteDirectoryReads(admin ? servicePeers : undefined, session, onUnauthorized, scope)
   const catalog = useServiceCatalog(directories.data, servicePeers, scope)

@@ -108,6 +108,22 @@ class ServiceDeployments:
         path = self.records / app / 'manifest.json'
         return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 
+    @staticmethod
+    def check_graft_job(job, actor):
+        context = getattr(actor, 'graft_channel', None)
+        if context and (job.get('graft_channel') != context or job.get('actor') != actor.operation_actor):
+            raise PeerError('DENIED', '请在原嫁接会话中操作此任务。')
+
+    def disconnect_graft(self, link, channel):
+        # Incomplete staged packages are per-channel. Never touch running workloads.
+        with self.lock:
+            for path in self.root.glob('*.json'):
+                job = json.loads(path.read_text(encoding='utf-8'))
+                if (job.get('graft_channel') == channel and job.get('source') == 'graft:' + link
+                        and job.get('status') in {'uploading', 'ready'} and path == self.path(job['id'])):
+                    self.save(job, status='cancelled', phase='嫁接已切断')
+                    path.with_suffix('.upload').unlink(missing_ok=True)
+
     def request(self, actor, action, body):
         with self.state.connect(read_only=True) as db:
             actor.require(db)
@@ -139,6 +155,8 @@ class ServiceDeployments:
                 if action == 'begin':
                     return self.begin(actor, body)
                 job = self.load(body.get('job'))
+                if action != 'status':
+                    self.check_graft_job(job, actor)
                 if action == 'status' and body.keys() == {'job'}:
                     return self.view(job)
                 if action == 'write' and body.keys() == {'job', 'offset', 'data', 'sha256'}:
@@ -204,6 +222,7 @@ class ServiceDeployments:
         config = {key: body[key] for key in body.keys() - {'job'}}
         if path.exists():
             job = self.load(identifier)
+            self.check_graft_job(job, actor)
             if job['request'] != config or job['actor'] != identity['actor']:
                 raise PeerError('CONFLICT', '任务标识已被另一份部署配置使用。')
             return self.view(job)
@@ -279,6 +298,8 @@ class ServiceDeployments:
                'app': app, 'filename': filename, 'size': size, 'offset': 0, 'status': 'uploading' if size else 'ready',
                'phase': '上传服务包' if size else '等待部署', 'actor': identity['actor'], 'source': identity['source'],
                'created_at': time.time(), 'log': '', 'error': None, 'before': None, 'after': None, 'directory': str(selected)}
+        if channel := getattr(actor, 'graft_channel', None):
+            job['graft_channel'] = channel
         job.update(options=settings, expected_sha256=digest, upload_chunk=BULK_CHUNK if digest else CHUNK)
         if digest:
             job.update(received=[], received_bytes=0)
@@ -299,6 +320,7 @@ class ServiceDeployments:
             actor.require(db)
         with self.lock:
             job = self.load(identifier)
+            self.check_graft_job(job, actor)
             if job['status'] != 'uploading' or type(offset) is not int or offset < 0:
                 raise PeerError('CONFLICT', '任务当前不接受文件上传。')
             if (offset % BULK_CHUNK or len(data) != min(BULK_CHUNK, job['size'] - offset)

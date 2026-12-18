@@ -8,7 +8,7 @@ import { allowNavigation, useUnsavedChanges } from './navigation-guard'
 import '@xterm/xterm/css/xterm.css'
 import './quick-ssh.css'
 
-type Connection = { target: string; id: string; name: string }
+type Connection = { target: string; id: string; name: string; graftChannel?: string }
 type Exchange = { data: string; offset: number; sequence: number; ended: boolean }
 type FileEntry = { name: string; path: string; directory: boolean; size: number; modified: number; version: string }
 type Directory = { path: string; parent: string | null; items: FileEntry[]; next_offset: number | null; drives: string[] }
@@ -43,11 +43,19 @@ function request<T>(connection: Connection, session: Session, action: string, bo
 }
 
 export default function QuickSSH({ targetId, visible, onRetain }: { targetId: string; visible: boolean; onRetain: (keep: boolean) => void }) {
-  const { listedNodes, session, onUnauthorized } = useConsole()
+  const { networkNodes: listedNodes, session, onUnauthorized, grafts } = useConsole()
   const [connection, setConnection] = useState<Connection>()
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
-  const selected = listedNodes.find(node => node.id === targetId)
+  const selected = listedNodes.find(node => node.id === targetId && (!node.peer?.graft || node.peer.graft.management))
+  const activeChannel = selected?.peer?.graft ? selected.peer.connection_id : undefined
+  useEffect(() => {
+    if (connection?.graftChannel && !grafts.error && connection.graftChannel !== activeChannel) {
+      setConnection(undefined)
+      setError('嫁接已断开或路径已变更，原会话已结束。')
+      onRetain(false)
+    }
+  }, [connection, activeChannel, grafts.error])
   const openingController = useRef<AbortController | null>(null)
   const autoStarted = useRef(false)
   useEffect(() => () => openingController.current?.abort(), [])
@@ -64,7 +72,7 @@ export default function QuickSSH({ targetId, visible, onRetain }: { targetId: st
     setOpening(true); setError('')
     const controller = new AbortController()
     openingController.current = controller
-    const next = { target: node.id, id: crypto.randomUUID().replaceAll('-', ''), name: node.name }
+    const next = { target: node.id, id: crypto.randomUUID().replaceAll('-', ''), name: node.name, graftChannel: node.peer?.graft ? node.peer.connection_id : undefined }
     try {
       await request(next, session, 'open', { columns: 100, rows: 28 }, controller.signal)
       if (!controller.signal.aborted) setConnection(next)

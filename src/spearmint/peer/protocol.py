@@ -105,7 +105,20 @@ def validate_frame(frame: dict, size: int, *, mesh: bool = False, relay: bool = 
             valid = frame.keys() == {"type", "nonce"} and matches(RANDOM_ID, frame["nonce"])
         case "request":
             method = frame.get('method')
-            if method in {'grove.deploy.upload', 'grove.voters.v1'}:
+            if method == 'grove.graft.v1' and isinstance(frame.get('params'), dict):
+                params = frame['params']
+                # A relay between two gateways in one Grove wraps the typed request once.
+                command = params.get('command') if params.get('op') == 'relay' else params
+                action = command.get('action') if isinstance(command, dict) else None
+                if action == 'deploy.write':
+                    limit = DEPLOY_UPLOAD
+                elif action in ('config-read', 'config-save'):
+                    limit = CONFIG_REQUEST
+                elif action == 'deploy.begin':
+                    limit = DEPLOY_REQUEST + REQUEST
+                else:
+                    limit = REQUEST
+            elif method in {'grove.deploy.upload', 'grove.voters.v1'}:
                 limit = DEPLOY_UPLOAD
             elif method == 'grove.deploy.v2':
                 limit = DEPLOY_REQUEST

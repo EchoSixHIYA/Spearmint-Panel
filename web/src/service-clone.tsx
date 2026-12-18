@@ -34,7 +34,7 @@ function savedJob(key: string) {
 export function CloneService({ source, serviceId, name, nodeName, onClose }: {
   source: string; serviceId: string; name: string; nodeName: string; onClose: () => void
 }) {
-  const { session, local, listedNodes, onUnauthorized } = useConsole()
+  const { session, local, networkNodes: listedNodes, onUnauthorized } = useConsole()
   const key = ['spearmint-clone', sessionScope(session), source, serviceId].join('/')
   const [job, setJob] = useState(() => savedJob(key))
   const [receipt, setReceipt] = useState<Receipt>()
@@ -44,7 +44,7 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
   const [revision, reload] = useState(0)
   const [capabilities, setCapabilities] = useState<Record<string, Capability | null>>({})
   const sourceId = plan?.clone.node ?? (source === 'local' ? local.data?.node_id : source)
-  const candidates = listedNodes.filter(node => node.id !== sourceId && (node.local || node.peer?.enabled)
+  const candidates = listedNodes.filter(node => node.id !== sourceId && (!node.peer?.graft || node.peer.graft.management) && (node.local || node.peer?.enabled)
     && !['disabled', 'quarantined'].includes(node.status))
   const query = candidates.filter(node => ['online', 'idle'].includes(node.status)).map(node => node.id).sort().join(',')
   const targetNode = candidates.find(node => node.id === target)

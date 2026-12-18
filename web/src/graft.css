@@ -25,6 +25,9 @@
 .graft-partner,.graft-health { display:flex; gap:12px; align-items:center }
 .graft-partner i,.graft-legend span::before { display:inline-block; width:9px; height:9px; background:#72b7fa; border-radius:50%; content:'' }
 .graft-row small,.graft-peer-check small { display:block; color:#647c70; font-size:12px; margin-top:4px }
+.graft-partner { min-width:0; overflow-wrap:anywhere }
+.graft-partner i { flex-shrink:0 }
+.graft-branch i { margin-right:6px }
 .graft-switch { display:flex; align-items:center; padding:3px; background:#8d9e96; border:0; border-radius:24px; width:44px; height:25px; cursor:pointer }
 .graft-switch span { background:white; width:19px; height:19px; border-radius:50%; box-shadow:0 1px 4px #0c403425; transition:transform .16s }
 .graft-switch[aria-checked=true] { background:#237556 }
@@ -40,13 +43,16 @@
 .graft-boundary strong { display:block; color:#224c3a }
 .graft-workspace summary { cursor:pointer; font-size:13px; font-weight:600; color:#266649; padding:10px 0 }
 .graft-legend { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; color:#def1ea; font-size:12px; width:fit-content; margin:6px 0; position:relative; z-index:1 }
-.graft-legend span::before { margin-right:6px }
+.graft-legend span::before { margin-right:6px; background:hsl(var(--graft-hue,208) 82% 76%) }
 .graft-legend span:first-child::before { background:#98dead }
 .overview-network .mesh-map .mesh-node.is-graft,.overview-network .mesh-map .mesh-preview-node.is-graft .mesh-preview-marker {
-  background:#234e74; border-color:#91cafa; color:#f2faff; box-shadow:0 0 0 2px #66b9ff26 }
-.overview-network .mesh-map .mesh-node.is-graft:hover { background:#2d648f; border-color:#c1e4ff }
-.overview-network .mesh-node.is-graft .mesh-node-icon { background:#385f82; color:#cae9ff }
-.overview-network .mesh-connections .is-graft .mesh-wire { stroke:#98cdf8; stroke-dasharray:6 4 }
+  background:hsl(var(--graft-hue) 50% 25%); border-color:hsl(var(--graft-hue) 74% 75%);
+  color:#fff; box-shadow:0 0 0 2px hsl(var(--graft-hue) 75% 70% / .14) }
+.overview-network .mesh-map .mesh-node.is-graft:hover { background:hsl(var(--graft-hue) 50% 31%); border-color:hsl(var(--graft-hue) 90% 86%) }
+.overview-network .mesh-node.is-graft .mesh-node-icon { background:hsl(var(--graft-hue) 38% 34%); color:hsl(var(--graft-hue) 92% 93%) }
+.overview-network .mesh-connections :is(.is-graft,[data-graft]) .mesh-wire { stroke:hsl(var(--graft-hue) 80% 78%); stroke-dasharray:6 4 }
+.overview-network .mesh-connections :is(.is-graft,[data-graft]) circle { fill:hsl(var(--graft-hue) 80% 78%) }
+.graft-legend span { white-space:nowrap }
 @media(max-width:760px) {
   .graft-row { grid-template-columns:1fr auto; gap:12px }
   .graft-switch { grid-row:1; grid-column:2 }

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { type NodeView } from './console-data'
+import { graftGroups, type NodeView } from './console-data'
 import { Icon, nodeConnectionLabel, shortId } from './ui'
 import { NetworkCanvas } from './network-canvas'
 import { useNetworkMemory, type RememberedEdge } from './network-memory'
@@ -53,7 +53,22 @@ function reportedLinks(nodes: NodeView[], current: NodeView, paths: Map<string, 
   return { depths: graphLayers(current.id, depths.keys(), [...links.values()], rememberedDepths), alternativeOnly, links: [...links.values()] }
 }
 
-function Connections({ links, radial = false }: { links: Link[]; radial?: boolean }) {
+function graftColor(node?: NodeView) {
+  const hue = node?.peer?.graft?.hue
+  return hue == null ? undefined : { '--graft-hue': hue } as CSSProperties
+}
+
+export function GraftLegend({ nodes }: { nodes: NodeView[] }) {
+  const groups = graftGroups(nodes.map(n => n.peer))
+  if (!groups.length) return null
+  return <a className="graft-legend" href="#/federation"><span>本 Grove</span>
+    {groups.map(({ realm, name, depth, hue, count }) =>
+      <span key={realm} style={{ '--graft-hue': hue } as CSSProperties} title={name + ' · ' + depth + ' 层嫁接'}>{name} · {count} 台</span>
+    )} 管理嫁接 ↗
+  </a>
+}
+
+function Connections({ links, byId, radial = false }: { links: Link[]; byId: Map<string, NodeView>; radial?: boolean }) {
   const overlay = useRef<SVGSVGElement>(null)
   const [lines, setLines] = useState<Array<NonNullable<ReturnType<typeof linkGeometry>> & Pick<Link, 'id' | 'kind' | 'shared' | 'from' | 'to' | 'pending'>>>([])
   useLayoutEffect(() => {
@@ -85,7 +100,7 @@ function Connections({ links, radial = false }: { links: Link[]; radial?: boolea
     return () => observer.disconnect()
   }, [links, radial])
   return <svg ref={overlay} className="mesh-connections" aria-hidden="true">
-    {lines.map(({ id, x1, x2, y1, y2, path, kind, shared, from, to, pending }) => <g key={id} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to}>
+    {lines.map(({ id, x1, x2, y1, y2, path, kind, shared, from, to, pending }) => <g key={id} style={graftColor(byId.get(to))} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to} data-graft={byId.get(to)?.peer?.graft?.depth}>
       <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
       {shared && <path d={path} className="mesh-wire-shared" />}
       <circle cx={x1} cy={y1} r="3.5" /><circle cx={x2} cy={y2} r="3.5" />
@@ -129,7 +144,7 @@ function NetworkPreview({ current, levels, byId, links, paths }: {
 
   return <div className="mesh-preview" role="group" aria-label={`已报告的网络拓扑，${positions.length} 个节点，${links.length} 条链路`}
     style={{ width, height }}>
-    <Connections links={links} radial />
+    <Connections byId={byId} links={links} radial />
     {positions.map(({ id, x, y }) => {
       const node = byId.get(id)
       const name = node?.name ?? shortId(id)
@@ -144,7 +159,7 @@ function NetworkPreview({ current, levels, byId, links, paths }: {
       </>
       const props = {
         className: `mesh-preview-node${node?.peer?.graft ? ' is-graft' : ''}${node?.local ? ' is-local' : ''}${node?.status === 'online' ? ' is-online' : ''}`,
-        style: { left: x - extent.left + 64, top: y - extent.top + 59 },
+        style: { ...graftColor(node), left: x - extent.left + 64, top: y - extent.top + 59 },
         title: label,
       }
       return node ? <a key={id} {...props} href={`#/nodes/${id}`} aria-label={label}>{marker}</a>
@@ -161,7 +176,7 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
 }) {
   const online = node.status === 'online'
   const latency = online ? node.peer?.rtt_ms : null
-  const props = { className: `mesh-node${node.peer?.graft ? ' is-graft' : ''}${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
+  const props = { style: graftColor(node), className: `mesh-node${node.peer?.graft ? ' is-graft' : ''}${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
     'data-mesh-node': plotted ? node.id : undefined, title: node.peer?.graft ? node.peer.graft.name + ' · ' + node.name : marker ? undefined : node.name,
     'aria-label': marker ? [node.name, node.local && '当前节点', nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
   const card = marker ? <>
@@ -248,7 +263,7 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
         const first = line[0], last = line.at(-1)!
         const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
         const highlighted = active === from || active === to
-        return <g key={id} data-from={from} data-to={to}
+        return <g key={id} style={graftColor(byId.get(to))} data-from={from} data-to={to}
           className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft ? ' is-graft' : ''}`}>
           <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
           <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
@@ -293,7 +308,7 @@ export function NetworkMap({ mini = false, compact = false, rings = false, stats
           resources={resources} target={target} onNodeMenu={onNodeMenu} statsSlot={statsSlot} />
         : <div className="mesh-graph" role="group" aria-label={`已报告的网络拓扑，${depths.size} 个节点，${links.length} 条链路`}
           style={compact ? { '--mesh-level-count': levels.size } as CSSProperties : undefined}>
-          <Connections links={links} />
+          <Connections byId={byId} links={links} />
           {[...levels].map(([depth, members]) => <section className="mesh-level" key={depth}>
             <h4 title="按连接关系排列；实际活动路径与跳数请查看节点的路径诊断">{depth === 0 ? '当前节点' : `第 ${depth} 层`}</h4>
             <div className="mesh-level-nodes">{members.map((id) => {

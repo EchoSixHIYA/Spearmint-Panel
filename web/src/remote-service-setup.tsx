@@ -56,8 +56,8 @@ function setupError(error: unknown, onUnauthorized: () => void) {
 }
 
 export function GroveServiceSetup({ targetId, session, onUnauthorized }: SetupProps & { targetId?: string }) {
-  const { memberNodes, listedNodes, local, localName } = useConsole()
-  const targets = memberNodes ?? listedNodes
+  const { memberNodes, listedNodes, networkNodes, local, localName } = useConsole()
+  const targets = [...(memberNodes ?? listedNodes), ...networkNodes.filter(node => node.peer?.graft?.management)]
   const nodeId = targetId === local.data?.node_id ? undefined : targetId
   const remote = targets.find(node => node.id === nodeId && !node.local)
   const nodePicker = <label className="field-label registration-node">
@@ -65,7 +65,7 @@ export function GroveServiceSetup({ targetId, session, onUnauthorized }: SetupPr
     <select className="input" value={nodeId || ''} onChange={event => { location.hash = withReturn(groveServiceRegistrationHref(event.target.value), returnRoute()) }}>
       <option value="">{localName === '本机节点' ? localName : `${localName} · 本机`}</option>
       {nodeId && !remote && <option value={nodeId}>正在确认所选节点</option>}
-      {targets.filter(node => !node.local).map(node => <option key={node.id} value={node.id}>{node.name}</option>)}
+      {targets.filter(node => !node.local).map(node => <option key={node.id} value={node.id}>{node.name}{node.peer?.graft ? ' · ' + node.peer.graft.name : ''}</option>)}
     </select>
   </label>
   return <div className="service-registration">

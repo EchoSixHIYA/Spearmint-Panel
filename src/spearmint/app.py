@@ -905,9 +905,11 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         return grove_metadata.profiles(store)
 
     @app.put('/api/v1/grove/node-profiles/{node_id}')
-    def set_grove_node_profile(node_id: str, request: Request, data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
+    async def set_grove_node_profile(node_id: str, request: Request, data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
         require_origin(request)
         body = grove_model(GroveNodeProfile, data)
+        if node_id in grafts.targets:
+            return await grafts.request(node_id, actor, 'profile', body.model_dump())
         return grove_metadata.save_profile(store, actor, node_id, body.note, node_type=body.node_type, icon=body.icon)
 
     @app.put('/api/v1/grove/node-notes/{node_id}')
@@ -1025,6 +1027,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     async def deployment_call(target, action, body, actor):
         if target in ('local', node_id):
             return await remote.work(deployments.request, service_setup.LocalAdmin(actor), action, body)
+        if target in grafts.targets:
+            return await grafts.request(target, actor, 'deploy.' + action, body)
         pair = remote.pair_for(target)
         identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'deployment')
         params = {'identity': identity, 'action': action, 'body': body}
@@ -1128,10 +1132,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         if target in ('local', node_id):
             return await remote.work(deployments.write_bytes, service_setup.LocalAdmin(actor), identifier, offset, bytes(data), digest)
         from .peer.protocol import wire_b64
-        pair = remote.pair_for(target)
-        identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'deployment')
-        return await remote.call(target, deployments.upload_method, {'identity': identity, 'action': 'write',
-                                 'body': {'job': identifier, 'offset': offset, 'data': wire_b64(bytes(data)), 'sha256': digest}}, diagnostic=True)
+        return await deployment_call(target, 'write', {'job': identifier, 'offset': offset,
+                                     'data': wire_b64(bytes(data)), 'sha256': digest})
 
     @app.post('/api/v1/peers/{target}/workspace/{action}')
     async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save', 'mesh-port'],
@@ -1169,6 +1171,9 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         owner = auth.digest(actor.token_hash.hex()).hex()[:32]
         if target in ('local', node_id):
             return await remote.work(terminals.request, service_setup.LocalAdmin(actor), node_id, owner, identifier, action, body)
+        if target in grafts.targets:
+            return await grafts.request(target, actor, 'terminal.' + action,
+                                        {'owner': owner, 'session': identifier, 'data': body})
         pair = remote.pair_for(target)
         identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'terminal')
         return await remote.call(target, terminals.method, {'identity': identity, 'owner': owner, 'session': identifier,
@@ -1180,6 +1185,8 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                                    body: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
         if node_id in ('local', remote.local_id):
             return await remote.work(remote.service_setup.setup, service_setup.LocalAdmin(actor), action, body)
+        if node_id in grafts.targets:
+            return await grafts.request(node_id, actor, 'setup.' + action, body)
         pair = remote.pair_for(node_id)
         identity = await remote.work(grove_service_admin.source_grant, store, remote.local_id, pair, actor, 'services')
         return await remote.call(node_id, service_setup.METHOD, {'identity': identity, 'action': action, 'body': body},
@@ -1500,6 +1507,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     @app.get("/api/v1/peers/{node_id}/route")
     async def peer_route(node_id: str, probe: bool = False, _actor: auth.Actor = Depends(require_admin)):
+        if node_id in grafts.targets:
+            links = await grafts.overview(_actor)
+            target = next((n for link in links for n in link['nodes'] if n['node_id'] == node_id), None)
+            if not target or not target['path']:
+                raise PeerError('OFFLINE', '嫁接路径已断开。')
+            if probe:
+                await grafts.request(node_id, _actor, 'host', {}, target['connection_id'])
+            return {'path': target['path'], 'business_session_selected': True, 'diagnostics': None}
         failure = {}
         if probe:
             candidate = remote.routing.lookup(node_id)

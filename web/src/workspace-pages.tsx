@@ -54,8 +54,9 @@ export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: 
   const [tab, setTab] = useState(initialTab || (nodeResourcesTarget(location.hash.split('?')[0]) ? 'resources' : params.get('tab') || 'overview'))
   if (!selected) return <Panel><EmptyState title="正在等待节点目录" /></Panel>
   const online = selected.status === 'online'
-  if (selected.peer?.graft) return <>
-    <div className="workspace-context"><strong>{selected.peer.graft.name} · {selected.name}</strong>
+  const external = selected.peer?.graft
+  if (external && !external.management) return <>
+    <div className="workspace-context"><strong>{external.name} · {selected.name}</strong>
       <NodeConnectionBadge node={selected} /><a href="#/federation">管理嫁接 ↗</a></div>
     <Tabs label="嫁接节点" current={tab === 'resources' ? tab : 'services'} onChange={setTab}
       items={[{ id: 'services', label: '服务' }, { id: 'resources', label: '资源' }]} />
@@ -63,17 +64,17 @@ export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: 
   </>
   return <>{!embedded && <><a className="back-link" href={returnRoute('#/nodes')}>返回来源</a><PageHeading eyebrow="INFRASTRUCTURE / NODE" title={selected.name} description="在当前面板查看目标节点和管理服务。">
     <a className="btn btn-secondary" href={withReturn(`#/ssh/${selected.id}`)}>终端与文件</a><a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(selected.id))}>登记服务</a>
-  </PageHeading></>}<div className="workspace-context"><span>当前面板 <strong>{localName}</strong></span><Icon name="arrow-right" size={15} /><span>目标节点 <strong>{selected.name}</strong></span><NodeConnectionBadge node={selected} /></div>
-    <Tabs label="节点工作区" current={tab} onChange={setTab} items={[{ id: 'overview', label: '概况' }, { id: 'services', label: '服务' }, { id: 'network', label: '网络' }, { id: 'resources', label: '资源' }, { id: 'version', label: '版本' }]} />
+  </PageHeading></>}<div className="workspace-context"><span>当前面板 <strong>{localName}</strong></span><Icon name="arrow-right" size={15} /><span>目标节点 <strong>{selected.name}</strong>{external && ' · ' + external.name}</span><NodeConnectionBadge node={selected} /></div>
+    <Tabs label="节点工作区" current={tab} onChange={setTab} items={[{ id: 'overview', label: '概况' }, { id: 'services', label: '服务' }, { id: 'network', label: '网络' }, { id: 'resources', label: '资源' }, ...(!external ? [{ id: 'version', label: '版本' }] : [])]} />
     {tab === 'overview' && <div className="columns-2"><Panel title="节点信息"><dl className="facts"><div><dt>节点标识</dt><dd><CopyValue value={selected.id} short /></dd></div><div><dt>节点类型</dt><dd>{nodeTypes[selected.nodeType ?? 'generic'].label}</dd></div><div><dt>面板地址</dt><dd>{publicPanelLabel(selected.memberOrigin || (selected.local ? location.origin : undefined))}</dd></div><div><dt>连接</dt><dd>{selected.activePath?.length ? `${selected.activePath.length - 1} 跳` : selected.local ? '当前面板' : '暂无活动路径'}</dd></div></dl></Panel><Panel title="节点资料"><NodeNote nodeId={selected.id} onSave={onSave} /></Panel></div>}
     {tab === 'services' && <ServiceList key={selected.id} initialNode={selected.id} embedded />}
     {tab === 'network' && <div className="stack">
-      {admin && <MeshPortPanel key={selected.id} nodeId={selected.id} target={selected.local ? 'local' : selected.id} />}
+      {admin && !external && <MeshPortPanel key={selected.id} nodeId={selected.id} target={selected.local ? 'local' : selected.id} />}
       {!selected.local && <Panel title="网络路径"><TopologyPaths key={selected.id} node={selected} /></Panel>}
       {selected.local && !admin && <p className="muted">在拓扑中选择其他节点查看连接路径。</p>}
     </div>}
     {tab === 'resources' && (online ? <NodeSample target={selected.local ? 'local' : selected.id} full /> : <Notice tone="amber">目标节点当前不可达，等待连接恢复后读取真实采样。</Notice>)}
-    {tab === 'version' && <Panel title="版本与更新"><p>查看目标节点版本和群组更新结果。</p><a className="btn btn-primary" href={`#/maintenance/${selected.id}`}>查看版本与更新</a></Panel>}
+    {!external && tab === 'version' && <Panel title="版本与更新"><p>查看目标节点版本和群组更新结果。</p><a className="btn btn-primary" href={`#/maintenance/${selected.id}`}>查看版本与更新</a></Panel>}
   </>
 }
 

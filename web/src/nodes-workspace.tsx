@@ -1,3 +1,4 @@
+import { GraftLegend } from './network-map'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useConsole, refreshConsole, type NodeView, type Preferences } from './console-data'
@@ -19,7 +20,8 @@ type Menu = { node: NodeView; anchor: NodeMenuAnchor }
 
 function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: boolean) => void; voting: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
-  const items = node.peer?.graft ? [
+  const external = node.peer?.graft
+  const items = external && !external.management ? [
     { label: '查看节点服务', icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
     { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
     { label: '管理嫁接', icon: 'git-merge', route: '#/federation', section: true },
@@ -29,10 +31,10 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
     { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
     { label: '登记服务', icon: 'plus', route: groveServiceRegistrationHref(node.id) },
     { label: '打开终端与文件', icon: 'terminal', route: `#/ssh/${node.id}`, section: true },
-    { label: '从此节点播种', icon: 'sprout', route: `#/seeds?source=${node.id}` },
+    ...(!external ? [{ label: '从此节点播种', icon: 'sprout', route: `#/seeds?source=${node.id}` }] : []),
     ...(!node.local ? [{ label: '路径诊断', icon: 'route', route: `#/topology/${node.id}` }] : []),
-    { label: '版本与更新', icon: 'package', route: `#/maintenance/${node.id}` },
-    { label: '移动节点', icon: 'wind', route: '#/pollen', planned: true, section: true },
+    ...(!external ? [{ label: '版本与更新', icon: 'package', route: `#/maintenance/${node.id}` },
+    { label: '移动节点', icon: 'wind', route: '#/pollen', planned: true, section: true }] : []),
     { label: '嫁接', icon: 'git-merge', route: '#/federation' },
   ]
   useLayoutEffect(() => {
@@ -77,7 +79,7 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
 export function NodesWorkspace({ page, nodeId, onSave }: {
   page: string; nodeId?: string; onSave: (preferences: Preferences) => void
 }) {
-  const { networkNodes: listedNodes, grafts, local, session, onUnauthorized, groveDetails, groveError, directoryCurrent } = useConsole()
+  const { networkNodes: listedNodes, local, session, onUnauthorized, groveDetails, groveError, directoryCurrent } = useConsole()
   const [nodeAccess, setNodeAccess] = useState(() => new URLSearchParams(location.hash.split('?')[1]).get('join') === '1')
   const [menu, setMenu] = useState<Menu>()
   const [statsSlot, setStatsSlot] = useState<HTMLDivElement | null>(null)
@@ -120,9 +122,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
           <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? '邀请节点' : '设置 Grove'}</button>
           <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />添加节点</a></div>
       </header>
-      {grafts.data?.some(g => g.online) && !grafts.error && <a className="graft-legend" href="#/federation">
-        <span>本 Grove</span>{grafts.data.filter(g => g.online).map(g => <span key={g.id}>{g.name} · {g.nodes.length} 台</span>)} 管理嫁接 ↗
-      </a>}
+      <GraftLegend nodes={listedNodes} />
       <div className="nodes-network-tools"><span>{listedNodes.length ? `${listedNodes.length} 个节点 · ${listedNodes.filter(node => node.status === 'online').length} 个当前连通` : 'Grove 网络'}</span>
         <div className="nodes-ring-stats" ref={setStatsSlot} />
         <form onSubmit={find} className="nodes-network-search"><Icon name="search" size={15} /><input ref={search} type="search" aria-label="查找节点" list="nodes-search-options"
@@ -146,7 +146,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
 }
 
 export function NodeTerminalDialogs({ target }: { target?: string }) {
-  const { listedNodes } = useConsole()
+  const { networkNodes: listedNodes } = useConsole()
   const [retained, setRetained] = useState<string[]>([])
   const targets = target && validNode(target) && !retained.includes(target) ? [...retained, target] : retained
   function retain(nodeId: string, keep: boolean) {

@@ -19,6 +19,7 @@ BUFFER_SIZE = 1024 * 1024
 OUTPUT_SIZE = 32768
 # Keep an authenticated PTY through background-tab timer throttling and Mesh reconnects.
 IDLE_SECONDS = 180
+GRAFT_IDLE_SECONDS = 20
 MAX_SESSIONS = 8
 SESSIONS_PER_SOURCE = 4
 SESSIONS_PER_ACCOUNT = 4
@@ -132,6 +133,8 @@ class TerminalSession:
         if not integer(offset, 0, 2**53 - 1):
             raise PeerError('INVALID_REQUEST', 'Invalid file offset')
         with self.files_lock:
+            if self.closed:
+                raise PeerError('TERMINAL_CLOSED', 'The terminal session has ended')
             if action == 'list' and body.keys() <= {'operation', 'path', 'offset'}:
                 return directory(path_for(body.get('path', '')), offset)
             if action == 'read' and body.keys() <= {'operation', 'path', 'offset', 'version'}:
@@ -204,6 +207,8 @@ class TerminalService:
                             raise PeerError('BUSY', 'Close an existing terminal before opening another')
                         backend = open_terminal(body['columns'], body['rows'])
                         session = TerminalSession(key, backend, actor)
+                        if source.startswith('graft:'):
+                            session.expires = monotonic() + GRAFT_IDLE_SECONDS
                         session.start()
                         try:
                             with self.state.connect(write=True) as db:
@@ -222,7 +227,7 @@ class TerminalService:
                 elif session is None:
                     raise PeerError('TERMINAL_CLOSED', 'The terminal session has ended')
                 else:
-                    session.expires = monotonic() + IDLE_SECONDS
+                    session.expires = monotonic() + (GRAFT_IDLE_SECONDS if source.startswith('graft:') else IDLE_SECONDS)
             if action == 'close':
                 if session is not None:
                     session.close()
@@ -238,6 +243,15 @@ class TerminalService:
         except ValueError as error:
             raise PeerError('INVALID_REQUEST', 'Invalid terminal data') from error
         raise PeerError('INVALID_REQUEST', 'Unknown terminal action')
+
+    def disconnect_graft(self, link, channel):
+        # Invalidate ownership before cleaning up the PTY and partial file uploads.
+        with self.lock:
+            closing = [key for key, session in self.sessions.items()
+                       if session.owner[0] == 'graft:' + link + ':' + channel]
+            sessions = [self.sessions.pop(key) for key in closing]
+        for session in sessions:
+            session.close()
 
     def reap(self):
         with self.lock:

@@ -51,15 +51,15 @@ def pem(der):
 
 
 def issue(key, link, realm, name, host, port, reply_to=''):
-    claim = {'link': link, 'realm': realm, 'name': name, 'node': node_id(key.public_key()),
+    claim = {'management': 2, 'link': link, 'realm': realm, 'name': name, 'node': node_id(key.public_key()),
              'host': public_host(host), 'port': port, 'reply_to': reply_to, 'issued': int(time())}
     cert = certificate(key, link).public_bytes(serialization.Encoding.DER)
-    return 'SPG1.' + wire_b64(grove.encoded({'cert': wire_b64(cert), 'proof': grove.signed(DOMAIN, claim, key)}))
+    return 'SPG2.' + wire_b64(grove.encoded({'cert': wire_b64(cert), 'proof': grove.signed(DOMAIN, claim, key)}))
 
 
 def inspect_code(code, *, fresh=True):
     try:
-        if not isinstance(code, str) or not code.startswith('SPG1.'):
+        if not isinstance(code, str) or not code.startswith(('SPG1.', 'SPG2.')):
             raise ValueError
         data = json.loads(parse_b64(code[5:], 4096))
         cert = x509.load_der_x509_certificate(parse_b64(data['cert'], 1024))
@@ -67,6 +67,10 @@ def inspect_code(code, *, fresh=True):
         node = node_id(key)
         cert.verify_directly_issued_by(cert)
         claim = grove.verified(DOMAIN, data['proof'], key.public_bytes_raw(), limit=2048)
+        # Existing signed links remain service-only. Never infer consent from a version upgrade.
+        if (code.startswith('SPG2.') != (claim.get('management') == 2)
+                or fresh and not code.startswith('SPG2.')):
+            raise ValueError
         if (claim['node'] != node or not RANDOM_ID.fullmatch(claim['link'])
                 or cert.subject != x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, claim['link'])])
                 or not isinstance(claim['name'], str) or not 1 <= len(claim['name']) <= 40
@@ -87,17 +91,25 @@ def digest(code):
 
 
 class Transport:
-    def __init__(self, state, local, receive):
+    def __init__(self, state, local, receive, disconnected=None):
+        self.disconnected = disconnected
         self.state, self.local, self.receive = state, local, receive
         self.bindings = {}
         self.channels = {}
         self.dialing = {}
 
+    def detach(self, link, session):
+        if self.channels.get(link) is session:
+            del self.channels[link]
+            session.writer.close()
+            if self.disconnected:
+                self.disconnected(link, session.connection_id)
+
     def configure(self, pairs):
         for link in self.bindings.keys() - pairs.keys():
             del self.bindings[link]
-            if channel := self.channels.pop(link, None):
-                channel.writer.close()
+            if channel := self.channels.get(link):
+                self.detach(link, channel)
             if task := self.dialing.pop(link, None):
                 task.cancel()
         for link, codes in pairs.items():
@@ -146,20 +158,19 @@ class Transport:
         if previous:
             if inbound != (self.local > binding[1]['node']):
                 return
-            previous.writer.close()
+            self.detach(link, previous)
 
         async def handle(method, params):
             if method != METHOD or self.channels.get(link) is not session:
                 raise PeerError('DENIED', '此操作仅限本 Grove。')
-            return await self.receive(link, params)
+            return await self.receive(link, params, session.connection_id)
 
         session = Session(reader, writer, handle)
         self.channels[link] = session
         try:
             await session.run()
         finally:
-            if self.channels.get(link) is session:
-                del self.channels[link]
+            self.detach(link, session)
 
     async def dial(self, link, peer):
         host = peer['host']

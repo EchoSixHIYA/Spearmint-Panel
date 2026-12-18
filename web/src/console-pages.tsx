@@ -1,3 +1,4 @@
+import { GraftLegend } from './network-map'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api, READ_TIMEOUT_MS, timestamp } from './api'
 import { eventLabel, refreshConsole, useConsole, type AuditEntry, type NodeView, type PeerReputation, type Preferences } from './console-data'
@@ -84,7 +85,7 @@ function AuditList({ entries }: { entries: AuditEntry[] }) {
 }
 
 export function OverviewPage() {
-  const { admin, services, audit, grafts } = useConsole()
+  const { admin, services, audit, networkNodes } = useConsole()
   return <>
     <section className="hero-garden overview-network" aria-labelledby="page-title">
       <header className="overview-network-heading">
@@ -96,9 +97,7 @@ export function OverviewPage() {
           {admin && <a className="btn btn-white" href="#/seeds"><Icon name="plus" size={16} />添加节点</a>}
         </div>
       </header>
-      {!grafts.error && grafts.data?.some(g => g.online) && <a className="graft-legend" href="#/federation">
-        <span>本 Grove</span>{grafts.data.filter(g => g.online).map(g => <span key={g.id}>{g.name} · {g.nodes.length} 台</span>)} 管理嫁接 ↗
-      </a>}
+      <GraftLegend nodes={networkNodes} />
       <div className="overview-network-layout">
         <div className="overview-network-main" aria-label="节点连接拓扑"><NetworkMap compact /></div>
         <aside className="overview-network-mini" aria-labelledby="overview-node-map-title">
@@ -192,13 +191,14 @@ function MemberDirectoryNotice() {
 }
 
 export function NodeNote({ nodeId, onSave }: { nodeId: string; onSave: (value: Preferences) => void }) {
-  const { preferences, nodeNotes, nodeProfiles, listedNodes, session, grove } = useConsole()
+  const { preferences, nodeNotes, nodeProfiles, networkNodes: listedNodes, session, grove } = useConsole()
   const [draft, setDraft] = useState<NodeProfile>()
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
   const shared = !!grove.data?.realm
-  const profile = nodeProfiles[nodeId]
-  const stored = { note: nodeNotes[nodeId] ?? '', node_type: profile?.node_type ?? 'generic', icon: profile?.icon ?? 'auto' } satisfies NodeProfile
+  const projected = listedNodes.find(n => n.id === nodeId)?.peer?.graft?.profile
+  const profile = projected ?? nodeProfiles[nodeId]
+  const stored = { note: projected?.note ?? nodeNotes[nodeId] ?? '', node_type: profile?.node_type ?? 'generic', icon: profile?.icon ?? 'auto' } satisfies NodeProfile
   const value = draft ?? stored
   const current = listedNodes.find(node => node.id === nodeId)
   useEffect(() => {
@@ -347,7 +347,7 @@ export function NodesPage({ nodeId, resources = false, onSave }: { nodeId?: stri
 }
 
 export function TopologyPaths({ node }: { node: NodeView }) {
-  const { listedNodes, directoryCurrent, meshCurrent, local, onUnauthorized } = useConsole()
+  const { networkNodes: listedNodes, directoryCurrent, meshCurrent, local, onUnauthorized } = useConsole()
   const [route, setRoute] = useState<{ path: string[]; business_session_selected?: boolean; connection_error?: { code: string; detail: string } }>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
