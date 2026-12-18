@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 
 
 METHOD = 'mesh.observe'
+DIAL_CAPABILITY = 'mesh.observe.dial'
+DIRECTIONS = ('inbound', 'outbound', 'both')
 LIMIT = 16
 TTL = 20
 INTERVAL = 10
@@ -22,6 +24,7 @@ class Evidence:
     method: str
     sampled_at: float
     expires: float
+    dial_direction: str | None = None
 
 
 class Observations:
@@ -47,7 +50,10 @@ class Observations:
                 continue
             age = now - neighbor.session.last_pong
             if 0 <= age < TTL:
-                records.append({'node_id': node, 'method': 'direct', 'age_seconds': round(age, 3), 'ttl_seconds': TTL})
+                record = {'node_id': node, 'method': 'direct', 'age_seconds': round(age, 3), 'ttl_seconds': TTL}
+                if DIAL_CAPABILITY in link.capabilities:
+                    record['dial_direction'] = neighbor.dial_direction
+                records.append(record)
         return {'records': records[:LIMIT]}
 
     def accept(self, link: 'Neighbor', payload: dict) -> None:
@@ -59,7 +65,13 @@ class Observations:
         now = self.clock()
         records = {}
         for record in payload['records']:
-            if (not isinstance(record, dict) or record.keys() != {'node_id', 'method', 'age_seconds', 'ttl_seconds'}
+            fields = {'node_id', 'method', 'age_seconds', 'ttl_seconds'}
+            if isinstance(record, dict) and 'dial_direction' in record:
+                if (DIAL_CAPABILITY not in link.capabilities or record.get('method') != 'direct'
+                        or record['dial_direction'] not in DIRECTIONS):
+                    raise PeerError('PROTOCOL', 'Invalid observation dial direction')
+                fields.add('dial_direction')
+            if (not isinstance(record, dict) or record.keys() != fields
                     or not isinstance(record['node_id'], str) or record['node_id'] in records
                     or not isinstance(record['method'], str) or record['method'] not in {'local', 'direct'}
                     or record['method'] == 'local' and record['node_id'] != link.pair.node_id
@@ -73,7 +85,8 @@ class Observations:
             pair = self.manager.pairs.get(node)
             age, ttl = record['age_seconds'], record['ttl_seconds']
             if pair is not None and pair.enabled and age < ttl:
-                accepted[link.pair.node_id, node] = Evidence(link, node, record['method'], now - age, now + ttl - age)
+                accepted[link.pair.node_id, node] = Evidence(
+                    link, node, record['method'], now - age, now + ttl - age, record.get('dial_direction'))
         self.evidence = {key: value for key, value in self.evidence.items() if key[0] != link.pair.node_id}
         self.evidence.update(accepted)
         self.expire()
@@ -89,7 +102,8 @@ class Observations:
         now = self.clock()
         return [{'observer_node_id': value.reporter.pair.node_id, 'method': value.method,
                  'age_seconds': round(max(0, now - value.sampled_at), 3),
-                 'remaining_seconds': round(max(0, value.expires - now), 3)}
+                 'remaining_seconds': round(max(0, value.expires - now), 3),
+                 **({'dial_direction': value.dial_direction} if value.dial_direction else {})}
                 for _, value in sorted(self.evidence.items()) if value.node == node]
 
     def targets(self) -> set[str]:

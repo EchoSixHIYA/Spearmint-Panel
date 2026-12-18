@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import errno
 from ipaddress import ip_address, ip_network
 import json
@@ -27,7 +27,7 @@ from .pairing import Pair, configured, members
 from .quarantine import entries as quarantine_entries
 from .protocol import DEADLINE, RELAY_CAPABILITY, PeerError, ProtocolError, encode, receive
 from .routing import CAPABILITY as ROUTING_CAPABILITY, MULTIPATH_CAPABILITY
-from .observations import METHOD as OBSERVE_METHOD
+from .observations import DIAL_CAPABILITY, METHOD as OBSERVE_METHOD
 from .neighbors import LIMIT as NEIGHBORS, Neighbors
 from .session import Session, close_stream
 
@@ -95,6 +95,19 @@ class Neighbor:
     grove_address: GroveAddress | None = None
     dialed_endpoint: Endpoint | None = None
 
+    # Both peers can complete a handshake before rank selects one live session.
+    # Keep evidence only for this continuous adjacency, never for routing decisions.
+    dialers: set[str] = field(default_factory=set, init=False, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.dialers.add(self.initiator)
+
+    @property
+    def dial_direction(self) -> str:
+        if len(self.dialers) > 1:
+            return 'both'
+        return 'inbound' if self.initiator == self.pair.node_id else 'outbound'
+
 
 class PeerManager:
     def __init__(self, state: State, local_id: str, handler: RpcHandler = diagnostic_rpc, *,
@@ -157,7 +170,7 @@ class PeerManager:
         if neighbor and not neighbor.session.closed:
             status = {"status": "online", "session_id": neighbor.generation, "tls": "TLSv1.3",
                       "connected_at": neighbor.connected_at, "initiator_node_id": neighbor.initiator,
-                      "connected_ip": neighbor.address,
+                      "connected_ip": neighbor.address, "dial_direction": neighbor.dial_direction,
                       **neighbor.session.link_metrics()}
         elif self.listener_error and pair.node_id in self.admitted:
             status = {"status": "error", "detail": self.listener_error}
@@ -458,7 +471,7 @@ class PeerManager:
             if self.relay_enabled:
                 capabilities.append(RELAY_CAPABILITY)
                 if self.adaptive:
-                    capabilities.extend((MULTIPATH_CAPABILITY, OBSERVE_METHOD))
+                    capabilities.extend((MULTIPATH_CAPABILITY, OBSERVE_METHOD, DIAL_CAPABILITY))
         return capabilities
 
     async def authenticate(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
@@ -507,7 +520,10 @@ class PeerManager:
         initiator = self.local_id if expected is not None else node
         rank = (initiator != min(self.local_id, node), generation)
         previous = self.neighbors.get(node)
+        same_link = previous is not None and previous.pair == pair and not previous.session.closed and not pair.legacy
         if previous and (pair.legacy or previous.rank <= rank):
+            if same_link:
+                previous.dialers.add(initiator)
             return
         if previous is None and self.scheduler and not self.scheduler.accept(pair, inbound=expected is None):
             raise ProtocolError('Automatic neighbor trial or protected capacity is occupied')
@@ -520,6 +536,8 @@ class PeerManager:
                           relay=control is not None and self.relay_enabled and RELAY_CAPABILITY in capabilities,
                           handshake_started=started_at)
         neighbor = Neighbor(pair, session, generation, rank, initiator, time.time(), address, capabilities, grove_address, dialed_endpoint)
+        if previous and same_link:
+            neighbor.dialers.update(previous.dialers)
         self.neighbors[node] = neighbor
         self.established[node] = self.established.get(node, 0) + 1
         if self.scheduler:
