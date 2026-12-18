@@ -19,7 +19,14 @@ class GroveEndpointsTest(unittest.TestCase):
     def test_public_member_bootstraps_without_waiting_for_an_endpoint_gossip_round(self):
         trust = GroveMembers('owned', {self.local: 'https://localhost:18443', self.remote: 'https://59.110.115.144:8765'})
         result = self.endpoints.update(trust, {self.remote: self.pair})
-        self.assertEqual(result[self.remote], (('59.110.115.144', 8766),))
+        self.assertEqual(result[self.remote], (('59.110.115.144', 18766), ('59.110.115.144', 8766)))
+
+    def test_explicit_old_or_custom_ports_take_precedence_over_defaults(self):
+        trust = GroveMembers('owned', {self.remote: 'https://59.110.115.144:443'})
+        for port in (8766, 27777):
+            self.pair.port = port
+            self.assertEqual(self.endpoints.update(trust, {self.remote: self.pair})[self.remote],
+                             (('59.110.115.144', port),))
 
     def test_loopback_member_has_no_fabricated_lan_destination(self):
         trust = GroveMembers('owned', {self.local: 'https://localhost:18443', self.remote: 'https://localhost:18778'})
@@ -54,7 +61,7 @@ class GroveEndpointsTest(unittest.TestCase):
         self.pair.remote_pem = b'remote'
         self.pair.fingerprint = 'a' * 64
         pairs = {self.remote: self.pair}
-        self.assertEqual(self.endpoints.update(members, pairs)[self.remote], (('192.168.1.47', 8766),))
+        self.assertEqual(self.endpoints.update(members, pairs)[self.remote], (('192.168.1.47', 18766), ('192.168.1.47', 8766)))
         moved = SimpleNamespace(**(vars(self.pair) | {'bind_ip': '192.168.1.83', 'listen_port': 18766}))
         leaf = SimpleNamespace(public_key=remote_key.public_key)
         prefix = 'spearmint.peer.grove_endpoints.'
@@ -69,7 +76,7 @@ class GroveEndpointsTest(unittest.TestCase):
             self.assertNotIn(self.remote, self.endpoints.update(members, pairs))
         self.assertEqual(members.origins[self.remote], origin)
         public = GroveMembers('owned', {self.remote: 'https://59.110.115.144:8765'})
-        self.assertEqual(self.endpoints.update(public, pairs)[self.remote], (('59.110.115.144', 8766),))
+        self.assertEqual(self.endpoints.update(public, pairs)[self.remote], (('59.110.115.144', 18766), ('59.110.115.144', 8766)))
 
     def test_explicit_advertisement_takes_priority_over_interface(self):
         publisher = GroveEndpoints(self.local, self.key, advertise_ip='10.2.3.4', advertise_port=28766)

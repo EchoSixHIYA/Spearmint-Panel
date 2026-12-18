@@ -284,6 +284,7 @@ listener_override() {
         "$panel_port" "$panel_bind" "$cert_arg" "$key_arg"
 }
 
+# Existing systemd services without a port override used implicit 8765.
 panel_port=8765
 panel_bind=127.0.0.1
 panel_cert=
@@ -306,7 +307,7 @@ if [ -e "$port_config" ] || [ -L "$port_config" ]; then
         fail "Invalid panel listener configuration: $port_config"
     expected_drop_in=$port_config
 elif [ ! -e "$current" ] && [ ! -L "$current" ] && [ "$mode" != upgrade ] && [ "$mode" != recover ]; then
-    panel_port=${requested_port:-8765}
+    panel_port=${requested_port:-18443}
     panel_bind=${requested_bind:-127.0.0.1}
     panel_cert=$requested_cert
     panel_key=$requested_key
@@ -414,21 +415,60 @@ else
     trap - EXIT INT TERM
 fi
 
+ensure_listener_override() {
+    [ -z "$expected_drop_in" ] || return 0
+    mkdir -p -- "${port_config%/*}"
+    temporary=$(mktemp "$port_config.XXXXXXXX")
+    trap 'rm -f -- "$temporary"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    listener_override > "$temporary"
+    mv -T -- "$temporary" "$port_config"
+    trap - EXIT INT TERM
+    expected_drop_in=$port_config
+}
+
+# Query the same environment and state as the service. Keep the packaged
+# launch arguments intact so a later upgrade can still verify the unit.
+resolve_health_listener() {
+    if [ -f "$config" ] && [ -L "$current" ]; then
+        set -- listener-info --lines --bind "$panel_bind" --port "$panel_port"
+        if [ -n "$panel_cert" ]; then set -- "$@" --native; fi
+        effective=$(run_panel_command "$current" "$binary" "$@") || fail "Cannot resolve the panel listener."
+        panel_bind=$(printf '%s\n' "$effective" | sed -n '1p')
+        panel_port=$(printf '%s\n' "$effective" | sed -n '2p')
+        generated_cert=$(printf '%s\n' "$effective" | sed -n '3p')
+        valid_port "$panel_port" || fail "Invalid saved panel port."
+        if [ -n "$generated_cert" ]; then panel_cert=$generated_cert; fi
+    fi
+    panel_connect=$panel_bind
+    case "$panel_bind" in
+        0.0.0.0|localhost) panel_connect=127.0.0.1 ;;
+        *:*) panel_connect="[$panel_bind]"; panel_bind="[$panel_bind]" ;;
+    esac
+    if [ -n "$panel_cert" ]; then
+        health_url=$origin
+    else
+        health_url="http://127.0.0.1:$panel_port"
+    fi
+}
+
 panel_request() {
     path=$1
     shift
-    if response=$(curl -q --noproxy '*' -fsS --max-time 1 --connect-to "::$panel_bind:$panel_port" \
+    if response=$(curl -q --noproxy '*' -fsS --max-time 1 --connect-to "::$panel_connect:$panel_port" \
         -H "Host: ${origin#https://}" "$@" "$health_url$path"); then
         printf '%s\n' "$response"
         return
     fi
     # Reverse proxies may terminate public TLS and use a private localhost certificate upstream.
     [ -n "$panel_cert" ] &&
-        curl -q --noproxy '*' -fsS --max-time 1 --cacert "$panel_cert" --connect-to "::$panel_bind:$panel_port" \
+        curl -q --noproxy '*' -fsS --max-time 1 --cacert "$panel_cert" --connect-to "::$panel_connect:$panel_port" \
             -H "Host: ${origin#https://}" "$@" "https://localhost:$panel_port$path"
 }
 
-wait_ready() {
+wait_ready() (
+    resolve_health_listener
     expected=$1
     check_web=${2:-false}
     attempts=40
@@ -454,16 +494,17 @@ wait_ready() {
         sleep .25
     done
     return 1
-}
+)
 
-require_free_panel_port() {
+require_free_panel_port() (
+    resolve_health_listener
     listeners=$(ss -H -ltn "sport = :$panel_port") || fail "Could not check the local panel port $panel_port."
     if printf '%s\n' "$listeners" |
         awk -v address="$panel_bind:$panel_port" -v port=":$panel_port" \
             '$4 == address || $4 == "0.0.0.0" port || $4 == "*" port { found=1 } END { exit !found }'; then
         fail "The local panel port $panel_port is already in use."
     fi
-}
+)
 
 check_loaded_unit() {
     systemctl --user daemon-reload
@@ -633,6 +674,12 @@ if [ "$mode" = upgrade ]; then
         exit 0
     fi
 
+    # Pin the implicit legacy 8765 before switching binaries. A check-only
+    # run has already returned, and an existing explicit drop-in stays intact.
+    if [ -z "$expected_drop_in" ]; then
+        ensure_listener_override
+        check_loaded_unit
+    fi
     record=$(mktemp "$base/.upgrade-recovery.XXXXXXXX")
     finish_upgrade() {
         result=$?
@@ -696,17 +743,7 @@ fi
 if [ ! -e "$unit" ]; then
     install -m 644 -- "$template" "$unit"
 fi
-if { [ "$panel_port" != 8765 ] || [ -n "$panel_cert" ]; } && [ -z "$expected_drop_in" ]; then
-    mkdir -p -- "${port_config%/*}"
-    temporary=$(mktemp "$port_config.XXXXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    listener_override > "$temporary"
-    mv -T -- "$temporary" "$port_config"
-    trap - EXIT INT TERM
-    expected_drop_in=$port_config
-fi
+ensure_listener_override
 if [ "$delegated_systemd" = true ] && [ ! -e "$delegation_config" ]; then
     mkdir -p -- "${delegation_config%/*}"
     temporary=$(mktemp "$delegation_config.XXXXXXXX")

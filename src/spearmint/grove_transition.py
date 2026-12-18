@@ -136,11 +136,11 @@ def handle(service, pair, params):
             own, extra, installed_actor = plan, {}, actor
         # Each member checks its own entry before signing the plan. A mixed
         # version coordinator must not silently discard a non-default port.
-        from .peer.grove_endpoints import DEFAULT_MESH_PORT
+        from .ports import LEGACY_MESH_PORT
         port = service.config.mesh_advertise_port or db.execute('SELECT listen_port FROM mesh_profile').fetchone()[0]
         declared = side.get('mesh_ports', {}).get(local)
         if declared is None:
-            declared = next((v['port'] for v in side['policy']['voters'] if v['node_id'] == local), DEFAULT_MESH_PORT)
+            declared = next((v['port'] for v in side['policy']['voters'] if v['node_id'] == local), LEGACY_MESH_PORT)
         check(declared == port, 'Mesh 端口已变化或方案未保留自定义端口，请更新发起节点并重新预检。')
         identifier = voters.digest(plan)
         receipt = {'id': identifier, 'actor': installed_actor, 'name': side['realm']['name']}

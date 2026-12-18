@@ -4,6 +4,7 @@ import sqlite3
 
 from cryptography.hazmat.primitives import serialization
 
+from ..ports import DEFAULT_MESH_PORT
 from ..state import State, StateError, audit
 from .credentials import FINGERPRINT, NODE_ID, RANDOM_ID, certificate, endpoint_name, fingerprint, mesh_authorities, validate_mesh_leaf
 
@@ -50,9 +51,9 @@ def fixed_mesh_ip(value: str) -> str:
 class Pair:
     node_id: str
     mesh_id: str
-    bind_ip: str
-    # The local accept socket is independent of an authenticated peer session.
-    # The remote endpoint (port), bind IP and all trust properties still compare.
+    # A local socket change does not alter the authenticated remote identity.
+    # The remote address, port, credentials and trust properties still compare.
+    bind_ip: str = field(compare=False)
     listen_port: int = field(compare=False)
     source_ip: str | None
     host: str
@@ -177,7 +178,7 @@ def add_member(state: State, node_id: str, host: str, pin: str, remote_pem: byte
         audit(db, "admin", "local", "mesh.member.imported", node_id)
 
 
-def set_neighbor(state: State, node_id: str, source_ip: str | None, port: int = 8766, *,
+def set_neighbor(state: State, node_id: str, source_ip: str | None, port: int = DEFAULT_MESH_PORT, *,
                  allow_public: bool = False) -> None:
     state.verify()
     with state.connect(write=True) as db:

@@ -295,7 +295,7 @@ def require_actor(request: Request) -> auth.Actor:
 
 
 def require_origin(request: Request) -> None:
-    if request.headers.getlist("origin") != [request.app.state.config.origin]:
+    if request.headers.getlist("origin") != [request.state.panel_origin]:
         raise HTTPException(403, "Unexpected request origin")
 
 
@@ -526,6 +526,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                     await run_in_threadpool(terminals.shutdown)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.peer_manager = peers
     app.state.store = store
     app.state.installed_package = (build.get('commit'), package_digest)
     app.state.retirement = voter_service.retirement
@@ -536,8 +537,16 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     async def control_headers(request: Request, call_next):
         if voter_service.retirement.closed.is_set():
             return JSONResponse({"detail": "本节点已退役。"}, status_code=410)
-        if request.headers.getlist("host") != [config.authority]:
-            return JSONResponse({"detail": "Unexpected Host"}, status_code=400)
+        hosts = request.headers.getlist("host")
+        request.state.panel_origin = config.origin
+        if hosts != [config.authority]:
+            listener = getattr(app.state, 'panel_listener', None)
+            direct = (listener and len(hosts) == 1 and request.url.scheme == 'https'
+                      and listener.direct_origin(hosts[0], request.scope.get('server')))
+            if direct:
+                request.state.panel_origin = direct
+            else:
+                return JSONResponse({"detail": "Unexpected Host"}, status_code=400)
         response = await call_next(request)
         if not request.url.path.startswith("/assets/"):
             response.headers["Cache-Control"] = "no-store"
@@ -596,6 +605,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             "HOST_PERMISSION": 409, "SERVICE_STOPPED": 409, "SERVICE_LOG": 409, "SERVICE_COMMAND": 400,
             "HOST_SERVICE_ACCESS": 409,
             "CONFIG_CHANGED": 409,
+            "PANEL_LISTENER_UNAVAILABLE": 409, "SEED_LISTENER": 409,
             "MESH_PORT_UNAVAILABLE": 409, "MESH_PORT_CHANGED": 409, "MESH_NOT_CONFIGURED": 409,
             "DOCKER_MISSING": 409, "DOCKER_UNAVAILABLE": 409, "DOCKER_PERMISSION": 409,
             "SERVICE_DISCOVERY": 409,
@@ -1321,19 +1331,19 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         grove.set_member(store, actor, node_id, False)
 
     @app.get("/api/v1/auth/first-factor")
-    def first_factor_info(actor: auth.Actor = Depends(require_actor)):
+    def first_factor_info(request: Request, actor: auth.Actor = Depends(require_actor)):
         status = auth.first_factor_status(store, actor)
         try:
-            passkeys.relying_party(config.origin)
+            passkeys.relying_party(request.state.panel_origin)
             status["passkey_available"] = not status["grove_totp"]
         except StateError:
             status["passkey_available"] = False
         return status
 
     @app.post("/api/v1/auth/first-factor")
-    def first_factor_begin(body: FirstFactorRequest, actor: auth.Actor = Depends(require_write)):
+    def first_factor_begin(request: Request, body: FirstFactorRequest, actor: auth.Actor = Depends(require_write)):
         if body.method == "passkey":
-            passkeys.relying_party(config.origin)
+            passkeys.relying_party(request.state.panel_origin)
         try:
             return auth.begin_first_factor(store, actor, body.method)
         except auth.FirstFactorUnavailable:
@@ -1394,11 +1404,11 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.post("/api/v1/auth/passkey/options")
     def passkey_options(body: PasskeyOptionsRequest, request: Request):
         require_origin(request)
-        return passkeys.login_options(store, body.username, address_of(request), config.origin)
+        return passkeys.login_options(store, body.username, address_of(request), request.state.panel_origin)
 
     @app.post("/api/v1/auth/passkey/finish")
     def passkey_finish(request: Request, response: Response, body: PasskeyResponse = Depends(passkey_body)):
-        result = passkeys.finish_login(store, body.flow_id, body.credential, address_of(request), config.origin)
+        result = passkeys.finish_login(store, body.flow_id, body.credential, address_of(request), request.state.panel_origin)
         if result is None:
             raise HTTPException(401, "Invalid or expired Passkey verification")
         _, session = result
@@ -1407,14 +1417,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.post("/api/v1/auth/passkey/register/options")
     def passkey_register_options(body: FactorFlow, request: Request):
         require_origin(request)
-        options = passkeys.register_options(store, body.flow_id, address_of(request), config.origin)
+        options = passkeys.register_options(store, body.flow_id, address_of(request), request.state.panel_origin)
         if options is None:
             raise HTTPException(401, "Invalid or expired enrollment")
         return {"public_key": options}
 
     @app.post("/api/v1/auth/passkey/register/finish")
     def passkey_register_finish(request: Request, body: PasskeyResponse = Depends(passkey_body)):
-        codes = passkeys.finish_registration(store, body.flow_id, body.credential, address_of(request), config.origin)
+        codes = passkeys.finish_registration(store, body.flow_id, body.credential, address_of(request), request.state.panel_origin)
         if codes is None:
             raise HTTPException(401, "Invalid or expired Passkey enrollment")
         return {"recovery_codes": codes}

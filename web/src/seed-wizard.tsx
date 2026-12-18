@@ -10,7 +10,8 @@ import type { VoterStatus } from './grove-voters'
 type Job = { source: string; id: string }
 type Directory = { parent: string | null; writable: boolean; free: number | null; truncated: boolean;
   items: Array<{ name: string; path: string }> }
-type SeedView = { status: string; fingerprint?: string; platform?: string; package?: { name: string; size: number; commit: string; host_services?: number; docker_authorization?: number };
+type ListenerSettings = { panel_bind: string; panel_port: number; mesh_bind: string; mesh_port: number }
+type SeedView = { status: string; listeners?: ListenerSettings; fingerprint?: string; platform?: string; package?: { name: string; size: number; commit: string; host_services?: number; docker_authorization?: number };
   path?: string; directory?: Directory; install?: string; state?: string; origin?: string; node_id?: string; error?: string
   failed_stage?: string; failure_detail?: string; failure_phase?: string; failure_exit?: number; host_services_supported?: boolean; docker_authorization_supported?: boolean;
   mesh_firewall?: { status: string; address?: string; port?: number };
@@ -29,6 +30,7 @@ const stages: Record<string, string> = {
 const problems: Record<string, string> = {
   get SEED_SSH() { return uiText("无法完成 SSH 连接。请核对地址、端口及发起节点的网络可达性。") },
   get SEED_SSH_AUTH() { return uiText("目标未接受 SSH 登录。请核对账号与凭据。") }, get SEED_HOST_KEY() { return uiText("SSH 主机指纹不一致，请核对目标身份。") },
+  get SEED_LISTENER() { return uiText("无法应用监听设置，请检查目标网卡、端口占用和部署包版本。") },
   get SEED_SYSTEM() { return uiText("目标系统、架构或 SSH 账号不满足原生安装条件。") },
   get SEED_SYSTEM_ROOT() { return uiText("SSH 已连接，但使用的是 root 账号。当前 Linux 安装器需要专用普通账号，请换用该机器的普通账号重试。") },
   get SEED_SYSTEM_ARCH() { return uiText("已识别为 Linux，但此架构尚无对应部署包。目前支持 x86_64 和 ARM64。") },
@@ -131,8 +133,14 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
     event.preventDefault()
     if (!source || busy) return
     const values = new FormData(event.currentTarget)
+    const listeners = { panel_bind: String(values.get('panel_bind')).trim(), panel_port: Number(values.get('panel_port')),
+      mesh_bind: String(values.get('mesh_bind')).trim(), mesh_port: Number(values.get('mesh_port')) }
+    if (listeners.panel_port === listeners.mesh_port) {
+      setError(uiText("网页面板和 Mesh 必须使用不同端口。"))
+      return
+    }
     const target = { source, id: crypto.randomUUID().replaceAll('-', '') }
-    const connection = { host: String(values.get('host')).trim(), port: Number(values.get('port')), username: String(values.get('user')).trim(),
+    const connection = { listeners, host: String(values.get('host')).trim(), port: Number(values.get('port')), username: String(values.get('user')).trim(),
       secret: String(values.get('secret')), key, fingerprint: String(values.get('fingerprint')).trim() }
     const secret = event.currentTarget.elements.namedItem('secret') as HTMLInputElement | HTMLTextAreaElement
     secret.value = ''
@@ -163,6 +171,16 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
           : <label className="field-label">{uiText("SSH 密码")}<input className="input" name="secret" type="password" autoComplete="new-password"
             placeholder={uiText("目标 SSH 允许空密码时可留空")} /></label>}
         <label className="field-label">{uiText("SSH 主机指纹（可选）")}<input className="input" name="fingerprint" maxLength={60} placeholder="SHA256:…" autoComplete="off" /></label>
+        <details className="seed-listeners">
+          <summary>{uiText("监听设置")}</summary>
+          <div className="form-grid">
+            <label className="field-label">{uiText("网页监听地址")}<input className="input" name="panel_bind" required maxLength={45} defaultValue="127.0.0.1" /></label>
+            <label className="field-label">{uiText("网页面板端口")}<input className="input" name="panel_port" required type="number" min="1024" max="65535" defaultValue="18443" /></label>
+            <label className="field-label">{uiText("Mesh 监听地址")}<input className="input" name="mesh_bind" maxLength={45} placeholder={uiText("自动选择网卡")} /></label>
+            <label className="field-label">{uiText("Mesh 监听端口")}<input className="input" name="mesh_port" required type="number" min="1024" max="65535" defaultValue="18766" /></label>
+          </div>
+          <p className="muted tiny">{uiText("默认仅本机可访问网页。远程访问请填写目标网卡 IPv4 地址，0.0.0.0 会监听所有 IPv4 网卡。")} {uiText("使用节点自签名证书，浏览器可能提示不受信任。")}</p>
+        </details>
         <div><button className="btn btn-primary" disabled={!grove.data?.issuer_retired}>{uiText("测试 SSH 连接")}</button></div>
         {!grove.data?.issuer_retired && <p className="muted">{uiText("自动播种需要可共同批准新节点的 Grove 多数成员。")}</p>}
       </form>}
@@ -172,6 +190,8 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
         <button className="btn btn-secondary" disabled={busy} onClick={() => void send(job, 'verify', { fingerprint: view.fingerprint })}>{uiText("确认指纹并测试登录")}</button>
       </Notice>}
       {view?.platform && <dl className="facts"><div><dt>{uiText("目标系统")}</dt><dd>{view.platform}</dd></div>
+        {view.listeners && <div><dt>{uiText("监听设置")}</dt><dd>{uiText("网页面板")} {view.listeners.panel_bind} · TCP {view.listeners.panel_port}
+          {' / '}Mesh {view.listeners.mesh_bind || uiText("自动选择网卡")} · TCP {view.listeners.mesh_port}</dd></div>}
         {view.package && <div><dt>{uiText("部署包")}</dt><dd>{view.package.name}</dd></div>}</dl>}
       {job && browsing && directory && <div className="seed-directory stack-small">
         <div className="button-row"><button type="button" className="btn btn-secondary" disabled={busy || view.status === 'reading' || directory.parent == null}

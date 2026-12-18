@@ -118,6 +118,7 @@ class PeerManager:
         self.grove_endpoints: GroveEndpoints | None = None
         self.automatic_members: set[str] = set()
         self.listening = False
+        self.listener_address: str | None = None
         self.listener_port: int | None = None
         self._pending_lock = Lock()
         self._pending_listener: tuple[str, int, float, socket.socket] | None = None
@@ -265,7 +266,7 @@ class PeerManager:
             if not pair.enabled or (pair.source_ip is None and node_id not in self.networks and node_id not in self.automatic_members):
                 continue
             cached = validated.get(node_id)
-            if cached is None or cached[0] != pair or now >= cached[1]:
+            if cached is None or cached[0] != pair or cached[0].bind_ip != pair.bind_ip or now >= cached[1]:
                 try:
                     deadline = pair.validate(self.local_id)
                 except ValueError as exc:
@@ -324,8 +325,8 @@ class PeerManager:
                 new_settings = (sample.bind_ip, sample.listen_port, sample.ca_pem, sample.local_pem) if sample else None
                 # Replacing just the accept socket must not tear down the RPC
                 # that requested the change or the links advertising the new port.
-                if (settings and new_settings and settings[1] != new_settings[1]
-                        and settings[0] == new_settings[0] and settings[2:] == new_settings[2:]
+                if (settings and new_settings and settings[:2] != new_settings[:2]
+                        and settings[2:] == new_settings[2:]
                         and listener and not listener.done()):
                     await self.stop_tasks([listener])
                     listener = None
@@ -383,6 +384,7 @@ class PeerManager:
                         listener = asyncio.create_task(self.listen(sock, contexts[0], inbound))
                         listener.add_done_callback(lambda _, bound=sock: bound.close())
                         self.listening = True
+                        self.listener_address = sample.bind_ip
                         self.listener_port = sample.listen_port
                 if contexts and (listener or outbound_only):
                     for key in [key for key, task in dialers.items() if task.done()]:
@@ -719,6 +721,9 @@ class PeerManager:
         worker = asyncio.current_task()
 
         while self.admitted.get(pair.node_id) == pair:
+            # Local listener changes preserve authenticated links. A subsequent dial
+            # still has to use the latest interface when system egress is disabled.
+            pair = self.admitted[pair.node_id]
             rehearsal = self.split_dial(pair.node_id)
             if pair.ingress_only and not rehearsal:
                 return

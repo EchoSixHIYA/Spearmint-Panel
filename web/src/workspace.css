@@ -1,5 +1,11 @@
-.mesh-port form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
-.mesh-port form input { width: 102px; min-width: 0; }
+.mesh-port .listener-row { padding: 12px 0; border-bottom: 1px solid var(--edge); }
+.mesh-port .listener-row > div { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.mesh-port form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; font-size: 12px; margin-top: 10px; }
+.mesh-port .field-label { flex: 1 1 210px; min-width: 0; }
+.mesh-port .field-label:has(input[type=number]) { flex: 0 1 108px; }
+.mesh-port .field-label input { width: 100%; min-width: 0; height: 34px; }
+.mesh-port .listener-tls, .mesh-port form [role=status] { display: inline-flex; align-items: center; height: 34px; gap: 5px; }
+.mesh-port form .btn { min-height: 34px; }
 .mesh-port p { margin: 8px 0 0; }
 .mesh-port .panel-head { margin-bottom: 8px; }
 .workspace-summary { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin: 0 0 20px; color: var(--muted); font-size: 12px; }

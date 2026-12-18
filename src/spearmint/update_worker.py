@@ -8,6 +8,7 @@ import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
+from .ports import LEGACY_PANEL_PORT
 from . import maintenance, update_release
 from .platforms import WINDOWS, replace_file, secure_private
 from .systemd_compat import literal_arguments
@@ -134,7 +135,7 @@ def setting(flag: str, default=None):
 
 def windows_settings(config) -> dict:
     settings = {'StateDirectory': str(config.state_dir), 'Bind': setting('--bind', '127.0.0.1'),
-                'Port': setting('--port', '8765')}
+                'Port': setting('--port', str(LEGACY_PANEL_PORT))}
     for name, flag in [('WebDirectory', '--web-dir'), ('Certificate', '--tls-cert'), ('PrivateKey', '--tls-key')]:
         value = setting(flag)
         if value is not None:

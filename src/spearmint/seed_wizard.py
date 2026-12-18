@@ -62,6 +62,7 @@ fi
 class SSHInput(seed_ssh.Credentials):
     host: str = Field(min_length=1, max_length=253)
     port: int = Field(ge=1, le=65535)
+    listeners: seed_admission.SeedListeners = Field(default_factory=seed_admission.SeedListeners)
     fingerprint: str = Field(default='', max_length=60)
 
 
@@ -74,6 +75,7 @@ class Job:
     status: str = 'host-check'
     expire: float = field(default_factory=lambda: monotonic() + 900)
     connection: seed_ssh.Connection | None = None
+    listeners: seed_admission.SeedListeners = field(default_factory=seed_admission.SeedListeners)
     login: SSHInput | None = field(default=None, repr=False)
     platform: str | None = None
     origin: str | None = None
@@ -107,6 +109,7 @@ class Job:
 
     def view(self):
         return {'status': self.status, 'fingerprint': self.connection.fingerprint if self.connection else None,
+                'listeners': self.listeners.model_dump(),
                 'platform': self.platform, 'package': self.package.metadata if self.package else None,
                 'path': self.current, 'directory': self.directory,
                 'install': self.install, 'state': self.state, 'origin': self.origin, 'node_id': self.node,
@@ -191,7 +194,7 @@ class SeedWizard:
                     raise PeerError('INVALID_REQUEST', 'Invalid SSH connection details') from None
                 if any(item.host == host and item.port == info.port and item.status in DEPLOYING for item in self.jobs.values()):
                     raise PeerError('BUSY', 'A job is already installing on this SSH host')
-                job = self.jobs[job_id] = Job(key, identity, host, info.port, login=info)
+                job = self.jobs[job_id] = Job(key, identity, host, info.port, login=info, listeners=info.listeners)
                 self.schedule(job, self.probe, loop)
             elif job is None:
                 raise PeerError('NOT_FOUND', 'The seed request has expired or the executor restarted')
@@ -313,7 +316,7 @@ class SeedWizard:
         start = '' if platform.startswith('windows') else home
         with self.lock:
             job.package = package
-            job.origin = grove.origin(f'https://{host}:8765')
+            job.origin = grove.origin(f'https://{host}:{job.listeners.panel_port}')
             job.paths = {start, '' if platform.startswith('windows') else '/'}
         if platform == 'windows-amd64':
             try:
@@ -474,7 +477,7 @@ class SeedWizard:
         self.audit(job, job_id, 'accepted')
         if windows:
             result = job.connection.windows_request('install', {
-                'programs': job.install, 'state': job.state, 'origin': job.origin, 'port': 8765,
+                'programs': job.install, 'state': job.state, 'origin': job.origin, 'port': job.listeners.panel_port,
                 'realm': realm, 'commit': job.package.metadata['commit'],
             }, timeout=105)
             node = result.get('node_id')
@@ -482,7 +485,7 @@ class SeedWizard:
             with TemporaryDirectory(prefix='.seed-wizard-', dir=self.state.directory) as work:
                 receipt = seed_transport.install(job.package.path, Path(work), host=job.host, target=job.platform,
                                                  digest=job.package.metadata['sha256'], invitation_data=grove.encoded(realm),
-                                                 origin=job.origin, port=8765, windows={}, quiet=True,
+                                                 origin=job.origin, port=job.listeners.panel_port, windows={}, quiet=True,
                                                  runner=job.connection.run, linux_state=job.state, linux_host_services=host_services)
             node = receipt.node_id if receipt else None
         if not isinstance(node, str) or not NODE_ID.fullmatch(node):
@@ -507,8 +510,11 @@ class SeedWizard:
                     job.mesh_firewall = answer['mesh_firewall']
             return answer
 
-        response = bootstrap('request', invitation=code)
+        listeners = job.listeners.model_dump()
+        response = bootstrap('request', invitation=code, listeners=listeners)
         if response.get('realm') != job.realm:
+            if response.get('listeners') != listeners:
+                raise PeerError('SEED_LISTENER', '目标安装包不支持指定监听配置，请更新部署包。')
             proof = response['request']
             data = mesh_enrollment.request_data(policy, proof)
             if (data['node_id'], data['origin']) != (job.node, job.origin):
@@ -528,7 +534,7 @@ class SeedWizard:
             replies = voters({'action': 'commit', 'request': proof, 'certificate': certificate})
             if sum(reply.get('admitted') is True for reply in replies.values()) <= len(anchor['voters']) // 2:
                 raise PeerError('SEED_QUORUM', 'The installed node is waiting for voters to record admission')
-            receipt = bootstrap('finish', invitation=code, certificate=certificate)
+            receipt = bootstrap('finish', invitation=code, certificate=certificate, listeners=listeners)
             if receipt.get('realm') != job.realm:
                 if receipt.get('accepted') is not True:
                     raise PeerError('SEED_ENROLLMENT_RECEIPT', 'The target did not acknowledge queued enrollment')

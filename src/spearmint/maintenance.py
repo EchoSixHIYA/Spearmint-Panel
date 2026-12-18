@@ -79,7 +79,8 @@ def _write_backup(state: State, bundle: State, node_id: str) -> None:
     extra_paths = []
     from .grove import KEY_FILE
     from .mesh_enrollment import POLICY_FILE, SIGNING_KEY, SIGNING_CA
-    for name in (KEY_FILE, POLICY_FILE, SIGNING_KEY, SIGNING_CA):
+    for name in (KEY_FILE, POLICY_FILE, SIGNING_KEY, SIGNING_CA,
+                 'panel-listener.json', 'panel-local.crt', 'panel-local.key'):
         if (state.directory / name).exists():
             private_path(state.directory / name, 0o600)
             extra = bundle.directory / name
@@ -163,7 +164,8 @@ def read_backup(source: Path, *, allow_older: bool = False) -> tuple[State, dict
     from .grove import KEY_FILE
     extras = manifest.get('extra_files', {})
     from .mesh_enrollment import POLICY_FILE, SIGNING_KEY, SIGNING_CA
-    if not isinstance(extras, dict) or set(extras) - {KEY_FILE, POLICY_FILE, SIGNING_KEY, SIGNING_CA}:
+    if not isinstance(extras, dict) or set(extras) - {
+            KEY_FILE, POLICY_FILE, SIGNING_KEY, SIGNING_CA, 'panel-listener.json', 'panel-local.crt', 'panel-local.key'}:
         raise StateError('Unknown backup identity file')
     for name, digest in extras.items():
         private_path(bundle.directory / name, 0o600)

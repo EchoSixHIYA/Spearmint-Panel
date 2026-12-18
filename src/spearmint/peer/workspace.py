@@ -1,5 +1,6 @@
 """Read and edit a Grove node's workspace using its current login identity."""
 from contextlib import ExitStack
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator
 
@@ -78,6 +79,17 @@ class MeshPort(BaseModel):
     port: int = Field(ge=1024, le=65535)
 
 
+class MeshListener(MeshPort):
+    expected_bind_ip: str = Field(min_length=1, max_length=45)
+    bind_ip: str = Field(min_length=1, max_length=45)
+
+
+class PanelChange(MeshListener):
+    kind: Literal['panel']
+    expected_https: bool
+    https: bool
+
+
 class Workspace:
     method = 'grove.workspace.v1'
     port_method = 'grove.workspace.mesh_port.v1'
@@ -121,7 +133,10 @@ class Workspace:
             if action == 'host':
                 return self.host(body)
             if action == 'mesh-port':
-                return self.mesh_port(actor, MeshPort.model_validate(body) if body else None)
+                if body.get('kind') == 'panel':
+                    return self.panel(actor, None if body.keys() == {'kind'} else PanelChange.model_validate(body))
+                model = MeshListener if 'bind_ip' in body else MeshPort
+                return self.mesh_port(actor, model.model_validate(body) if body else None)
             if action == 'detail':
                 return self.detail(actor, Target.model_validate(body).service_id)
             if action in CONFIG_ACTIONS:
@@ -156,6 +171,31 @@ class Workspace:
             raise PeerError('CONFLICT', str(error)) from error
         raise PeerError('INVALID_REQUEST', 'Unknown workspace action')
 
+    def panel(self, actor, change: PanelChange | None):
+        from .. import grove_voters
+        from ..panel_listener import Endpoint
+        listener = getattr(self.manager, 'panel_listener', None)
+        if listener is None:
+            raise PeerError('UNSUPPORTED_METHOD', '此节点未启用网页监听管理。')
+        if not change:
+            return {'node_id': self.node_id, **listener.info()}
+        try:
+            previous = Endpoint(change.expected_bind_ip, change.expected_port, change.expected_https)
+            endpoint = Endpoint(change.bind_ip, change.port, change.https)
+        except ValueError as exc:
+            raise PeerError('INVALID_REQUEST', '请检查网页监听地址，非本机访问必须启用 HTTPS。') from exc
+        with self.state.lock('maintenance.lock', exclusive_now=True):
+            with self.state.connect(write=True) as db:
+                actor.require(db)
+                grove_voters.require_no_transition(db)
+                row = db.execute('SELECT listen_port FROM mesh_profile WHERE singleton=1').fetchone()
+                if row and row[0] == endpoint.port:
+                    raise PeerError('CONFLICT', '此端口已用于 Mesh。')
+                identity = actor.actor if isinstance(actor, LocalAdmin) else actor
+                audit(db, identity.operation_actor, identity.address, 'panel.listener_change_requested',
+                      self.node_id, reason=f'{previous.bind_ip}:{previous.port} -> {endpoint.bind_ip}:{endpoint.port}')
+            return {'node_id': self.node_id, **listener.change(previous, endpoint)}
+
     def mesh_port(self, actor, change: MeshPort | None):
         manager = self.manager
         if manager is None or manager.grove_endpoints is None:
@@ -170,20 +210,33 @@ class Workspace:
                 if not row:
                     raise PeerError('MESH_NOT_CONFIGURED', '此节点尚未配置 Mesh。')
                 port = row['listen_port']
-                if change and change.port != port:
+                address = row['bind_ip']
+                new_address = change.bind_ip if isinstance(change, MeshListener) else address
+                if change and (change.port != port or new_address != address):
                     from .. import grove_voters
                     grove_voters.require_no_transition(db)
-                    if port != change.expected_port:
+                    if port != change.expected_port or (isinstance(change, MeshListener)
+                                                        and address != change.expected_bind_ip):
                         raise PeerError('MESH_PORT_CHANGED', '端口已被其他管理员修改，请刷新后再试。')
                     # Keep the socket reserved through commit. Failure rolls both changes back.
-                    stack.enter_context(manager.reserve_listener(row['bind_ip'], change.port))
-                    db.execute('''UPDATE mesh_profile SET listen_port=?,address_record=NULL,address_issued_at=0
-                                  WHERE singleton=1''', (change.port,))
+                    if new_address != address:
+                        from .pairing import fixed_mesh_ip
+                        try:
+                            new_address = fixed_mesh_ip(new_address)
+                        except ValueError as error:
+                            raise PeerError('INVALID_REQUEST', '请填写目标节点的网卡 IP。') from error
+                    panel = getattr(manager, 'panel_listener', None)
+                    if panel and change.port == panel.current.port:
+                        raise PeerError('CONFLICT', '此端口已用于网页面板。')
+                    stack.enter_context(manager.reserve_listener(new_address, change.port))
+                    db.execute('''UPDATE mesh_profile SET bind_ip=?,listen_port=?,address_record=NULL,address_issued_at=0
+                                  WHERE singleton=1''', (new_address, change.port))
                     identity = actor.actor if isinstance(actor, LocalAdmin) else actor
                     audit(db, identity.operation_actor, identity.address, 'mesh.listener_port_changed',
-                          self.node_id, reason=f'{port} -> {change.port}')
-                    port = change.port
-        return {'node_id': self.node_id, 'port': port, 'listening': manager.listener_port == port,
+                          self.node_id, reason=f'{address}:{port} -> {new_address}:{change.port}')
+                    address, port = new_address, change.port
+        return {'node_id': self.node_id, 'bind_ip': address, 'port': port,
+                'listening': manager.listener_port == port and manager.listener_address == address,
                 'advertise_port': advertised}
 
     def config(self, actor, action, body):

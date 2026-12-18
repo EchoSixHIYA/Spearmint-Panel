@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { timestamp, usePoll } from './api'
 import { useConsole, type AuditEntry, type Metrics, type Preferences, refreshConsole } from './console-data'
 import { NodeNote, PanelEndpoint, SettingsPage, TopologyPaths } from './console-pages'
-import { MeshPortPanel } from './mesh-port'
+import { NodeListenerPanel } from './mesh-port'
 import { nodeTypes } from './node-types'
 import { GroveCard } from './grove-auth'
 import { Sessions } from './sessions'
@@ -69,7 +69,7 @@ export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: 
     {tab === 'overview' && <div className="columns-2"><Panel title={uiText("节点信息")}><dl className="facts"><div><dt>{uiText("节点标识")}</dt><dd><CopyValue value={selected.id} short /></dd></div><div><dt>{uiText("节点类型")}</dt><dd>{nodeTypes[selected.nodeType ?? 'generic'].label}</dd></div><PanelEndpoint local={selected.local} registered={selected.memberOrigin} /><div><dt>{uiText("连接")}</dt><dd>{selected.activePath?.length ? uiText("{0} 跳", selected.activePath.length - 1) : selected.local ? uiText("当前面板") : uiText("暂无活动路径")}</dd></div></dl></Panel><Panel title={uiText("节点资料")}><NodeNote nodeId={selected.id} onSave={onSave} /></Panel></div>}
     {tab === 'services' && <ServiceList key={selected.id} initialNode={selected.id} embedded />}
     {tab === 'network' && <div className="stack">
-      {admin && !external && <MeshPortPanel key={selected.id} nodeId={selected.id} target={selected.local ? 'local' : selected.id} />}
+      {admin && !external && <NodeListenerPanel key={selected.id} nodeId={selected.id} target={selected.local ? 'local' : selected.id} />}
       {!selected.local && <Panel title={uiText("网络路径")}><TopologyPaths key={selected.id} node={selected} /></Panel>}
       {selected.local && !admin && <p className="muted">{uiText("在拓扑中选择其他节点查看连接路径。")}</p>}
     </div>}

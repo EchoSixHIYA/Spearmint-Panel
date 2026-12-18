@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Install')]
     [string]$Origin,
     [ValidateRange(1024, 65535)]
-    [int]$Port = 8765,
+    [int]$Port = 18443,
     [string]$Bind = '127.0.0.1',
     [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\Spearmint'),
     [string]$StateDirectory = (Join-Path $env:LOCALAPPDATA 'spearmint'),
@@ -298,12 +298,13 @@ public static class SpearmintPanelAddressReadiness
 }
 
 function Wait-PanelReady([string]$Executable, [switch]$CheckWeb) {
+    $connectAddress = if ($Bind -eq '0.0.0.0') { '127.0.0.1' } else { $Bind }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         $listener = Get-PanelListener $Executable
         if ($listener -and (Get-PanelTask).State -eq 'Running' -and
-            [SpearmintPanelAddressReadiness]::Ready($Bind, $Port, $uri.Authority, $uri.DnsSafeHost, $certificatePin, $false) -and
-            (-not $CheckWeb -or [SpearmintPanelAddressReadiness]::Ready($Bind, $Port, $uri.Authority, $uri.DnsSafeHost, $certificatePin, $true)) -and
+            [SpearmintPanelAddressReadiness]::Ready($connectAddress, $Port, $uri.Authority, $uri.DnsSafeHost, $certificatePin, $false) -and
+            (-not $CheckWeb -or [SpearmintPanelAddressReadiness]::Ready($connectAddress, $Port, $uri.Authority, $uri.DnsSafeHost, $certificatePin, $true)) -and
             (Get-PanelListener $Executable).OwningProcess -eq $listener.OwningProcess) {
             return $true
         }
@@ -518,6 +519,14 @@ if ($ExpectedPackageSha256 -and -not $upgradeMode) {
 if ($KeepStopped -and -not $upgradeMode) {
     throw 'KeepStopped requires Upgrade or CheckUpgrade.'
 }
+# Preserve the original task definition even when the package defaults change.
+if (($upgradeMode -or $RecoverUpgrade) -and (-not $PSBoundParameters.ContainsKey('Port') -or -not $PSBoundParameters.ContainsKey('Bind'))) {
+    $existingTask = Get-PanelTask
+    if ($existingTask -and $existingTask.Actions[0].Arguments -match ' serve --bind ([0-9.]+) --port ([0-9]+)(?: |$)') {
+        if (-not $PSBoundParameters.ContainsKey('Bind')) { $Bind = $Matches[1] }
+        if (-not $PSBoundParameters.ContainsKey('Port')) { $Port = [int]$Matches[2] }
+    }
+}
 $uri = Get-PanelOriginUri $Origin
 if ([bool]$Certificate -ne [bool]$PrivateKey) {
     throw 'Native HTTPS requires both Certificate and PrivateKey.'
@@ -612,6 +621,19 @@ if ($JoinGrove) {
 if ($LASTEXITCODE -ne 0) {
     throw 'Panel configuration validation failed. See the Spearmint error above.'
 }
+# Only readiness checks use the runtime override. $arguments remains the
+# verified original task command line, including operator-provided TLS files.
+$healthCertificate = $Certificate
+if (Test-Path -LiteralPath (Join-Path $StateDirectory 'panel-listener.json')) {
+    $query = $panelConfig + @('listener-info', '--bind', $Bind, '--port', [string]$Port)
+    if ($Certificate) { $query += '--native' }
+    $resolved = & $packageBinary @query
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the saved panel listener.' }
+    $listenerSettings = $resolved | ConvertFrom-Json
+    $Bind = $listenerSettings.bind
+    $Port = $listenerSettings.port
+    if ($listenerSettings.certificate) { $healthCertificate = $listenerSettings.certificate }
+}
 $releases = [IO.Directory]::CreateDirectory((Join-Path $InstallDirectory 'releases')).FullName
 $release = Join-Path $releases $manifest.commit
 $binary = Join-Path $release 'spearmint.exe'
@@ -626,7 +648,7 @@ try {
             return
         }
         Initialize-PanelHealthCheck
-        $certificatePin = if ($Certificate) { Get-HealthCertificatePin $Certificate }
+        $certificatePin = if ($healthCertificate) { Get-HealthCertificatePin $healthCertificate }
         Restore-PanelUpgrade
         return
     }
@@ -732,7 +754,7 @@ try {
             }
         }
         Initialize-PanelHealthCheck
-        $certificatePin = if ($Certificate) { Get-HealthCertificatePin $Certificate }
+        $certificatePin = if ($healthCertificate) { Get-HealthCertificatePin $healthCertificate }
         $wasRunning = $task.State -eq 'Running'
         if ($KeepStopped -and $wasRunning) {
             throw 'Stop the existing panel before using KeepStopped.'
@@ -802,7 +824,7 @@ try {
         Write-Output "Scheduled task: $TaskName"
     } elseif (-not $StageOnly) {
         Initialize-PanelHealthCheck
-        $certificatePin = if ($Certificate) { Get-HealthCertificatePin $Certificate }
+        $certificatePin = if ($healthCertificate) { Get-HealthCertificatePin $healthCertificate }
         if ($task.State -notin @('Running', 'Queued')) {
             Assert-PanelPortFree
         }

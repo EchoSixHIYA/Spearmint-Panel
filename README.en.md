@@ -78,7 +78,11 @@ Keep the archive and its matching `.sha256` file in the same directory. On Linux
 
 ### Run in the background
 
-Set up a browser-accessible HTTPS address and a local reverse proxy to `127.0.0.1:8765`. The [Nginx example](deploy/nginx.conf.example) is also bundled with the package. Replace the example hostname with your panel's actual address.
+New installations default to `127.0.0.1:18443` for the web panel and TCP `18766` for Mesh. The Caddy example above explicitly uses backend port `8765` to avoid a collision with the proxy. Upgrades keep existing listener and proxy settings.
+
+Change either address and port in Nodes → Node details → Network → Listener settings, or expand Listener settings before SSH seeding. Seeded panels default to loopback with a self-signed certificate. To allow direct remote access, select a target interface and check firewall rules. Leave the Mesh address empty for automatic selection. Changing a listener leaves the registered Grove URL, reverse proxy and cloud firewall untouched.
+
+For a reverse proxy, set up a browser-accessible HTTPS address and proxy it to `127.0.0.1:18443`. The [Nginx example](deploy/nginx.conf.example) is also bundled with the package. Replace the example hostname with your panel's actual address.
 
 - **Linux** Run `sh deployment/install-linux.sh https://panel.example.net` as the panel's regular user. The installer needs a systemd user session, `curl`, and `ss`. An administrator can enable linger to keep the user service running after logout.
   Linux system-service adoption uses one-time node-level host authorization, described below. No per-service allowlist is required.

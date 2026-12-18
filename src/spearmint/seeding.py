@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from .ports import DEFAULT_PANEL_PORT
 from . import auth, grove, onboarding, seed_transport
 from .control import ControlError
 from .peer.credentials import NODE_ID
@@ -55,7 +56,7 @@ class TargetIdentity(BaseModel):
 
 class Target(TargetIdentity):
     host: str = Field(pattern='^' + seed_transport.HOST.pattern + '$')
-    port: int = Field(default=8765, ge=1024, le=65535)
+    port: int = Field(default=DEFAULT_PANEL_PORT, ge=1024, le=65535)
     archive: str | None = Field(default=None, min_length=1, max_length=2048)
     target_archive: str | None = Field(default=None, min_length=1, max_length=1024)
     sha256: str = Field(pattern=r'^[a-f0-9]{64}$')

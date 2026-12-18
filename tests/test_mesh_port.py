@@ -83,6 +83,34 @@ class MeshPortTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'MESH_PORT_CHANGED')
         self.assertEqual(self.request({})['port'], 8766)
 
+    def test_remote_mesh_address_and_independent_panel_settings(self):
+        from unittest.mock import Mock
+        from spearmint.panel_listener import Endpoint
+        old = self.request({})
+        new = {'port': free_port(), 'bind_ip': '192.168.56.100',
+               'expected_port': old['port'], 'expected_bind_ip': old['bind_ip']}
+        with self.assertRaises(PeerError):
+            self.request(dict(new, expected_bind_ip='192.168.56.90'))
+        self.assertEqual(self.request(new)['bind_ip'], new['bind_ip'])
+        with self.target.connect(read_only=True) as db:
+            self.assertEqual(configured(db, self.source_id).bind_ip, new['bind_ip'])
+        panel = self.manager.panel_listener = Mock()
+        panel.current = Endpoint('127.0.0.1', 18443, False)
+        panel.info.return_value = {'port': 18443}
+        self.assertEqual(self.request({'kind': 'panel'})['port'], 18443)
+        panel.change.return_value = {'port': 28443}
+        change = dict(kind='panel', expected_port=18443, expected_bind_ip='127.0.0.1', expected_https=False,
+                      port=28443, bind_ip='192.168.56.100', https=True)
+        with self.assertRaises(PeerError):
+            self.workspace.dispatch(self.pair, self.params(change, self.services_only), 'voters')
+        with self.assertRaises(PeerError):
+            self.request(dict(change, https=False))
+        with self.assertRaises(PeerError):
+            self.request(dict(change, port=new['port']))
+        self.assertEqual(self.request(change)['port'], 28443)
+        panel.change.assert_called_once_with(panel.current, Endpoint('192.168.56.100', 28443, True))
+        self.assertEqual(self.request({})['port'], new['port'])
+
     def test_occupied_port_and_failed_commit_keep_original_listener(self):
         with socket.socket() as occupied:
             occupied.bind(('127.0.0.1', 0))

@@ -1,6 +1,6 @@
 param(
-    [string]$Origin = 'https://localhost:8443',
-    [int]$Port = 8765,
+    [string]$Origin = 'https://localhost:18443',
+    [int]$Port = 18443,
     [string]$Bind = '127.0.0.1',
     [string]$Certificate,
     [string]$PrivateKey,
@@ -14,10 +14,12 @@ $ErrorActionPreference = 'Stop'
 if ([bool]$Certificate -ne [bool]$PrivateKey) {
     throw 'Native HTTPS requires both Certificate and PrivateKey.'
 }
-$env:SPEARMINT_ORIGIN = $Origin
+$useDefaults = -not ($PSBoundParameters.ContainsKey('Port') -or $PSBoundParameters.ContainsKey('Origin') -or $env:SPEARMINT_ORIGIN)
+if ($PSBoundParameters.ContainsKey('Origin')) { $env:SPEARMINT_ORIGIN = $Origin }
 $env:SPEARMINT_STATE_DIR = $StateDirectory
 $binary = Join-Path (Split-Path $PSScriptRoot -Parent) 'spearmint.exe'
-$arguments = @('serve', '--port', $Port, '--bind', $Bind)
+$arguments = @('serve', '--bind', $Bind)
+if (-not $useDefaults) { $arguments += @('--port', $Port) }
 if ($GroveCA) {
     $arguments = @('--grove-ca', $GroveCA) + $arguments
 }

@@ -10,6 +10,7 @@ import psutil
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from ..ports import DEFAULT_MESH_PORT, LEGACY_MESH_PORT
 from .. import grove
 from .credentials import certificate, fingerprint, is_current
 from .discovery import REFRESH, TTL, SKEW, Endpoint
@@ -21,7 +22,6 @@ from .signed import SignedRecord
 METHOD = 'mesh.grove_endpoints'
 DOMAIN = 'grove endpoint'
 FIELDS = {'realm_id', 'mesh_id', 'node_id', 'fingerprint', 'ip', 'port', 'issued_at', 'expires_at'}
-DEFAULT_MESH_PORT = 8766
 
 
 @dataclass(frozen=True)
@@ -208,8 +208,11 @@ class GroveEndpoints:
             elif not binding[1]:
                 # Only the port survives a cutover. The address still comes
                 # from current membership and TLS checks the new certificate.
-                port = trust.ports.get(node, pair.port or DEFAULT_MESH_PORT)
-                endpoints[node] = ((binding[0], port),)
+                port = trust.ports.get(node, pair.port)
+                # During a rolling upgrade an older automatic member may not have
+                # advertised its port yet. Never second-guess an explicit endpoint.
+                ports = (port,) if port else (DEFAULT_MESH_PORT, LEGACY_MESH_PORT)
+                endpoints[node] = tuple((binding[0], candidate) for candidate in ports)
         return endpoints
 
     def connection_address(self, origin: str, pair: Pair) -> tuple[str, bool] | None:

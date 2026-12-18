@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from .ports import DEFAULT_PANEL_PORT
+
 
 @dataclass(frozen=True)
 class Config:
@@ -59,7 +61,7 @@ class Config:
     def from_env(cls, *, state_dir: Path | None = None, origin: str | None = None,
                  web_dir: Path | None = None, grove_ca: Path | None = None) -> "Config":
         if origin is None:
-            origin = os.environ.get("SPEARMINT_ORIGIN", "https://localhost:8443")
+            origin = os.environ.get("SPEARMINT_ORIGIN", f"https://localhost:{DEFAULT_PANEL_PORT}")
         parsed = urlsplit(origin)
         hostname = parsed.hostname or ""
         port = parsed.port

@@ -12,6 +12,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding
 
+from .ports import DEFAULT_MESH_PORT
 from . import grove, onboarding
 from .config import Config
 from .mesh_binding import listener_address
@@ -58,6 +59,7 @@ class Policy:
     bind_ip: str | None
     trusted_proxy: bool
     core: dict
+    listen_port: int = DEFAULT_MESH_PORT
 
     def roots_pem(self):
         return b''.join(root.public_bytes(Encoding.PEM) for root in self.roots)
@@ -89,7 +91,7 @@ def load_policy(state: State, *, db: sqlite3.Connection | None = None) -> Policy
 
 
 def read_policy(data: dict) -> Policy:
-    if data.keys() != {'policy','bind_ip','trusted_proxy'} or type(data['trusted_proxy']) is not bool:
+    if data.keys() - {'listen_port'} != {'policy','bind_ip','trusted_proxy'} or type(data['trusted_proxy']) is not bool:
         raise ValueError('Invalid Mesh enrollment policy settings')
     core = data['policy']
     if (not isinstance(core, dict) or core.keys() not in (POLICY_FIELDS, POLICY_FIELDS | {'retired_ca'}) or not RANDOM_ID.fullmatch(core['mesh_id'])
@@ -118,9 +120,12 @@ def read_policy(data: dict) -> Policy:
         if voter.node in voters or any(other.origin == voter.origin for other in voters.values()):
             raise ValueError('Duplicate Mesh voter')
         voters[voter.node] = voter
+    port = data.get('listen_port', DEFAULT_MESH_PORT)
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError('Invalid Mesh listener port')
     bind = fixed_mesh_ip(data['bind_ip']) if data['bind_ip'] else None
     return Policy(sha256(grove.encoded(core)).hexdigest(), core['realm_id'], core['mesh_id'], roots, voters, bind,
-                  data['trusted_proxy'], core)
+                  data['trusted_proxy'], core, port)
 
 
 def initialize_signer(state: State) -> Path:
@@ -277,8 +282,8 @@ def register(state: State, policy: Policy, data: dict, pem: bytes, source: str):
                        (node, policy.mesh, subject_name(node), fingerprint(leaf), pem))
             db.execute('INSERT INTO peer_directory(peer_id) VALUES (?)', (node,))
         # The request's source is an observation, not a fixed dial destination.
-        db.execute('''INSERT INTO peer_neighbor (node_id,source_ip,port) VALUES (?,?,8766)
-                      ON CONFLICT(node_id) DO UPDATE SET source_ip=excluded.source_ip''', (node, address))
+        db.execute('''INSERT INTO peer_neighbor (node_id,source_ip,port) VALUES (?,?,?)
+                      ON CONFLICT(node_id) DO UPDATE SET source_ip=excluded.source_ip''', (node, address, DEFAULT_MESH_PORT))
         audit(db, 'grove-majority', address, 'mesh.enrollment_registered', node, reason=policy.id)
 
 
@@ -309,7 +314,7 @@ def install_local(state: State, policy: Policy, pem: bytes):
     validate_mesh_leaf(certificate(pem), policy.roots[1:], local, subject_name(local))
     pairs = []
     for voter in policy.voters.values():
-        pair = Pair(voter.node, policy.mesh, policy.bind_ip, 8766, voter.address, voter.host, voter.port,
+        pair = Pair(voter.node, policy.mesh, policy.bind_ip, policy.listen_port, voter.address, voter.host, voter.port,
                     fingerprint(voter.leaf), bundle, pem, voter.leaf.public_bytes(Encoding.PEM), legacy=False, routed=True)
         pair.validate(local)
         pairs.append(pair)
@@ -317,7 +322,7 @@ def install_local(state: State, policy: Policy, pem: bytes):
         if db.execute('SELECT 1 FROM mesh_profile').fetchone():
             raise PeerError('CONFLICT', 'A Mesh profile already exists')
         db.execute('''INSERT INTO mesh_profile (singleton,mesh_id,bind_ip,listen_port,ca_pem,local_pem,address_generation,forwarding)
-                      VALUES (1,?,?,8766,?,?,lower(hex(randomblob(16))),1)''', (policy.mesh, policy.bind_ip, bundle, pem))
+                      VALUES (1,?,?,?,?,?,lower(hex(randomblob(16))),1)''', (policy.mesh, policy.bind_ip, policy.listen_port, bundle, pem))
         for pair in pairs:
             db.execute('''INSERT INTO peer (node_id,mesh_id,host,fingerprint,remote_pem,write_epoch,enabled,routed)
                           VALUES (?,?,?,?,?,lower(hex(randomblob(16))),1,1)''',

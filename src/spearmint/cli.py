@@ -19,6 +19,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from .ports import DEFAULT_PANEL_PORT, DEFAULT_MESH_PORT
 from . import accounts, auth, factors, frp, frp_runtime, grove, grove_admission, grove_authorization, grove_continuity, grove_metadata, onboarding, passkeys, seed_admission
 from .app import create_app
 from .catalog import list_services, process_spec, register
@@ -68,6 +69,11 @@ def validate_tls_paths(certificate: Path | None, key: Path | None) -> None:
 
 
 class PanelServer(uvicorn.Server):
+    async def startup(self, sockets=None):
+        await super().startup(sockets=sockets)
+        if self.started and (listener := getattr(self.config.app.state, 'panel_listener', None)):
+            listener.attach(self)
+
     async def on_tick(self, counter: int) -> bool:
         if self.config.app.state.retirement.closed.is_set():
             # Allow the signed receipt to leave via the existing Mesh connection.
@@ -441,10 +447,10 @@ def peer_parser(parser: ArgumentParser) -> None:
     add.add_argument("--node-id", required=True)
     add.add_argument("--mesh-id", required=True)
     add.add_argument("--bind-ip", required=True)
-    add.add_argument("--listen-port", type=int, default=8766)
+    add.add_argument("--listen-port", type=int, default=DEFAULT_MESH_PORT)
     add.add_argument("--source-ip", required=True)
     add.add_argument("--host", required=True, help="The peer's DNS or IP SAN, using source IP for TCP")
-    add.add_argument("--port", type=int, default=8766)
+    add.add_argument("--port", type=int, default=DEFAULT_MESH_PORT)
     add.add_argument("--fingerprint", required=True)
     add.add_argument("--ca", required=True, type=Path)
     add.add_argument("--certificate", required=True, type=Path)
@@ -453,7 +459,7 @@ def peer_parser(parser: ArgumentParser) -> None:
     mesh.add_argument("--mesh-id", required=True)
     mesh.add_argument("--bind-ip", required=True)
     mesh.add_argument("--allow-public-bind", action="store_true", help="Allow this exact public IP as the Mesh bind address")
-    mesh.add_argument("--listen-port", type=int, default=8766)
+    mesh.add_argument("--listen-port", type=int, default=DEFAULT_MESH_PORT)
     mesh.add_argument("--ca", required=True, type=Path)
     mesh.add_argument("--certificate", required=True, type=Path)
     options = commands.add_parser("mesh-options", help="Set Mesh discovery and forwarding permissions")
@@ -471,12 +477,12 @@ def peer_parser(parser: ArgumentParser) -> None:
     neighbor = commands.add_parser("neighbor-set", help="Allow a fixed neighbor address")
     neighbor.add_argument("--node-id", required=True)
     neighbor.add_argument("--source-ip", required=True)
-    neighbor.add_argument("--port", type=int, default=8766)
+    neighbor.add_argument("--port", type=int, default=DEFAULT_MESH_PORT)
     neighbor.add_argument("--allow-public", action="store_true", help="Allow this exact public IP for the pinned member")
     network = commands.add_parser("neighbor-allow", help="Allow a member to connect using a discovered address within a private CIDR")
     network.add_argument("--node-id", required=True)
     network.add_argument("--network", required=True)
-    network.add_argument("--port", type=int, default=8766)
+    network.add_argument("--port", type=int, default=DEFAULT_MESH_PORT)
     commands.add_parser("neighbor-clear", help="Remove a member's direct neighbor address").add_argument("--node-id", required=True)
     commands.add_parser("list", help="List local pairing and runtime status")
     commands.add_parser("enable", help="Activate a verified member or the M001 pairing").add_argument("--node-id")
@@ -672,7 +678,7 @@ def main() -> int:
     passkey_commands.add_parser("list", help="List registered Passkey IDs and statuses")
     passkey_commands.add_parser("revoke", help="Revoke a Passkey and its account sessions").add_argument("id")
     diagnostics = subparsers.add_parser("doctor", help="Check local deployment prerequisites and Peer status")
-    diagnostics.add_argument("--port", type=int, default=8765)
+    diagnostics.add_argument("--port", type=int, default=DEFAULT_PANEL_PORT)
     diagnostics.add_argument("--bind", type=panel_check_address, default="127.0.0.1", metavar="IP",
                              help="Local address where the panel is listening (default: 127.0.0.1)")
     diagnostics.add_argument("--https", action="store_true", help="Verify TLS when checking the local listener")
@@ -750,8 +756,13 @@ def main() -> int:
     preflight.add_argument("--tls-cert", type=Path, help="PEM certificate chain for native HTTPS")
     preflight.add_argument("--tls-key", type=Path, help="Unencrypted private PEM key for native HTTPS")
     preflight.add_argument("--join-grove", type=Path, help="Validate a Grove invitation without preparing a first-run link")
+    listener_info = subparsers.add_parser("listener-info", help="Resolve the effective web listener for installer checks")
+    listener_info.add_argument("--bind", required=True)
+    listener_info.add_argument("--port", type=int, required=True)
+    listener_info.add_argument("--native", action="store_true")
+    listener_info.add_argument("--lines", action="store_true")
     serve = subparsers.add_parser("serve", help="Start the panel; fresh nodes open the web setup flow")
-    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--port", type=int, help=f"Panel listener port (default: {DEFAULT_PANEL_PORT})")
     serve.add_argument("--bind", default="127.0.0.1", help="Listening address; non-loopback requires native TLS")
     serve.add_argument("--tls-cert", type=Path, help="PEM certificate chain for native HTTPS")
     serve.add_argument("--tls-key", type=Path, help="Private PEM key for native HTTPS")
@@ -849,6 +860,16 @@ def main() -> int:
                 return 0 if result["ready"] else 1
             return 0
         state = State(config.state_dir)
+        if args.command == "listener-info":
+            from .panel_listener import PanelListener
+            listener = PanelListener(state, config.origin, args.bind, args.port, args.native)
+            value = listener.current
+            certificate = str(listener.path.with_name("panel-local.crt")) if value.https and not args.native else ""
+            if args.lines:
+                print(value.bind_ip, value.port, certificate, sep="\n")
+            else:
+                print(json.dumps({"bind": value.bind_ip, "port": value.port, "certificate": certificate}))
+            return 0
         if args.command == "init":
             print(state.initialize(lambda: read_password(allow_stdin=args.password_stdin)))
         elif args.command == "setup-link":
@@ -1013,6 +1034,12 @@ def main() -> int:
             result = rebuild_identity(source, destination, lambda: read_password(allow_stdin=args.password_stdin))
             print(json.dumps({**result, "state_directory": str(destination)}, indent=2))
         else:
+            # Standalone starts without a configured origin must serve HTTPS on
+            # the URL they print. Packaged proxy services pass an explicit port.
+            local_default = (args.port is None and not args.origin and not os.environ.get("SPEARMINT_ORIGIN")
+                             and not args.tls_cert and args.bind in {"127.0.0.1", "::1", "localhost"})
+            if args.port is None:
+                args.port = DEFAULT_PANEL_PORT
             if not 1024 <= args.port <= 65535:
                 raise ValueError("Serve port must be in the range 1024 through 65535")
             validate_tls_paths(args.tls_cert, args.tls_key)
@@ -1030,9 +1057,17 @@ def main() -> int:
                 handoff = onboarding.prepare(state, config, join_grove=args.join_grove)
                 if handoff:
                     print(f"First-run setup is waiting at {config.origin}/", flush=True)
+                from .panel_listener import Endpoint, PanelListener
+                listener = PanelListener(state, config.origin, args.bind, args.port, args.tls_cert is not None)
+                if local_default and not listener.path.exists():
+                    listener.current = Endpoint(args.bind, args.port, True)
+                args.bind, args.port = listener.current.bind_ip, listener.current.port
+                if not args.tls_cert and listener.current.https:
+                    args.tls_cert, args.tls_key = listener.tls_files(listener.current)
                 native_loopback_setup = (args.tls_cert is not None and onboarding.loopback_host(args.bind)
                                          and onboarding.loopback_host(urlsplit(config.origin).hostname))
                 app = create_app(config, native_loopback_setup=native_loopback_setup)
+                app.state.panel_listener = app.state.peer_manager.panel_listener = listener
                 options = dict(
                     host=args.bind, port=args.port, workers=1,
                     proxy_headers=args.tls_cert is None, forwarded_allow_ips="127.0.0.1", access_log=False,

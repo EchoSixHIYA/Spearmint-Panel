@@ -18,6 +18,7 @@ from .state import StateError, private_path
 PANEL = (
     'factor.key', 'grove-issuer.key', 'mesh-enrollment-ca.key', 'mesh-enrollment-ca.pem',
     'mesh-enrollment.json', 'grove-directory-seeds.json', 'grove-quorum-join.json',
+    'panel-listener.json', 'panel-local.crt', 'panel-local.key',
     'seed-admission.json', 'first-run.json', 'start-setup.html', 'peer-runtime.json',
 )
 CACHES = {

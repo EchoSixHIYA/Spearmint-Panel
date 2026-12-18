@@ -6,3 +6,8 @@
 .seed-directory-list .btn svg:last-child { margin-left: auto; }
 .seed-wizard dd { overflow-wrap: anywhere; }
 .seed-failure-detail { margin: 8px 0 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
+.seed-listeners { border: 1px solid var(--edge); border-radius: 10px; padding: 12px 14px; }
+.seed-listeners summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.seed-listeners .form-grid { margin: 12px 0; }
+.seed-listeners p { margin: 0; }
