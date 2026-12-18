@@ -170,6 +170,8 @@ def tick(state, *, now=None):
         check(job['checkpoint'] == voters.digest(voters.checkpoint(state, db))
               and job['configuration'] == voters.current_id(grove_continuity.read_anchor(db)[1]))
         receipt = {k: job[k] for k in ('id', 'actor', 'name', 'decision')}
+        if job.get('merge'):
+            receipt['merge'] = True
         founding.install(state, db, job['side'], job['old'], receipt)
     return None
 
@@ -179,9 +181,9 @@ def status(state):
         saved = voters.local_state(db)
         if job := saved.get('transition'):
             phase = 'committing' if job.get('decision') else 'preparing' if job['expires'] > time.time() else 'expired'
-            return {'phase': phase, 'name': job['name'], 'id': job['id'], 'at': job.get('at', job['expires'])}
+            return {'phase': phase, 'merge': bool(job.get('merge')), 'name': job['name'], 'id': job['id'], 'at': job.get('at', job['expires'])}
         if receipt := saved.get('last_transition'):
-            return {'phase': 'done', 'name': receipt['name'], 'id': receipt['id']}
+            return {'phase': 'done', 'merge': bool(receipt.get('merge')), 'name': receipt['name'], 'id': receipt['id']}
         return {'phase': 'idle'}
 
 
@@ -189,7 +191,7 @@ def recovery(state, proof=None):
     with state.connect(write=bool(proof), read_only=not proof) as db:
         saved = voters.local_state(db)
         job = saved.get('transition') or saved.get('last_transition')
-        check(job, '没有等待恢复的分裂计划。')
+        check(job, '没有等待恢复的切换计划。')
         if not proof:
             check(job.get('decision'), '本机尚未收到提交回执。')
             return {'proof': voters.pack(job['decision'])}

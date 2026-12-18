@@ -18,7 +18,7 @@ export type Simulation = Summary & { moving: Side; remaining: Side; groups: stri
 export type Choice = { moving: string[]; selected?: string[] }
 type RosterEditor = { voterDraft?: string[]; editVoters: (ids?: string[]) => void }
 type Label = (id: string) => string
-type Transition = { id?: string; phase: 'preparing' | 'committing' | 'done' | 'expired' | 'idle'; name?: string }
+type Transition = { merge?: boolean; id?: string; phase: 'preparing' | 'committing' | 'done' | 'expired' | 'idle'; name?: string }
 export const state: Record<string, string> = { ready: '已就绪', upgrade: '待升级核实', mesh: '检查 Mesh 配置',
   sync: '等待目录同步', pending: '变更确认中', offline: '未连接', unknown: '未收到回执', departed: '已离开' }
 const blockers: Record<string, string> = { current_quorum: '当前 Grove 还无法确认多数票，请先恢复现有投票节点的连接。',
@@ -261,7 +261,7 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy,
   }
   return <div className="split-wizard">
     {notice && <Notice tone="amber">{notice}</Notice>}
-    {waiting || accepted ? <Notice title="正在分裂 Grove">{accepted || (job?.phase === 'preparing'
+    {waiting || accepted ? <Notice title={job?.merge ? '正在合并集群' : '正在拆分集群'}>{accepted || (job?.phase === 'preparing'
       ? '正在逐台备份并预演…' : '已确认切换至 '+job?.name+'，完成后请重新登录。')}</Notice> : <>
       <ol ref={top} className="split-progress" aria-label="分裂步骤">
         {['分配节点','自动规划','确认分裂'].map((text,i) => <li key={text} aria-current={step === i+1 ? 'step' : undefined}
@@ -320,7 +320,7 @@ export function SplitWizard({ members, label, choice, choose, plan, stale, busy,
         </footer>}
       </section>
     </>}
-    {job?.phase === 'done' && !accepted && <details><summary>上次已切换至 {job.name}</summary>
+    {!job?.merge && job?.phase === 'done' && !accepted && <details><summary>上次已切换至 {job.name}</summary>
       <button className="text-link" disabled={submitting} onClick={() => void run(async () => {
         await navigator.clipboard.writeText((await post<{proof:string}>('/recovery', {})).proof)
         return '已复制签名回执，仅可用于本次预演后失联的节点。'

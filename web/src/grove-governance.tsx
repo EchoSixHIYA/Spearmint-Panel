@@ -5,9 +5,10 @@ import { VoterDialog } from './grove-voters'
 import { nodeIcon } from './node-types'
 import { Badge, Icon, Loading, Notice, Panel, shortId } from './ui'
 import { SplitWizard, type Choice, type Summary, type Simulation, state } from './grove-split'
+import { MergePage } from './grove-merge'
 import './grove-governance.css'
 
-export function Governance({ split }: { split: boolean }) {
+export function Governance({ split, merge = false }: { split: boolean; merge?: boolean }) {
   const { session, listedNodes, onUnauthorized } = useConsole()
   const [applied, setApplied] = useState<Choice>()
   const [voterDraft, setVoterDraft] = useState<string[]>()
@@ -31,6 +32,7 @@ export function Governance({ split }: { split: boolean }) {
   const editingRoster = useEffectEvent(() => split && voterDraft !== undefined)
   useEffect(() => { if (!split) choose(undefined) }, [split])
   useEffect(() => {
+    if (merge) return
     const controller = new AbortController()
     let poll: ReturnType<typeof setTimeout> | undefined
     function refreshVisible() {
@@ -67,7 +69,7 @@ export function Governance({ split }: { split: boolean }) {
       }
     }, 160)
     return () => { clearTimeout(timer); clearTimeout(poll); controller.abort() }
-  }, [choice, split, refresh, session.csrf_token, onUnauthorized])
+  }, [choice, split, merge, refresh, session.csrf_token, onUnauthorized])
   const roster = new Set(data?.roster)
   const rows = [...(data?.members || [])]
   if (data) for (const id of roster) if (!rows.some(n => id === n.id))
@@ -78,18 +80,20 @@ export function Governance({ split }: { split: boolean }) {
   const refreshNow = () => { manual.current = true; retry(n => n + 1) }
   return <div className="vote-page">
     <header className="vote-title"><div><a className="back-link" href="#/nodes"><Icon name="arrow-left" size={15} />返回节点</a>
-      <h1 id="page-title" tabIndex={-1}>投票与分裂</h1></div>
-      <div className="vote-actions">{data && <small>{new Date(data.checked_at*1000).toLocaleTimeString()} 核对</small>}
+      <h1 id="page-title" tabIndex={-1}>{merge ? '合并集群' : '投票与集群拆分'}</h1></div>
+      {!merge && <div className="vote-actions">{data && <small>{new Date(data.checked_at*1000).toLocaleTimeString()} 核对</small>}
         <button className="btn btn-secondary btn-small" onClick={refreshNow} disabled={busy || !!voterDraft}>
-          <Icon name="refresh" size={14} />{busy ? '核对中' : '重新核对'}</button></div>
+          <Icon name="refresh" size={14} />{busy ? '核对中' : '重新核对'}</button></div>}
     </header>
     <nav className="vote-switch" aria-label="投票管理">
-      <a href="#/governance" aria-current={!split ? 'page' : undefined}>当前投票名单</a>
-      <a href="#/governance/split" aria-current={split ? 'page' : undefined}>分裂 Grove</a>
+      <a href="#/governance" aria-current={!split && !merge ? 'page' : undefined}>当前投票名单</a>
+      <a href="#/governance/split" aria-current={split ? 'page' : undefined}>拆分集群</a>
+      <a href="#/governance/merge" aria-current={merge ? 'page' : undefined}>合并集群</a>
     </nav>
-    {error && <Notice tone="amber">{error} {data && '当前保留上次结果。'}</Notice>}
-    {!data && busy && <Loading label="正在核对各成员的投票状态…" />}
-    {data && <>
+    {merge && <MergePage />}
+    {!merge && error && <Notice tone="amber">{error} {data && '当前保留上次结果。'}</Notice>}
+    {!merge && !data && busy && <Loading label="正在核对各成员的投票状态…" />}
+    {!merge && data && <>
       {split ? <SplitWizard members={data.members} label={label} choice={choice} choose={choose}
         voterDraft={voterDraft} editVoters={setVoterDraft} plan={simulation} stale={recalculating || !!error} busy={busy} /> : <>
       <div className="vote-current">

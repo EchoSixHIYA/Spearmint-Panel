@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { useConsole, refreshConsole, graftGroups, type GraftLink } from './console-data'
 import { Badge, Modal, Notice, PageHeading, Panel, StateBadge } from './ui'
 import { timestamp } from './api'
-import { Merge } from './grove-merge'
 import { errorText, Graft, post, type Endpoint, type Offer, type Shared } from './graft'
 
 import { Code, GraftPairing, type Connection } from './graft-pairing'
@@ -159,7 +158,6 @@ function Transfer() {
           <Panel title="对方共享">{rows.length ? rows.map(r => <div className="vote-intro" key={r.id}>
             <span>{r.name} · {timestamp(r.at)}</span><StateBadge state={r.state} /></div>) : <span className="muted">对方尚未共享服务。</span>}</Panel>
         </div>}
-        {other && !outgoing && !offer && <Merge link={link} other={other} />}
       </div>}
     {message && <Notice>{message}</Notice>}
     {sending && <Modal title="确认发送服务副本" onClose={() => { if (!busy) sendingTo(undefined) }}>
@@ -275,7 +273,8 @@ export function Federation() {
         <div><strong>共同管理</strong>节点资料与资源、终端与文件、服务管理、部署与克隆、跨组编排</div>
         <div><strong>各自管理</strong>账号与成员、投票、群组更新、嫁接关系、分裂、退役与凋萎</div>
       </div>
-      <details onToggle={e => setTransfer(e.currentTarget.open)}><summary>单次传输与合并</summary>{transfer && <Transfer />}</details>
+      <a className="text-link" href="#/governance/merge">合并集群</a>
+      <details onToggle={e => setTransfer(e.currentTarget.open)}><summary>单次传输</summary>{transfer && <Transfer />}</details>
     </>}
     {step && <Modal title={step === 'answer' ? '把回执交给发起方' : step === 'invite' ? '发起嫁接' : '输入嫁接码'} onClose={reset}>
       <div className="stack graft-pair">

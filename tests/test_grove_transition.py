@@ -221,7 +221,12 @@ class TransitionTest(unittest.TestCase):
         with self.assertRaises(PeerError):
             grove_merge.build([left, left])
         plan = grove_merge.build([left, right])
-        self.assertEqual(grove_merge.review(first, plan, a, second.remote.local_id)['members'], 6)
+        summary = grove_merge.review(first, plan, a, second.remote.local_id)
+        self.assertEqual(summary, grove_merge.review(second, plan, b, first.remote.local_id))
+        self.assertEqual(summary['members'], 6)
+        self.assertEqual([len(s['nodes']) for s in summary['sides']], [5, 1])
+        self.assertEqual(sorted(n['id'] for s in summary['sides'] for n in s['nodes'] if n['voter']), sorted(f.voters))
+        self.assertTrue(summary['accounts'])
         from spearmint import grove_voters
         initial = asyncio.run(grove_merge.prepare(first, plan, a, False, None))
         self.assertEqual(transition.status(first.state)['phase'], 'preparing')
@@ -232,6 +237,21 @@ class TransitionTest(unittest.TestCase):
         asyncio.run(grove_merge.finish(first, grove_voters.unpack(decision['proof'])))
         for state in f.all_states:
             transition.tick(state, now=plan['expires'])
+            self.assertTrue(transition.status(state)['merge'])
             self.assertEqual(grove_governance.inventory(state)['roster'], sorted(f.voters))
             self.assertEqual(len(grove_governance.inventory(state)['nodes']), 6)
             self.assertEqual(mesh_enrollment.load_policy(state).realm, f.realm['id'])
+
+
+class JointRosterTest(unittest.TestCase):
+    def test_joint_majority_keeps_both_sides_and_prefers_public_gateways(self):
+        def side(prefix, count):
+            ids = [prefix + str(i) for i in range(count)]
+            return {'roster': ids, 'source': ids[0], 'material': {
+                n: {'address': '1.1.1.1' if n == ids[-1] else '192.168.1.1'} for n in ids}}
+
+        a, b = side('a', 5), side('b', 3)
+        selected = grove_merge.joint_roster(a, b)
+        self.assertEqual(selected, ['a0', 'a1', 'a2', 'a4', 'b0', 'b1', 'b2'])
+        self.assertEqual(len(a['roster']), 5)
+        self.assertEqual(grove_merge.joint_roster(side('a', 1), side('b', 2)), ['a0', 'b0', 'b1'])

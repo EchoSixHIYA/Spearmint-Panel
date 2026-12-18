@@ -4,7 +4,7 @@ import { answer, codeLimit, issue, mailbox, openAnswer, openInvite, returnInBrow
 import { Icon, Notice, Panel } from './ui'
 import './graft.css'
 
-export type Connection = { channel: GraftChannel; port: MessagePort; remote: Partner }
+export type Connection = { initiator: boolean; channel: GraftChannel; port: MessagePort; remote: Partner }
 type Step = { type: 'invite' | 'answer'; code: string; expires: number; origin?: string }
 type Pending = { channel: GraftChannel; timer?: ReturnType<typeof setTimeout>; box?: BroadcastChannel;
   apply?: (code: string) => Promise<void>; remote?: Partner }
@@ -22,7 +22,8 @@ export function Code({ value, label }: { value: string; label: string }) {
   </div>
 }
 
-export function GraftPairing({ me, connected, ended }: {
+export function GraftPairing({ me, connected, ended, merging = false }: {
+  merging?: boolean
   me: Identity; connected: (link: Connection) => void; ended: (message: string) => void
 }) {
   const [step, change] = useState<Step>()
@@ -55,7 +56,7 @@ export function GraftPairing({ me, connected, ended }: {
         holder.current = undefined
         setBusy('正在核对双方身份…')
         change(undefined)
-        connected({ channel, port, remote: state.remote })
+        connected({ initiator: !receiving, channel, port, remote: state.remote })
       }, text => {
         if (holder.current?.channel === channel) cancel(text)
         else if (!holder.current) ended(text)
@@ -120,11 +121,11 @@ export function GraftPairing({ me, connected, ended }: {
   </label>
   return <div className="stack graft-pair">
     {!step ? <div className="columns-2">
-      <Panel title="发出邀请"><div className="stack">
-        <span className="muted">在另一个 Grove 的「嫁接 → 单次传输与合并」中粘贴邀请码。请保持本页打开。</span>
+      <Panel title={merging ? '邀请对方并入' : '发出邀请'}><div className="stack">
+        <span className="muted">{merging ? '保留当前集群的名称和身份。请在对方的合并页面输入邀请码。' : '在对方的单次传输页面粘贴邀请码。请保持本页打开。'}</span>
         <div><button className="btn btn-primary" disabled={!!busy} onClick={() => start(false)}>生成邀请码</button></div>
       </div></Panel>
-      <Panel title="收到邀请"><div className="stack">{paste('跨 Grove 邀请码')}
+      <Panel title={merging ? '接受并入' : '收到邀请'}><div className="stack">{paste('跨 Grove 邀请码')}
         <div><button className="btn btn-primary" disabled={!input.trim() || !!busy} onClick={() => start(true)}>接受邀请</button></div>
       </div></Panel>
     </div> : <Panel title={step.type === 'invite' ? '等待对方接受' : '回传连接信息'}
@@ -148,6 +149,6 @@ export function GraftPairing({ me, connected, ended }: {
     </Panel>}
     {busy && <div role="status">{busy}</div>}
     {error && <Notice tone="amber">{error}</Notice>}
-    <small className="muted">建议在同一台电脑或同一局域网打开两个面板。连接后默认不共享任何服务，关闭页面或断开即结束共享。</small>
+    <small className="muted">{merging ? '建议在同一台电脑上打开两侧面板。配对只用于核对身份和传递签名方案。' : '建议在同一台电脑或同一局域网打开两个面板。连接后默认不共享任何服务，关闭页面或断开即结束共享。'}</small>
   </div>
 }

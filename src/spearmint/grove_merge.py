@@ -3,6 +3,7 @@
 The browser moves public descriptors and signed receipts. Session grants never
 leave their respective Grove. A proposal alone cannot change either roster.
 """
+from ipaddress import ip_address
 import time
 import zlib
 
@@ -30,7 +31,9 @@ async def describe(service, identity, peer):
     replies = await service.gather(origins, {'action': 'transition', 'phase': 'describe', 'identity': identity,
                                              'selected': preview['roster'], 'configuration': preview['configuration']})
     check(all(r and r['admin'] == actor for r in replies.values()), '部分节点未确认本次合并。')
-    info = {'old': realm['id'], 'name': realm['name'], 'actor': actor, 'source': service.remote.local_id,
+    from .grove_metadata import profiles
+    labels = {n: p['note'] for n, p in profiles(state).items() if n in origins and p['note']}
+    info = {'labels': labels, 'old': realm['id'], 'name': realm['name'], 'actor': actor, 'source': service.remote.local_id,
             'peer': peer, 'configuration': preview['configuration'], 'checkpoint': checkpoint, 'origins': origins,
             'roster': preview['roster'], 'users': users, 'material': {n: r['material'] for n, r in replies.items()},
             'expires': int(time.time()) + 600}
@@ -42,8 +45,29 @@ def verified(offer):
     node, signature = voters.verified_node(OFFER, offer['signature'])
     check(node == info['source'] and node in info['origins'] and signature['digest'] == voters.digest(info))
     check(time.time() < info['expires'] <= time.time() + 660, '合并邀请已过期，请重新发起。')
-    check(set(info['roster']) <= info['origins'].keys() and info['roster'])
+    check(set(info['roster']) <= info['origins'].keys() and info['roster']
+          and info['roster'] == sorted(set(info['roster'])) and len(info['roster']) <= voters.MAX_VOTERS)
+    labels = info.get('labels', {})
+    check(isinstance(labels, dict) and labels.keys() <= info['origins'].keys()
+          and all(isinstance(label, str) and len(label) <= 80 and label.isprintable() for label in labels.values()))
     return info
+
+
+def joint_roster(first, second):
+    # All members of both original electorates still sign the transition.
+    # Cap the *new* roster only. Retain each side's voters where possible.
+    def priority(side, node):
+        address = side['material'][node]['address']
+        try:
+            public = ip_address(address).is_global
+        except ValueError:
+            public = False
+        return not public, node != side['source'], node
+
+    sides = [sorted(s['roster'], key=lambda node: priority(s, node)) for s in (first, second)]
+    while sum(map(len, sides)) > voters.MAX_VOTERS:
+        sides[1 if len(sides[1]) >= len(sides[0]) else 0].pop()
+    return sorted(sides[0] + sides[1])
 
 
 def combine(offers):
@@ -52,10 +76,8 @@ def combine(offers):
           and first['old'] != second['old'] and first['origins'].keys().isdisjoint(second['origins']))
     origins = {**first['origins'], **second['origins']}
     check(len(origins) <= 64, '合并后超过成员数量上限。')
-    # Preserve each side's voters. Reducing either electorate is a separate,
-    # independently confirmed operation, never a side effect of accepting a link.
-    roster = sorted(first['roster'] + second['roster'])
-    check(3 <= len(roster) <= voters.MAX_VOTERS, '合并后需有 3 至 7 台投票节点，请先调整各自的投票名单。')
+    roster = joint_roster(first, second)
+    check(len(roster) >= voters.MIN_VOTERS, '合并至少需要 3 台投票节点，请先增加投票节点。')
     check(len({origins[n] for n in roster}) == len(roster), '两侧投票节点有重复的面板地址。')
     users = {}
     for user in first['users'] + second['users']:
@@ -63,7 +85,7 @@ def combine(offers):
         if who in users:
             check(users[who]['role'] == user['role'] and users[who]['name'] == user['name'],
                   '同一人在两侧的账号名或角色不同，请先统一。')
-            check(users[who] == user or (user.get('device_key') and users[who].get('device_key')),
+            check(users[who] == user or (user.get('device_key') and users[who].get('device_key') == user['device_key']),
                   '账号凭据版本不同，请先绑定同一个个人账号。')
         else:
             users[who] = user
@@ -75,7 +97,7 @@ def combine(offers):
           '执行合并需要在两侧使用同一位个人管理员。')
     # A password-only credential belonging to one side cannot establish a
     # majority in the combined Grove. Do not silently transfer such verifiers.
-    available = {u['id']: sum(len(side['roster']) for side in (first, second)
+    available = {u['id']: sum(len(set(side['roster']).intersection(roster)) for side in (first, second)
                              if any(item['id'] == u['id'] for item in side['users'])) for u in users.values()}
     check(all(u.get('device_key') or available[u['id']] > len(roster) // 2 for u in users.values()),
           '存在只有单侧可以验证的密码账号，请先绑定个人登录设备。')
@@ -104,7 +126,7 @@ def validate(state, db, plan, source, actor):
     check(side['realm']['id'] == first['old'] and side['realm']['name'] == first['name'])
     policy = founding.inspect_side(side, origins, roster, users)
     for info in (first, second):
-        for node in info['roster']:
+        for node in set(info['roster']).intersection(roster):
             entry = info['material'][node]
             voter = policy.voters[node]
             check((entry['address'], entry['port']) == (voter.address, voter.port)
@@ -118,8 +140,14 @@ def review(service, plan, identity, peer):
         actor = voters.authorize(service.state, db, identity, None)[1]
         own, first, second = validate(service.state, db, plan, service.remote.local_id, actor)
         check(own['peer'] == peer)
+    roster = {v['node_id'] for v in plan['merged']['policy']['voters']}
+    sides = [{'id': info['old'], 'name': info['name'], 'nodes': [
+        {'id': node, 'name': info.get('labels', {}).get(node), 'origin': info['origins'][node],
+         'voter': node in roster, 'was_voter': node in info['roster']}
+        for node in sorted(info['origins'], key=lambda n: (n not in roster, n))]}
+        for info in (first, second)]
     return {'name': first['name'], 'from': second['name'], 'members': len(plan['merged']['leaves']),
-            'voters': len(plan['merged']['policy']['voters']), 'expires': plan['expires'],
+            'sides': sides, 'voters': len(roster), 'expires': plan['expires'],
             'accounts': [{'name': p['name'], 'admin': p['role'] == 'node_admin'}
                          for p in combine(plan['offers'])[4]]}
 
@@ -146,8 +174,8 @@ async def prepare(service, plan, identity, accepting, prior):
     ballots = dict(sorted({**prior, **ballots}.items()))
     proof = {'ballots': ballots, 'release': transition.sign(service.state, transition.RELEASE,
              {'id': identifier, 'at': at, 'ballots': voters.digest(ballots)})}
-    await finish(service, proof)
-    return {'proof': voters.pack(proof)}
+    packed = voters.pack(proof)
+    return {'proof': packed, **await finish(service, proof)}
 
 
 async def finish(service, proof):
@@ -157,17 +185,25 @@ async def finish(service, proof):
     commit = {'action': 'transition', 'phase': 'commit', 'proof': proof}
     await service.rpc(service.remote.local_id, commit)
     service.wake.set()
-    await service.gather(set(job['local_nodes']) - {service.remote.local_id}, commit)
-    return {'accepted': True}
+    nodes = set(job['local_nodes']) - {service.remote.local_id}
+    replies = await service.gather(nodes, commit)
+    return {'accepted': True, 'waiting': sorted(n for n in nodes if not replies.get(n))}
 
 
 async def request(service, actor, action, data):
     try:
+        check(isinstance(data, dict) and actor.grove, '请使用本集群管理员登录。')
         identity = await service.remote.work(source_grant, service.state, service.remote.local_id, None, actor, 'voters')
         async with service.lock:
             if action == 'finish':
-                return await finish(service, voters.unpack(data['proof']))
+                proof = voters.unpack(data['proof'])
+                with service.state.connect(read_only=True) as db:
+                    job = voters.local_state(db).get('transition')
+                    check(job and job.get('signer') == data['peer'])
+                return await finish(service, proof)
             peer = data['peer']
+            from .peer.protocol import NODE_ID, matches
+            check(matches(NODE_ID, peer))
             if action == 'offer':
                 return {'offer': voters.pack(await describe(service, identity, peer))}
             if action == 'plan':
