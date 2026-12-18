@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { flowMarks, phases, wireFlow } from '../web/src/network-flow.ts'
+import { flowMarks, graftPaint, phases, wireFlow } from '../web/src/network-flow.ts'
 import { linkGeometry } from '../web/src/network-geometry.ts'
 
 const node = (id, peer = {}) => ({ id, local: id === 'a', status: 'online', observations: [],
@@ -40,6 +40,29 @@ test('only fresh per-hop neighbor evidence can decorate a remote segment', () =>
 
 const horizontal = x => [{ x: 0, y: 0 }, { x, y: 0 }]
 const coords = d => [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map(m => [+m[1], +m[2]])
+
+test('solid graft wires use each realm colour, preserving both ends across multiple grafts', () => {
+  const blue = node('b', { graft: { hue: 208 } }), red = node('c', { graft: { hue: 0 } })
+  assert.equal(graftPaint(a, node('d'), horizontal(100)), undefined)
+  assert.deepEqual(graftPaint(blue, node('e', { graft: { hue: 208 } }), horizontal(100)),
+    { start: 'hsl(208 82% 76%)', end: 'hsl(208 82% 76%)' })
+  const bridge = graftPaint(a, blue, horizontal(100))
+  assert.equal(bridge.start, '#98dead')
+  assert.equal(bridge.end, 'hsl(208 82% 76%)')
+  assert.deepEqual(bridge.gradient, { x1: 30, y1: 0, x2: 70, y2: 0 })
+  const layers = graftPaint(blue, red, [{ x: 0, y: 90 }, { x: 0, y: -10 }])
+  assert.equal(layers.start, bridge.end)
+  assert.equal(layers.end, 'hsl(0 82% 76%)')
+  assert.deepEqual(layers.gradient, { x1: 0, y1: 60, x2: 0, y2: 20 })
+})
+
+test('gradient anchors follow routed distance and reverse with endpoint order', () => {
+  const line = [{ x: 0, y: 0 }, { x: 0, y: 20 }, { x: 0, y: 20 }, { x: 80, y: 20 }]
+  const b = node('b', { graft: { hue: 295 } })
+  assert.deepEqual(graftPaint(a, b, line).gradient, { x1: 10, y1: 20, x2: 50, y2: 20 })
+  assert.deepEqual(graftPaint(b, a, line.reverse()).gradient, { x1: 50, y1: 20, x2: 10, y2: 20 })
+  assert.equal(graftPaint(b, a, horizontal(0)).gradient, undefined)
+})
 
 test('repeated chevrons and the two counter-moving halves of each fold follow the wire', () => {
   const straight = horizontal(50)

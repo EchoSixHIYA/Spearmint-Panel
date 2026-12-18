@@ -1,5 +1,5 @@
 import { uiText } from './i18n'
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { graftGroups, type NodeView } from './console-data'
 import { Icon, nodeConnectionLabel, shortId } from './ui'
@@ -8,7 +8,7 @@ import { useNetworkMemory, type RememberedEdge } from './network-memory'
 import { NodeResourceStats, useNodeResources, type NodeResourceSample } from './node-resources'
 import './network-map.css'
 import { graphLayers, linkGeometry } from './network-geometry'
-import { flowMarks, phases, wireFlow } from './network-flow'
+import { flowMarks, graftPaint, phases, wireFlow } from './network-flow'
 import { ringLayout, ringWires } from './network-rings'
 import { nodeIcon, nodeTypes } from './node-types'
 
@@ -79,17 +79,31 @@ export function FlowLegend() {
   </span>
 }
 
-function Wire({ from, to, path, points, pending, kind }: {
-  from?: NodeView; to?: NodeView; path: string; points: { x: number; y: number }[]; pending?: boolean; kind: Link['kind']
+function Wire({ from, to, path, points, pending, kind, shared }: {
+  from?: NodeView; to?: NodeView; path: string; points: { x: number; y: number }[]; pending?: boolean; kind: Link['kind']; shared?: boolean
 }) {
+  const paintId = useId()
+  const paint = graftPaint(from, to, points)
+  const first = points[0], last = points.at(-1)!
   const flow = pending || kind === 'alternative' ? undefined : wireFlow(from, to)
   const marks = useMemo(() => flow ? flowMarks(points, flow) : [], [points, flow])
   return <>
     <path d={path} className="mesh-wire-halo" />
-    {marks.length ? <g className="mesh-flow" data-flow={flow}>
+    {paint?.gradient && <defs>
+      <linearGradient id={paintId} gradientUnits="userSpaceOnUse" {...paint.gradient}>
+        <stop offset="0" stopColor={paint.start} />
+        <stop offset="1" stopColor={paint.end} />
+      </linearGradient>
+    </defs>}
+    {paint ? <path d={path} className="mesh-wire mesh-graft-wire"
+      style={{ stroke: paint.gradient ? 'url(#' + paintId + ')' : paint.start }} />
+      : marks.length ? <g className="mesh-flow" data-flow={flow}>
       {marks.map((d, phase) => <path key={phase} className="mesh-wire" d={d}
         style={{ '--mesh-phase': phase / phases - 1 } as CSSProperties} />)}
     </g> : <path d={path} className="mesh-wire" />}
+    {shared && !paint && <path d={path} className="mesh-wire-shared" />}
+    <circle cx={first.x} cy={first.y} r="3.5" style={{ fill: paint?.start }} />
+    <circle cx={last.x} cy={last.y} r="3.5" style={{ fill: paint?.end }} />
   </>
 }
 
@@ -125,10 +139,8 @@ function Connections({ links, byId, radial = false }: { links: Link[]; byId: Map
     return () => observer.disconnect()
   }, [links, radial])
   return <svg ref={overlay} className="mesh-connections" aria-hidden="true">
-    {lines.map(({ id, x1, x2, y1, y2, path, points, kind, shared, from, to, pending }) => <g key={id} style={graftColor(byId.get(to))} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to} data-graft={byId.get(to)?.peer?.graft?.depth}>
-      <Wire from={byId.get(from)} to={byId.get(to)} path={path} points={points} kind={kind} pending={pending} />
-      {shared && <path d={path} className="mesh-wire-shared" />}
-      <circle cx={x1} cy={y1} r="3.5" /><circle cx={x2} cy={y2} r="3.5" />
+    {lines.map(({ id, path, points, kind, shared, from, to, pending }) => <g key={id} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to}>
+      <Wire from={byId.get(from)} to={byId.get(to)} path={path} points={points} kind={kind} pending={pending} shared={shared} />
     </g>)}
   </svg>
 }
@@ -285,14 +297,11 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
       {links.map(({ id, from, to, kind, pending }) => {
         const line = wires.get(from + '/' + to)
         if (!line) return null
-        const first = line[0], last = line.at(-1)!
         const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
         const highlighted = active === from || active === to
-        const graft = byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft
-        return <g key={id} style={graftColor(byId.get(to))} data-from={from} data-to={to}
-          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${graft ? ' is-graft' : ''}`}>
+        return <g key={id} data-from={from} data-to={to}
+          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}`}>
           <Wire from={byId.get(from)} to={byId.get(to)} path={path} points={line} kind={kind} pending={pending} />
-          <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
         </g>
       })}
     </svg>

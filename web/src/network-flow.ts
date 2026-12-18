@@ -3,6 +3,35 @@ import type { DialDirection, NodeView } from './console-data'
 type Point = { x: number; y: number }
 type Flow = 'forward' | 'reverse' | 'both'
 
+// Match the Grove legend, including hue 0 at the seam of the colour wheel.
+function groveColor(node?: NodeView) {
+  const graft = node?.peer?.graft
+  return graft ? 'hsl(' + (graft.hue ?? 208) + ' 82% 76%)' : '#98dead'
+}
+
+// A gradient in graph coordinates also works for perfectly horizontal and
+// vertical links. Its ends follow the actual route through bends and curves.
+export function graftPaint(from: NodeView | undefined, to: NodeView | undefined, points: readonly Point[]) {
+  if (!from?.peer?.graft && !to?.peer?.graft) return
+  const start = groveColor(from), end = groveColor(to)
+  if (start === end || points.length < 2) return { start, end }
+  const distance = [0]
+  for (let i = 1; i < points.length; i++) {
+    distance.push(distance[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y))
+  }
+  const total = distance.at(-1)!
+  if (!total) return { start, end }
+  function at(fraction: number) {
+    const offset = total * fraction
+    const i = distance.findIndex(d => d >= offset)
+    const a = points[i - 1], b = points[i]
+    const t = (offset - distance[i - 1]) / (distance[i] - distance[i - 1])
+    return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) }
+  }
+  const a = at(.3), b = at(.7)
+  return { start, end, gradient: { x1: a.x, y1: a.y, x2: b.x, y2: b.y } }
+}
+
 // The route is ordered from the panel outwards. Dial evidence is relative to
 // the reporting endpoint and can point the other way along any individual hop.
 function reportedBy(observer: NodeView, target: NodeView): DialDirection | undefined {

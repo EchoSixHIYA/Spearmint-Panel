@@ -65,8 +65,7 @@
   color:#fff; box-shadow:0 0 0 2px hsl(var(--graft-hue) 75% 70% / .14) }
 .overview-network .mesh-map .mesh-node.is-graft:hover { background:hsl(var(--graft-hue) 50% 31%); border-color:hsl(var(--graft-hue) 90% 86%) }
 .overview-network .mesh-node.is-graft .mesh-node-icon { background:hsl(var(--graft-hue) 38% 34%); color:hsl(var(--graft-hue) 92% 93%) }
-.overview-network .mesh-connections :is(.is-graft,[data-graft]) .mesh-wire { stroke:hsl(var(--graft-hue) 80% 78%); stroke-dasharray:6 4 }
-.overview-network .mesh-connections :is(.is-graft,[data-graft]) circle { fill:hsl(var(--graft-hue) 80% 78%) }
+.overview-network .mesh-connections .mesh-graft-wire { stroke-dasharray:none }
 .graft-legend span { white-space:nowrap }
 @media(max-width:760px) {
   .graft-row { grid-template-columns:1fr auto; gap:12px }
