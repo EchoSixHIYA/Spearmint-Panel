@@ -43,7 +43,7 @@ export function linkGeometry(from: Box, to: Box, bounds: Box, vertical: boolean,
   const bx = to.left + to.width / 2, by = to.top + to.height / 2
   const local = (x: number, y: number) => ({ x: x - bounds.left, y: y - bounds.top })
   function result(points: Point[], path: string) {
-    return { x1: points[0].x, y1: points[0].y, x2: points.at(-1)!.x, y2: points.at(-1)!.y, path }
+    return { x1: points[0].x, y1: points[0].y, x2: points.at(-1)!.x, y2: points.at(-1)!.y, path, points }
   }
   if (radial) {
     const distance = Math.hypot(bx - ax, by - ay) || 1
@@ -67,7 +67,7 @@ export function linkGeometry(from: Box, to: Box, bounds: Box, vertical: boolean,
     obstacles.every(box => !segmentBlocked(points[index], point, box)))
   if (clear(curve)) {
     const [start, control1, control2, end] = [a, c, d, b].map(p => local(p.x, p.y))
-    return result([start, end], `M ${start.x} ${start.y} C ${control1.x} ${control1.y} ${control2.x} ${control2.y} ${end.x} ${end.y}`)
+    return result(curve.map(p => local(p.x, p.y)), `M ${start.x} ${start.y} C ${control1.x} ${control1.y} ${control2.x} ${control2.y} ${end.x} ${end.y}`)
   }
   const offset = 12 + lane % 4 * 3
   const candidates: Point[][] = []

@@ -24,7 +24,9 @@ export type PeerReputation = {
   restriction_seconds: number; last_invalid_method: string | null
   quotas: Record<'logs' | 'evidence', { limit: number; remaining: number }>
 }
+export type DialDirection = 'inbound' | 'outbound' | 'both'
 export type RouteObservation = {
+  dial_direction?: DialDirection
   observer_node_id: string; method: 'local' | 'direct'; age_seconds: number; remaining_seconds: number
 }
 export type IdlePath = { path: string[]; age_seconds: number; remaining_seconds: number }
@@ -90,6 +92,7 @@ export type Peer = {
   graft?: { id: string; name: string; realm: string; depth: number; management: boolean; profile: NodeProfile; hue?: number }
   node_id?: string; status: string; host?: string; display_host?: string; source_ip?: string | null; enabled?: boolean; mesh_id?: string; direct?: boolean; hops?: number
   path?: string[]; next_hop?: string; tls?: string; rtt_ms?: number | null; connected_at?: number; connected_ip?: string
+  initiator_node_id?: string; dial_direction?: DialDirection
   automatic_endpoint?: [string, number] | null
   fingerprint?: string; legacy?: boolean; routed?: boolean; port?: number; reconnects?: number; detail?: string
   local_quarantine?: LocalQuarantine | null

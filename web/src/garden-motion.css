@@ -5,9 +5,9 @@
   @keyframes drawer-enter { from { opacity: 0; translate: 20px 0; } }
   @keyframes leaf-open { from { opacity: 0; scale: .22; } }
   @keyframes bud-breathe { 0%, 100% { scale: .78; } 50% { scale: 1; } }
-  @keyframes trace-link {
-    from { stroke-dasharray: 1 1; stroke-dashoffset: 1; }
-    to { stroke-dasharray: 1 1; stroke-dashoffset: 0; }
+  @keyframes mesh-glow {
+    0%, 100% { opacity: 1; }
+    45%, 66% { opacity: .48; }
   }
   @keyframes node-online { from { box-shadow: 0 0 0 0 #95de9fb3; } to { box-shadow: 0 0 0 7px #95de9f00; } }
   @keyframes checking { to { rotate: 360deg; } }
@@ -39,9 +39,12 @@
   }
   .loading-leaf .bud-right { transform-origin: left bottom; animation-delay: -.45s; }
 
-  /* Only solid, confirmed routes are normalized. Preserve dashed pending and graft links. */
-  .mesh-connections .mesh-wire[pathLength] {
-    animation: trace-link .42s ease-out;
+  /* Keep the geometry still. Only the brightness travels along confirmed links. */
+  [data-density="full"] .mesh-flow .mesh-wire,
+  [data-density="small"] .is-lit .mesh-flow .mesh-wire {
+    --mesh-period: 2.4s;
+    animation: mesh-glow var(--mesh-period) ease-in-out infinite;
+    animation-delay: calc(var(--mesh-period) * var(--mesh-phase));
   }
   .mesh-node.is-online:not(.is-local) .mesh-status-dot { animation: node-online .72s ease-out; }
   .maintenance-update .is-checking { animation: checking 1.2s linear infinite; }

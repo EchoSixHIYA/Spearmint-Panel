@@ -1,9 +1,8 @@
 import { uiText } from './i18n'
-import { GraftLegend } from './network-map'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useConsole, refreshConsole, type NodeView, type Preferences } from './console-data'
-import { NetworkMap, type NodeMenuAnchor } from './network-map'
+import { FlowLegend, GraftLegend, NetworkMap, type NodeMenuAnchor } from './network-map'
 import { NodeInspector } from './workspace-pages'
 import { GroveCard } from './grove-auth'
 import { SeedsPage } from './console-pages'
@@ -117,7 +116,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
     <section className="hero-garden overview-network nodes-network" aria-labelledby="page-title">
       <header className="overview-network-heading">
         <div><div className="hero-kicker"><span className="pulse-dot" />{uiText("网络拓扑")}</div><h1 id="page-title" tabIndex={-1}>{uiText("节点管理")}</h1>
-          <p>{uiText("悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放")}</p></div>
+          <p>{uiText("悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放")} <FlowLegend /></p></div>
         <div className="overview-network-actions"><button className="btn btn-ghost nodes-refresh" aria-label={uiText("刷新节点状态")} onClick={refreshConsole}><Icon name="refresh" size={16} /></button>
           {session.grove && groveDetails?.issuer_retired && <a className="btn btn-ghost" href="#/governance"><Icon name="shield" size={15} />{uiText("投票与分裂")}</a>}
           <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? uiText("邀请节点") : uiText("设置 Grove")}</button>

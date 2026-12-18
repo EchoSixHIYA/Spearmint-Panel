@@ -1,13 +1,12 @@
 import { currentLocale, saveLocale, uiText } from './i18n'
 import { DisplayOptions } from './display-options'
-import { GraftLegend } from './network-map'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, api, READ_TIMEOUT_MS, timestamp } from './api'
 import { eventLabel, refreshConsole, useConsole, type AuditEntry, type NodeView, type PeerReputation, type Preferences } from './console-data'
 import { meshPathError, OwnerRegistrationLink, PeerDirectory, RouteDetails, RouteObservations, RouteSelectionStatus } from './remote'
 import { Badge, bytes, CopyValue, duration, EmptyState, GardenArt, Icon, Loading, Metric, Modal, NodeConnectionBadge, Notice, PageHeading, Panel, shortId, Tabs } from './ui'
 import { drivers, ServiceState } from './services'
-import { NetworkMap } from './network-map'
+import { FlowLegend, GraftLegend, NetworkMap } from './network-map'
 import { NodeQuarantine } from './node-quarantine'
 import { PolicyEvidence } from './policy-evidence'
 import { useGroveDirectorySync } from './grove-auth'
@@ -107,7 +106,7 @@ export function OverviewPage() {
       <header className="overview-network-heading">
         <div><div className="hero-kicker"><span className="pulse-dot" />{uiText("集群总览")}</div>
           <h1 tabIndex={-1} id="page-title">{uiText("Grove 网络")}</h1>
-          <p>{uiText("拖动画布 · Ctrl + 滚轮缩放")}</p></div>
+          <p>{uiText("拖动画布 · Ctrl + 滚轮缩放")} <FlowLegend /></p></div>
         <div className="overview-network-actions">
           <a className="overview-topology-link" href="#/topology">{uiText("查看网络拓扑")}<Icon name="arrow-up-right" size={15} /></a>
           {admin && <a className="btn btn-white" href="#/seeds"><Icon name="plus" size={16} />{uiText("部署新节点")}</a>}

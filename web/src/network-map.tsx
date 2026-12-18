@@ -8,6 +8,7 @@ import { useNetworkMemory, type RememberedEdge } from './network-memory'
 import { NodeResourceStats, useNodeResources, type NodeResourceSample } from './node-resources'
 import './network-map.css'
 import { graphLayers, linkGeometry } from './network-geometry'
+import { flowMarks, phases, wireFlow } from './network-flow'
 import { ringLayout, ringWires } from './network-rings'
 import { nodeIcon, nodeTypes } from './node-types'
 
@@ -69,6 +70,29 @@ export function GraftLegend({ nodes }: { nodes: NodeView[] }) {
   </a>
 }
 
+const legendLine = [{ x: 0, y: 6 }, { x: 40, y: 6 }]
+
+export function FlowLegend() {
+  return <span className="mesh-flow-legend" title={uiText("箭纹指向接收端，折纹表示双方都成功发起过连接。")}>
+    <span><svg aria-hidden="true" viewBox="5 0 30 12"><path d={flowMarks(legendLine, 'forward').join('')} /></svg>{uiText("建连方向")}</span>
+    <span><svg aria-hidden="true" viewBox="5 0 30 12"><path d={flowMarks(legendLine, 'both').join('')} /></svg>{uiText("双向建连")}</span>
+  </span>
+}
+
+function Wire({ from, to, path, points, pending, kind }: {
+  from?: NodeView; to?: NodeView; path: string; points: { x: number; y: number }[]; pending?: boolean; kind: Link['kind']
+}) {
+  const flow = pending || kind === 'alternative' ? undefined : wireFlow(from, to)
+  const marks = useMemo(() => flow ? flowMarks(points, flow) : [], [points, flow])
+  return <>
+    <path d={path} className="mesh-wire-halo" />
+    {marks.length ? <g className="mesh-flow" data-flow={flow}>
+      {marks.map((d, phase) => <path key={phase} className="mesh-wire" d={d}
+        style={{ '--mesh-phase': phase / phases - 1 } as CSSProperties} />)}
+    </g> : <path d={path} className="mesh-wire" />}
+  </>
+}
+
 function Connections({ links, byId, radial = false }: { links: Link[]; byId: Map<string, NodeView>; radial?: boolean }) {
   const overlay = useRef<SVGSVGElement>(null)
   const [lines, setLines] = useState<Array<NonNullable<ReturnType<typeof linkGeometry>> & Pick<Link, 'id' | 'kind' | 'shared' | 'from' | 'to' | 'pending'>>>([])
@@ -101,9 +125,8 @@ function Connections({ links, byId, radial = false }: { links: Link[]; byId: Map
     return () => observer.disconnect()
   }, [links, radial])
   return <svg ref={overlay} className="mesh-connections" aria-hidden="true">
-    {lines.map(({ id, x1, x2, y1, y2, path, kind, shared, from, to, pending }) => <g key={id} style={graftColor(byId.get(to))} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to} data-graft={byId.get(to)?.peer?.graft?.depth}>
-      <path d={path} className="mesh-wire-halo" />
-      <path d={path} className="mesh-wire" pathLength={kind === 'active' && !pending && !byId.get(to)?.peer?.graft ? 1 : undefined} />
+    {lines.map(({ id, x1, x2, y1, y2, path, points, kind, shared, from, to, pending }) => <g key={id} style={graftColor(byId.get(to))} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to} data-graft={byId.get(to)?.peer?.graft?.depth}>
+      <Wire from={byId.get(from)} to={byId.get(to)} path={path} points={points} kind={kind} pending={pending} />
       {shared && <path d={path} className="mesh-wire-shared" />}
       <circle cx={x1} cy={y1} r="3.5" /><circle cx={x2} cy={y2} r="3.5" />
     </g>)}
@@ -268,8 +291,7 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
         const graft = byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft
         return <g key={id} style={graftColor(byId.get(to))} data-from={from} data-to={to}
           className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${graft ? ' is-graft' : ''}`}>
-          <path d={path} className="mesh-wire-halo" />
-          <path d={path} className="mesh-wire" pathLength={kind === 'active' && !pending && !graft ? 1 : undefined} />
+          <Wire from={byId.get(from)} to={byId.get(to)} path={path} points={line} kind={kind} pending={pending} />
           <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
         </g>
       })}

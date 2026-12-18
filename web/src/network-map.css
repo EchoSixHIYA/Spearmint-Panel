@@ -55,6 +55,14 @@
 .mesh-level-nodes { display: grid; gap: 13px; }
 .mesh-connections { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .mesh-connections path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.mesh-flow-legend, .mesh-flow-legend span { display: inline-flex; align-items: center; gap: 5px; vertical-align: middle; }
+.mesh-flow-legend { gap: 12px; margin-inline-start: 10px; font-size: 11px; }
+.mesh-flow-legend svg { width: 27px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mesh-connections .mesh-flow .mesh-wire { stroke-width: 1.65; }
+.mesh-connections .mesh-flow[data-flow="both"] .mesh-wire { stroke-width: 1.45; }
+.mesh-connections :is(.is-lit, .mesh-link-selected) .mesh-flow .mesh-wire { stroke-width: 2.1; }
+[data-density="small"] .mesh-connections .mesh-flow .mesh-wire { stroke-width: 2.3; }
+[data-density="micro"] .mesh-connections .mesh-flow .mesh-wire { stroke-width: 3.5; }
 .mesh-wire-halo { stroke: #e0f0e4; stroke-width: 7; }
 .mesh-wire { stroke: #58a17c; stroke-width: 2; }
 .mesh-connections circle { fill: #58a17c; stroke: #f8fdf9; stroke-width: 1.5; }
