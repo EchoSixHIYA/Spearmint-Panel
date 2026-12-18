@@ -3,7 +3,8 @@ import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'rea
 import { ApiError, api, usePoll } from './api'
 import { useConsole } from './console-data'
 import { NetworkMap } from './network-map'
-import { Icon, Loading, Notice, Panel } from './ui'
+import { SeedGrowth } from './seed-growth'
+import { Icon, Notice, Panel } from './ui'
 import './seed-wizard.css'
 import type { VoterStatus } from './grove-voters'
 
@@ -153,11 +154,14 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
   const windowsPolicyBlocked = view?.status === 'failed' && view.platform === 'windows-amd64' && view.error === 'SEED_WINDOWS_PACKAGE'
     && view.failure_detail === 'version:exit=0x000011C7'
   const sourceName = listedNodes.find(node => node.id === source)?.name
+  const progressLabel = view ? progress[view.status] : job ? uiText("正在读取播种状态…") : undefined
   function browse(path: string) { if (job) void send(job, 'directory', { path }) }
 
   return <Panel title={uiText("SSH 播种")} className="seed-wizard">
     <div className="stack">
       {!job && !sourceId && <><h3>{uiText("选择发起节点")}</h3><NetworkMap target={source} onPick={setSource} /></>}
+      {(source || job) && <SeedGrowth status={view?.status} failedStage={view?.failed_stage}
+        label={progressLabel} />}
       {source && <p className="muted">{uiText("发起节点 ·")} {sourceName || source}</p>}
       {!job && source && <form className="stack" onSubmit={start}>
         <div className="form-grid">
@@ -184,7 +188,6 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
         <div><button className="btn btn-primary" disabled={!grove.data?.issuer_retired}>{uiText("测试 SSH 连接")}</button></div>
         {!grove.data?.issuer_retired && <p className="muted">{uiText("自动播种需要可共同批准新节点的 Grove 多数成员。")}</p>}
       </form>}
-      {job && (!view || progress[view.status]) && <Loading label={view ? progress[view.status] : uiText("正在读取播种状态…")} />}
       {job && view?.status === 'verify-host' && <Notice tone="amber" title={uiText("核对 SSH 主机指纹")}>
         <p>{uiText("请核对这是目标设备的指纹，再发送 SSH 登录凭据。")}</p><p><code>{view.fingerprint}</code></p>
         <button className="btn btn-secondary" disabled={busy} onClick={() => void send(job, 'verify', { fingerprint: view.fingerprint })}>{uiText("确认指纹并测试登录")}</button>
@@ -222,7 +225,7 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
         <div><button className="btn btn-primary" type="button" disabled={busy || view.status !== 'choose' || !directory.writable || !!(view.platform?.startsWith('linux') && hostServices && (!view.host_services_supported || view.package?.host_services !== 1 || view.docker_authorization_supported && view.package?.docker_authorization !== 1))}
           onClick={() => { const options = view.platform?.startsWith('linux') ? { host_services: hostServices, host_password: hostPassword } : {}; setHostPassword(''); void send(job, 'install', { path: view.path, voting, ...options }) }}>{uiText("安装到此位置")}</button></div>
       </div>}
-      {view?.error && !progress[view.status] && <div className={view.status === 'failed' ? 'error' : 'muted'} role="alert">
+      {view?.error && !progress[view.status] && <div className="seed-issue" data-status={view.status} role="alert">
         <strong>{view.status === 'failed' ? uiText("部署失败") : uiText("结果待确认")}</strong>
         <p>{problems[view.error] || uiText("播种操作尚未完成。")}{view.node_id && " " + uiText("节点 ID · {0}", view.node_id)}</p>
         <small>{[view.failed_stage && stages[view.failed_stage], view.error,
@@ -237,7 +240,7 @@ export function SeedWizard({ follow, sourceId }: { follow: (origin: string, node
       {view?.mesh_firewall?.status === 'rule_unconfirmed' && <Notice tone="amber">
         {uiText("Windows 防火墙未找到匹配 Mesh 监听地址")} {view.mesh_firewall.address} {uiText("和 TCP")} {view.mesh_firewall.port} {uiText("的入站允许规则。请核对目标机的局域网入站规则。")}
       </Notice>}
-      {view?.status === 'joined' && <Notice title={uiText("Spearmint 已启动并加入 Grove")}>
+      {view?.status === 'joined' && <Notice icon="check" title={uiText("Spearmint 已启动并加入 Grove")}>
         {view.voting_requested && <p>{voters.data?.voters.includes(view.node_id || '') ? uiText("已成为投票节点。") : view.voter_reason || uiText("正在同步权限并申请投票资格；完成后会自动更新，无需手动配对。")}</p>}
         {view.origin && <button className="btn btn-secondary" onClick={() => follow(view.origin!, view.node_id)}>{uiText("查看 Mesh 接入状态")}</button>}
       </Notice>}

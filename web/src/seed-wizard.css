@@ -5,8 +5,24 @@
 .seed-directory-list .btn { justify-content: flex-start; text-align: left; width: 100%; }
 .seed-directory-list .btn svg:last-child { margin-left: auto; }
 .seed-wizard dd { overflow-wrap: anywhere; }
+.seed-wizard > .stack > :is(.notice, .muted) { margin-block: 0; }
+.seed-issue {
+  padding: 13px 16px;
+  font-size: 13px;
+  background: var(--amber-soft);
+  color: #825720;
+  border-left: 3px solid var(--amber);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.seed-issue[data-status="failed"] { background: var(--red-soft); color: #913f3f; border-color: var(--red); }
+.seed-issue p { margin: 5px 0; }
 .seed-failure-detail { margin: 8px 0 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 
+.seed-wizard .checkbox-row { display: flex; gap: 9px; align-items: baseline; font-size: 13px; line-height: 1.6; }
+.seed-wizard .checkbox-row input { flex: none; margin: 0; accent-color: var(--green); }
+.seed-listeners[open] { background: #f8fbf7; }
+.seed-listeners[open] summary { color: var(--green); }
 .seed-listeners { border: 1px solid var(--edge); border-radius: 10px; padding: 12px 14px; }
 .seed-listeners summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .seed-listeners .form-grid { margin: 12px 0; }
