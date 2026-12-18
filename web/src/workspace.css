@@ -31,6 +31,20 @@
 .workspace-service-table th { text-align: center; }
 .maintenance-update .panel-head .btn { min-height: 32px; padding: 7px 12px; }
 .maintenance-installed { display: flex; flex-wrap: wrap; gap: 8px 28px; color: var(--muted); font-size: 12px; }
+.maintenance-installed > span { display: inline-flex; align-items: center; flex-wrap: wrap; }
+.maintenance-installed .icon { color: var(--green); margin-right: 7px; }
+.maintenance-meter {
+  display: flex;
+  background: #eef2ee;
+  height: 6px;
+  margin: 0 0 14px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.maintenance-meter .succeeded { background: #439469; }
+.maintenance-meter .pending { background: repeating-linear-gradient(120deg, #d7a045 0 6px, #efc377 6px 12px); }
+.maintenance-meter .waiting { background: #a4b4ab; }
+.maintenance-meter .attention { background: #c26458; }
 .maintenance-installed strong { margin-left: 6px; color: var(--ink); font-weight: 600; }
 .maintenance-feedback { margin: 14px 0 0; font-size: 12px; }
 .maintenance-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }

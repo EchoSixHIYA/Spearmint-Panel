@@ -1,4 +1,19 @@
 .graft-pair .columns-2 { align-items: stretch }
+.graft-pair .columns-2 > .panel { display: flex; flex-direction: column; }
+.graft-pair .columns-2 .stack { flex: 1; }
+.graft-pair .columns-2 .stack > div:last-child { margin-top: auto; }
+.graft-pair .panel-head h3 { display: flex; align-items: center; gap: 10px; }
+.graft-pair .panel-head h3 .icon {
+  box-sizing: content-box;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--green-soft);
+  color: var(--green);
+}
+.graft-pair .pair-send { background: linear-gradient(125deg, #f2faf3, white 75%); }
+.graft-pair .pair-receive .panel-head h3 .icon { color: #426783; background: #e7f2f7; }
+.graft-pair textarea.input { background: #fafcfa; }
+.graft-pair textarea.input:focus { background: white; }
 .graft-pair textarea, .graft-code textarea {
   min-width: 0;
   width: 100%;

@@ -144,8 +144,8 @@ export function GroveUpdatePanel() {
   }
 
   return <Panel className="maintenance-update" title={uiText("Grove 群组更新")} action={<button type="button" className="btn btn-secondary" disabled={!!action || !realmId}
-    onClick={() => void perform('checking', check)}><Icon name="refresh" size={14} />{action === 'checking' ? actionLabels.checking : uiText("检查更新")}</button>}>
-    <div className="maintenance-installed"><span>{uiText("当前面板")} <strong>{localName}</strong></span><span>{uiText("已安装")} <strong>{currentVersion}</strong></span></div>
+    onClick={() => void perform('checking', check)}><Icon name="refresh" size={14} className={action === 'checking' ? 'is-checking' : ''} />{action === 'checking' ? actionLabels.checking : uiText("检查更新")}</button>}>
+    <div className="maintenance-installed"><span><Icon name="server" size={16} />{uiText("当前面板")} <strong>{localName}</strong></span><span>{uiText("已安装")} <strong>{currentVersion}</strong></span></div>
     {!realmId ? <p className="maintenance-feedback muted">{grove.data ? uiText("加入或创建 Grove 后可使用群组更新。") : uiText("正在读取 Grove 信息…")}</p> : <>
       {candidate && !awaiting && <div className={`maintenance-offer ${completedBefore ? 'is-current' : ''}`}>
         <div><span className="muted">{uiText("更新版本")}</span><strong>{candidate.tag}</strong><span className="muted">
@@ -174,6 +174,10 @@ export function GroveUpdatePanel() {
               title={uiText("重新发起群组更新，已是目标版本的节点会自动跳过")} onClick={() => void perform('retrying', retry)}>
               {action === 'retrying' ? actionLabels.retrying : uiText("重试本次更新")}</button>}
           </div></div>
+        {rows.length > 0 && <div className="maintenance-meter" aria-hidden="true">
+          {(['succeeded', 'pending', 'waiting', 'attention'] as const).map(state =>
+            <span key={state} className={state} style={{ width: (counts[state] / rows.length * 100) + '%' }} />)}
+        </div>}
         <div className="table-wrap"><table className="data-table maintenance-table">
           <colgroup><col className="maintenance-node-column" /><col className="maintenance-status-column" /><col /></colgroup>
           <thead><tr><th scope="col">{uiText("节点")}</th><th scope="col">{uiText("更新状态")}</th><th scope="col">{uiText("说明")}</th></tr></thead>

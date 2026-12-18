@@ -1,3 +1,5 @@
+@import './garden-motion.css';
+
 /* Live console adapters. The supplied Grove design system lives in grove.css. */
 :root { --muted: #75877a; }
 html { scroll-padding-top: 90px; }
@@ -25,18 +27,55 @@ input[type=checkbox] { accent-color: var(--green); }
 .error { color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
 .button-row { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
 .notice { overflow-wrap: anywhere; }
-.notice p { font-size: 12px; }
+.notice-body, .notice p { font-size: 12px; line-height: 1.65; }
+.notice-body > :is(p, .btn) + :is(p, .btn) { margin-top: 7px; }
+.notice > div { min-width: 0; }
 .copy-value { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; overflow-wrap: anywhere; vertical-align: middle; }
 .copy-value code { font-size: 11px; overflow-wrap: anywhere; min-width: 0; }
 .copy-value .icon-button { flex-shrink: 0; min-width: 25px; height: 27px; }
 .copy-value small { color: var(--muted); }
-.empty-state { text-align: center; min-height: 215px; padding: 35px 18px 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.empty-symbol { background: #eff6ee; width: 61px; height: 61px; color: #6a9a7c; border-radius: 20px; display: grid; place-items: center; margin-bottom: 18px; }
+.empty-state { text-align: center; min-height: 178px; padding: 26px 18px 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.empty-symbol {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: 7px 0 19px;
+  border-radius: 50%;
+  border: 1px solid #d3e7d5;
+  color: #38795a;
+  background: linear-gradient(140deg, #f4faf3, #d9eedc);
+  box-shadow: 0 0 0 6px #f5faf5;
+}
+.empty-symbol::before, .empty-symbol::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.empty-symbol::before {
+  inset: 9px -25px;
+  border: 1px dashed #b4d2b8;
+  border-top-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-14deg);
+  mask-image: linear-gradient(to right, black 20%, transparent 23% 77%, black 80%);
+}
+.empty-symbol::after {
+  top: 9px;
+  right: -18px;
+  width: 6px;
+  height: 6px;
+  background: #85b687;
+  box-shadow: -86px 21px 0 -1px #ccae69;
+  border-radius: 50%;
+}
+.empty-state > :last-child:not(.empty-symbol) { margin-bottom: 0; }
 .empty-state h3 { color: #425f4d; font-size: 15px; margin: 0 0 9px; }
 .empty-state p { max-width: 390px; color: var(--muted); font-size: 12px; line-height: 1.9; margin: 0 0 19px; }
-.loading-state { min-height: 160px; display: flex; align-items: center; justify-content: center; gap: 12px; color: #789380; font-size: 12px; }
-.loading-leaf { display: inline-flex; animation: gentle-pulse 1.5s ease-in-out infinite; }
-@keyframes gentle-pulse { 50% { opacity: .35; transform: translateY(-3px); } }
+.loading-state { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 12px; color: #577464; font-size: 12px; }
+.loading-leaf { display: inline-flex; color: var(--green); }
+
 .initial-connection { min-height: 100vh; display: grid; align-content: center; justify-content: center; gap: 14px; }
 .initial-connection .brand-link { justify-content: center; }
 .pulse-dot.disconnected { background: #b69763; box-shadow: 0 0 0 4px #f4eedf; }
@@ -56,7 +95,7 @@ input[type=checkbox] { accent-color: var(--green); }
 .account-dropdown > button { color: var(--red); border-top: 1px solid var(--edge); margin-top: 6px; }
 .back-link { display: inline-flex; gap: 7px; align-items: center; color: #728a79; font-size: 11px; margin-bottom: 12px; }
 .back-link + .page-heading { min-height: 75px; }
-.panel > .empty-state:only-child { min-height: 260px; }
+.panel > .empty-state:only-child { min-height: 196px; }
 .metric-main:has(.badge) { margin-top: 24px; margin-bottom: 20px; }
 .metric-main .badge { letter-spacing: 0; font-size: 14px; }
 .health-ring { flex-shrink: 0; }
@@ -170,6 +209,8 @@ a.grove-panel-entry:hover { background: #f0f7ee; }
 .search-footer { font-size: 10px; color: var(--muted); padding-top: 13px; border-top: 1px solid var(--edge); }
 .search-footer kbd { border: 1px solid var(--edge-strong); padding: 2px 5px; border-radius: 4px; margin-right: 8px; }
 .attention-row { display: flex; gap: 15px; align-items: flex-start; padding: 22px 0; border-bottom: 1px solid var(--edge); }
+.attention-row:is(:hover, :focus-visible) strong { color: var(--green); }
+.attention-row:is(:hover, :focus-visible) > svg { color: var(--green); }
 .attention-row:last-child { border: 0; }
 .attention-row > div { flex: 1; min-width: 0; }
 .attention-row strong { font-size: 13px; }
@@ -319,6 +360,16 @@ a.grove-panel-entry:hover { background: #f0f7ee; }
 /* First-run and authenticator setup share the Grove sign-in layout. */
 .setup-card { max-width: 480px; }
 .setup-card h1 { font-size: 29px; line-height: 1.35; }
+.preferences-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.preferences-toolbar span { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+.preferences-toolbar span .icon { color: var(--green); }
 .setup-progress { display: flex; align-items: center; gap: 9px; margin: 20px 0 24px; font-size: 11px; color: var(--text-muted); }
 .setup-progress > span { display: inline-flex; align-items: center; gap: 5px; }
 .setup-progress > .active, .setup-progress > .done { color: var(--green); font-weight: 700; }

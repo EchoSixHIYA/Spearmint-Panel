@@ -21,7 +21,35 @@
 .deployment-package-picker input[type=file] { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .registration-command-label { display: inline-flex; gap: 7px; align-items: center; }
 .service-deployment .deploy-command { font-family: ui-monospace, Consolas, monospace; resize: vertical; min-height: 110px; }
-.service-deployment progress { width: 100%; height: 9px; accent-color: var(--green); }
+.deployment-progress {
+  padding: 15px 17px;
+  background: linear-gradient(115deg, #f2f8f2, #fafcf9);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.deployment-progress > * { min-width: 0; }
+:is(.service-deployment, .service-clone) progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 8px;
+  background: #dfebe1;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  accent-color: var(--green);
+}
+:is(.service-deployment, .service-clone) progress::-webkit-progress-bar { background: #dfebe1; }
+:is(.service-deployment, .service-clone) progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #246c51, #72b686);
+}
+:is(.service-deployment, .service-clone) progress::-moz-progress-bar {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #246c51, #72b686);
+}
 .service-deployment .deployment-output { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .deployment-history { border-top: 1px solid var(--edge); padding-top: 12px; }
 .deployment-settings { border: 1px solid var(--edge); border-radius: 10px; padding: 12px; }

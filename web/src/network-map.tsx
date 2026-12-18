@@ -102,7 +102,8 @@ function Connections({ links, byId, radial = false }: { links: Link[]; byId: Map
   }, [links, radial])
   return <svg ref={overlay} className="mesh-connections" aria-hidden="true">
     {lines.map(({ id, x1, x2, y1, y2, path, kind, shared, from, to, pending }) => <g key={id} style={graftColor(byId.get(to))} className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}`} data-from={from} data-to={to} data-graft={byId.get(to)?.peer?.graft?.depth}>
-      <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
+      <path d={path} className="mesh-wire-halo" />
+      <path d={path} className="mesh-wire" pathLength={kind === 'active' && !pending && !byId.get(to)?.peer?.graft ? 1 : undefined} />
       {shared && <path d={path} className="mesh-wire-shared" />}
       <circle cx={x1} cy={y1} r="3.5" /><circle cx={x2} cy={y2} r="3.5" />
     </g>)}
@@ -264,9 +265,11 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
         const first = line[0], last = line.at(-1)!
         const path = line.map(({ x, y }, i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
         const highlighted = active === from || active === to
+        const graft = byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft
         return <g key={id} style={graftColor(byId.get(to))} data-from={from} data-to={to}
-          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${byId.get(to)?.peer?.graft || byId.get(from)?.peer?.graft ? ' is-graft' : ''}`}>
-          <path d={path} className="mesh-wire-halo" /><path d={path} className="mesh-wire" />
+          className={`mesh-link-${kind}${pending ? ' mesh-link-pending' : ''}${highlighted ? ' is-lit' : ''}${graft ? ' is-graft' : ''}`}>
+          <path d={path} className="mesh-wire-halo" />
+          <path d={path} className="mesh-wire" pathLength={kind === 'active' && !pending && !graft ? 1 : undefined} />
           <circle cx={first.x} cy={first.y} r="3.5" /><circle cx={last.x} cy={last.y} r="3.5" />
         </g>
       })}

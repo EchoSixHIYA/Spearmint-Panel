@@ -1,0 +1,50 @@
+/* The resting state is also the reduced-motion and no-animation presentation. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes grove-fade { from { opacity: 0; } }
+  @keyframes grove-appear { from { opacity: 0; translate: 0 5px; } }
+  @keyframes drawer-enter { from { opacity: 0; translate: 20px 0; } }
+  @keyframes leaf-open { from { opacity: 0; scale: .22; } }
+  @keyframes bud-breathe { 0%, 100% { scale: .78; } 50% { scale: 1; } }
+  @keyframes trace-link {
+    from { stroke-dasharray: 1 1; stroke-dashoffset: 1; }
+    to { stroke-dasharray: 1 1; stroke-dashoffset: 0; }
+  }
+  @keyframes node-online { from { box-shadow: 0 0 0 0 #95de9fb3; } to { box-shadow: 0 0 0 7px #95de9f00; } }
+  @keyframes checking { to { rotate: 360deg; } }
+
+  /* Animate headings and overlays once. Keep tables and live values still on refresh. */
+  .page-heading, .auth-form-card, .empty-symbol { animation: grove-appear .22s ease-out; }
+  .console-modal[open] { animation: grove-appear .18s ease-out; }
+  .console-modal[open]::backdrop { animation: grove-fade .18s ease-out; }
+  .console-modal.service-action-drawer[open] { animation-name: drawer-enter; }
+  .brand-link .brand-mark .icon { transform-origin: center 80%; transition: rotate .25s ease; }
+  .brand-link:is(:hover, :focus-visible) .brand-mark .icon { rotate: -10deg; }
+
+  /* Unfurl the existing illustrations from the base of each leaf. */
+  .garden-sprout > path, .auth-paint svg > path {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: leaf-open .56s cubic-bezier(.2,.8,.3,1.1) backwards;
+  }
+  .garden-sprout > path:first-child { animation-duration: .36s; }
+  .garden-sprout > path:nth-child(2) { transform-origin: right bottom; animation-delay: .2s; }
+  .garden-sprout > path:nth-child(3) { transform-origin: left bottom; animation-delay: .3s; }
+  .garden-sprout > path:nth-child(4) { transform-origin: right bottom; animation-delay: .12s; }
+  .garden-sprout > path:last-child, .auth-paint svg > path:last-child { animation-delay: .42s; }
+
+  .loading-leaf :is(.bud-left, .bud-right) {
+    transform-box: fill-box;
+    transform-origin: right bottom;
+    animation: bud-breathe 1.8s ease-in-out infinite;
+  }
+  .loading-leaf .bud-right { transform-origin: left bottom; animation-delay: -.45s; }
+
+  /* Only solid, confirmed routes are normalized. Preserve dashed pending and graft links. */
+  .mesh-connections .mesh-wire[pathLength] {
+    animation: trace-link .42s ease-out;
+  }
+  .mesh-node.is-online:not(.is-local) .mesh-status-dot { animation: node-online .72s ease-out; }
+  .maintenance-update .is-checking { animation: checking 1.2s linear infinite; }
+  .maintenance-meter > span { transition: width .28s ease-out; }
+  :is(.service-deployment, .service-clone) progress::-webkit-progress-value { transition: width .28s ease-out; }
+}

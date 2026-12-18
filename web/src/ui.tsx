@@ -96,11 +96,17 @@ export function Notice({ title, children, tone = '', icon = 'info' }: {
   title?: string; children: ReactNode; tone?: string; icon?: string
 }) {
   return <div className={`notice ${tone ? `notice-${tone}` : ''}`}><Icon name={icon} />
-    <div>{title && <strong>{title}</strong>}<p>{children}</p></div></div>
+    <div>{title && <strong>{title}</strong>}<div className="notice-body">{children}</div></div></div>
 }
 
 export function Loading({ label = uiText("正在读取最新状态…") }: { label?: string }) {
-  return <div className="loading-state" role="status"><span className="loading-leaf"><Icon name="sprout" size={24} /></span>{label}</div>
+  return <div className="loading-state" role="status"><span className="loading-leaf" aria-hidden="true">
+    <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+      <path d="M7 27Q16 24 25 27M16 25V13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      <path className="bud-left" d="M16 20C8 20 4 15 4 9Q16 9 16 20" fill="#70ad79" />
+      <path className="bud-right" d="M16 15Q16 4 28 4C28 11 23 15 16 15" fill="currentColor" />
+    </svg>
+  </span>{label}</div>
 }
 
 export function CopyValue({ value, short = false }: { value: string; short?: boolean }) {
@@ -176,7 +182,7 @@ export function GardenArt() {
     <circle cx="278" cy="114" r="92" fill="none" stroke="#d6e9d9" strokeWidth="1" /><circle cx="278" cy="114" r="66" fill="none" stroke="#d6e9d9" strokeWidth="1" />
     <path d="M85 145 C150 100 205 75 275 121 S395 174 472 80" stroke="#7fbb9a" strokeWidth="2" strokeDasharray="5 6" fill="none" />
     <path d="M145 72 Q230 50 280 121 T444 164" stroke="#b4cdbd" strokeWidth="1.6" fill="none" />
-    <g transform="translate(278 132)"><path d="M0 72V-58" stroke="#1f7359" strokeWidth="4" strokeLinecap="round" />
+    <g className="garden-sprout" transform="translate(278 132)"><path d="M0 72V-58" stroke="#1f7359" strokeWidth="4" strokeLinecap="round" />
       <path d="M0 13C-62 12-73-25-72-48-33-48-4-23 0 13Z" fill="url(#leafGradient)" />
       <path d="M0-4C42 1 69-35 64-62 28-63 2-40 0-4Z" fill="#62a984" />
       <path d="M0 45C-41 37-61 10-59-8-28-7-5 8 0 45Z" fill="#9cca9a" />

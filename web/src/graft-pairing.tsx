@@ -122,11 +122,13 @@ export function GraftPairing({ me, connected, ended, merging = false }: {
   </label>
   return <div className="stack graft-pair">
     {!step ? <div className="columns-2">
-      <Panel title={merging ? uiText("邀请对方并入") : uiText("发出邀请")}><div className="stack">
+      <Panel className="pair-send" title={<><Icon name="arrow-up-right" size={18} />
+        {merging ? uiText("邀请对方并入") : uiText("发出邀请")}</>}><div className="stack">
         <span className="muted">{merging ? uiText("保留当前集群的名称和身份。请在对方的合并页面输入邀请码。") : uiText("在对方的单次传输页面粘贴邀请码。请保持本页打开。")}</span>
         <div><button className="btn btn-primary" disabled={!!busy} onClick={() => start(false)}>{uiText("生成邀请码")}</button></div>
       </div></Panel>
-      <Panel title={merging ? uiText("接受并入") : uiText("收到邀请")}><div className="stack">{paste(uiText("跨 Grove 邀请码"))}
+      <Panel className="pair-receive" title={<><Icon name="download" size={18} />
+        {merging ? uiText("接受并入") : uiText("收到邀请")}</>}><div className="stack">{paste(uiText("跨 Grove 邀请码"))}
         <div><button className="btn btn-primary" disabled={!input.trim() || !!busy} onClick={() => start(true)}>{uiText("接受邀请")}</button></div>
       </div></Panel>
     </div> : <Panel title={step.type === 'invite' ? uiText("等待对方接受") : uiText("回传连接信息")}
