@@ -32,7 +32,8 @@ def directory(db):
         if key := accounts.device_key(db, member.member_id):
             item['device_key'] = key
         users.append(item)
-    return data['realm'], origins, sorted(users, key=lambda p: p['id'])
+    from .grove_metadata import display_name
+    return {**data['realm'], 'name': display_name(db, row)}, origins, sorted(users, key=lambda p: p['id'])
 
 
 def credentials_for(state, db, users):

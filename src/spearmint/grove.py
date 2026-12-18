@@ -197,6 +197,8 @@ def describe(state: State, *, private: bool = False) -> dict:
             return {'configured': False}
         result = {'configured': True, 'realm': realm_data(row), 'local_issuer': bool(row['is_issuer']),
                   'frozen': row['frozen'], 'issuer_paused': bool(row['issuer_paused'])}
+        from . import grove_metadata
+        result['realm']['name'] = grove_metadata.display_name(db, row)
         from . import grove_accounts, grove_availability
         from . import grove_initial_accounts
         initial = grove_initial_accounts.active(db) is not None

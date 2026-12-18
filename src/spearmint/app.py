@@ -893,6 +893,13 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     def grove_node_notes(_actor: auth.Actor = Depends(require_actor)):
         return grove_metadata.notes(store)
 
+    @app.put('/api/v1/grove/name')
+    def rename_grove(request: Request, data: dict = Depends(grove_body), actor: auth.Actor = Depends(require_admin_write)):
+        require_origin(request)
+        if not actor.grove or data.keys() != {'name', 'realm', 'previous'}:
+            raise PeerError('DENIED', '请使用本 Grove 管理员账号。')
+        return grove_metadata.rename(store, actor, data)
+
     @app.get('/api/v1/grove/node-profiles')
     def grove_node_profiles(_actor: auth.Actor = Depends(require_actor)):
         return grove_metadata.profiles(store)
@@ -1055,6 +1062,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         with store.connect(read_only=True) as db:
             grove_availability.require_current(db)
             realm = db.execute('SELECT id,name FROM grove_realm').fetchone()
+            realm = {**realm, 'name': grove_metadata.display_name(db, realm)}
             if data.get('action') == 'sign':
                 return grove_federation.issue(data, realm, config.origin, store.signing_key())
             if data.get('action') == 'verify':

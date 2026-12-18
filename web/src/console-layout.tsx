@@ -69,7 +69,7 @@ export function ConsoleLayout({ page, children, onSignOut, signingOut }: {
       <div className="brand"><Brand /><button className="icon-button mobile-close" aria-label="关闭导航" onClick={() => setMenu(false)}><Icon name="x" /></button></div>
       <button type="button" className="grove-switch" aria-haspopup="dialog" aria-label="查看 Grove 节点面板" onClick={() => setPanelPicker(true)}>
         <span className="grove-avatar"><Icon name="leaf" size={18} /></span>
-        <span className="grove-info"><strong>{preferences.grove === '我的 Grove' ? grove.data?.realm?.name || preferences.grove : preferences.grove}</strong>
+        <span className="grove-info"><strong>{grove.data?.realm?.name || preferences.grove}</strong>
           <small>{publicPanelLabel(location.origin)}</small></span>
         <Icon name="chevron-down" size={14} />
       </button>

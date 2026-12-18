@@ -288,6 +288,44 @@ export function GroveReturn({ request, onSession }: { request: string; onSession
   return <div className="auth-layout"><AuthStory /><div className="auth-form-wrap"><section className="auth-form-card"><span className="eyebrow">WELCOME TO YOUR GROVE</span><h1>{error ? '这次登录还没完成。' : '正在进入你的 Grove。'}</h1>{error ? <><p className="error" role="alert">{error}</p><button className="btn btn-primary btn-full" onClick={() => location.assign(location.origin + '/#/signin')}>返回节点入口</button></> : <Loading label="正在核对身份并建立本机会话…" />}</section></div></div>
 }
 
+function RenameGrove({ realm, session, onUnauthorized }: {
+  realm: { id: string; name: string }; session: Session; onUnauthorized: () => void
+}) {
+  const [draft, setDraft] = useState<{ name: string; previous: string }>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (!draft || pending || !draft.name.trim() || draft.previous !== realm.name) return
+    setPending(true)
+    try {
+      await api('/grove/name', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body: JSON.stringify({ realm: realm.id, previous: draft.previous, name: draft.name.trim() }) })
+      setDraft(undefined)
+      window.dispatchEvent(new Event('spearmint:refresh'))
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
+      setError(failure instanceof ApiError ? failure.message : '暂时无法更改名称，请稍后重试。')
+    } finally { setPending(false) }
+  }
+  const changed = draft && draft.previous !== realm.name
+  return <><button className="text-link" type="button" onClick={() => {
+    setError(''); setDraft({ name: realm.name, previous: realm.name })
+  }}>重命名</button>
+    {draft && <Modal title="重命名 Grove" onClose={() => { if (!pending) setDraft(undefined) }}>
+      <form className="stack" onSubmit={save}>
+        <label className="field-label">Grove 名称<input className="input" autoFocus required maxLength={40}
+          value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>
+        {changed ? <Notice tone="amber">名称已被其他管理员修改，请重新打开。</Notice>
+          : error && <Notice tone="amber">{error}</Notice>}
+        <div className="button-row"><button className="btn btn-primary" disabled={pending || changed || !draft.name.trim() || draft.name.trim() === realm.name}>
+          {pending ? '正在保存…' : '保存名称'}</button>
+          <button className="btn btn-secondary" type="button" disabled={pending} onClick={() => setDraft(undefined)}>取消</button></div>
+      </form>
+    </Modal>}
+  </>
+}
+
 export function GroveCard({ session, data, error, directoryCurrent, onUnauthorized, openJoin, mode = 'identity' }: {
   session: Session; data?: GroveInfo; error: string; directoryCurrent: boolean;
   onUnauthorized: () => void; openJoin?: boolean; mode?: 'identity' | 'nodes'
@@ -412,7 +450,9 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
     }
   }
   return <Panel className={mode === 'identity' ? 'identity-accounts-panel' : 'grove-node-access'}
-    title={mode === 'nodes' ? '节点接入' : <span className="identity-grove-name"><Icon name="leaf" size={19} />{data?.realm?.name || 'Grove 账号'}</span>}
+    title={mode === 'nodes' ? '节点接入' : <span className="identity-grove-name"><Icon name="leaf" size={19} />{data?.realm?.name || 'Grove 账号'}
+      {data?.realm && session.grove && session.role === 'node_admin' && !data.frozen &&
+        <RenameGrove key={data.realm.id} realm={data.realm} session={session} onUnauthorized={onUnauthorized} />}</span>}
     action={mode === 'identity' && manageAccounts ? <div className="identity-account-actions">
       <button className="btn btn-secondary btn-small" onClick={() => setAccountAction({ action: 'invite' })}>邀请注册</button>
       <button className="btn btn-primary btn-small" onClick={() => setAccountAction({ action: 'create' })}><Icon name="plus" size={14} />创建账号</button>

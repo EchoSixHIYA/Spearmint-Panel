@@ -46,6 +46,7 @@ def validate(state, db, plan, actor):
     moving = set(plan['moving'])
     check(moving < origins.keys() and moving and plan['source'] in origins)
     check(plan['remaining']['realm']['id'] == old['id'] and plan['moving_group']['realm']['id'] != old['id'])
+    check(plan['remaining']['realm']['name'] == old['name'])
     administrator = [u for u in users if u['id'] == actor and u['role'] == 'node_admin']
     check(len(administrator) == 1)
     for side, members, profiles in ((plan['remaining'], origins.keys() - moving, users),

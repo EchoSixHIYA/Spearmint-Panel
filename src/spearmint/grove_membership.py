@@ -115,5 +115,6 @@ def session_context(state, actor) -> dict | None:
         entry = next((record for record in records if record['profile']['id'] == row['user_id']), None)
         # Issuer sign-in can precede the first directory sync on a new member.
         profile = entry['profile'] if entry else {'id': row['user_id']}
+        from . import grove_metadata
         return {'person_id': person_for(row['public_key'], profile), 'realm_id': row['id'],
-                'realm_name': row['name'], 'member_id': row['user_id'], 'role': actor.role}
+                'realm_name': grove_metadata.display_name(db, row), 'member_id': row['user_id'], 'role': actor.role}
