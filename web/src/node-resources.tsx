@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, timestamp } from './api'
 import { useConsole, type Metrics, type NodeView } from './console-data'
@@ -59,7 +60,7 @@ export function useNodeResources(nodes: NodeView[], enabled: boolean) {
 }
 
 const percent = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null
-const usage = (used?: number | null, total?: number | null) => total && used != null ? `${bytes(used)} / ${bytes(total)}` : '暂无数据'
+const usage = (used?: number | null, total?: number | null) => total && used != null ? `${bytes(used)} / ${bytes(total)}` : uiText("暂无数据")
 
 export function NodeResourceStats({ sample, online }: { sample?: NodeResourceSample; online: boolean }) {
   const data = sample?.metrics
@@ -69,16 +70,16 @@ export function NodeResourceStats({ sample, online }: { sample?: NodeResourceSam
   const devices = gpu?.devices ?? []
   const loads = devices.map(device => percent(device.utilization_percent)).filter((value): value is number => value !== null)
   const gpuFresh = fresh && gpu?.status === 'available' && !gpu.stale && (gpu.valid_until ?? 0) * 1000 > Date.now()
-  const gpuDetail = devices.length ? devices.map(device => `${device.name} · ${percent(device.utilization_percent) == null ? '利用率未上报' : device.utilization_percent + '%'} · 显存 ${usage(device.memory_used_bytes, device.memory_total_bytes)}`).join('\n') : '节点尚未上报 GPU 采样'
+  const gpuDetail = devices.length ? devices.map(device => uiText("{0} · {1} · 显存 {2}", device.name, percent(device.utilization_percent) == null ? uiText("利用率未上报") : device.utilization_percent + '%', usage(device.memory_used_bytes, device.memory_total_bytes))).join('\n') : uiText("节点尚未上报 GPU 采样")
   const fields = [
-    { label: 'CPU', value: percent(data?.cpu_percent), detail: 'CPU 使用率', fresh },
-    { label: 'GPU', value: loads.length ? Math.max(...loads) : null, detail: `${devices.length > 1 ? '最忙的 GPU；' : ''}${gpuDetail}`, fresh: gpuFresh },
-    { label: '内存', value: memory?.total ? percent((1 - memory.available / memory.total) * 100) : null, detail: `已用内存 ${usage(memory ? memory.total - memory.available : null, memory?.total)}`, fresh },
-    { label: '磁盘', value: percent(disk?.percent), detail: `系统盘 ${usage(disk?.used, disk?.total)}`, fresh },
+    { label: 'CPU', value: percent(data?.cpu_percent), detail: uiText("CPU 使用率"), fresh },
+    { label: 'GPU', value: loads.length ? Math.max(...loads) : null, detail: `${devices.length > 1 ? uiText("最忙的 GPU；") : ''}${gpuDetail}`, fresh: gpuFresh },
+    { label: uiText("内存"), value: memory?.total ? percent((1 - memory.available / memory.total) * 100) : null, detail: uiText("已用内存 {0}", usage(memory ? memory.total - memory.available : null, memory?.total)), fresh },
+    { label: uiText("磁盘"), value: percent(disk?.percent), detail: uiText("系统盘 {0}", usage(disk?.used, disk?.total)), fresh },
   ]
-  return <span className="mesh-node-resources" aria-label="节点资源占用">{fields.map(field => <span key={field.label}
+  return <span className="mesh-node-resources" aria-label={uiText("节点资源占用")}>{fields.map(field => <span key={field.label}
     className={`mesh-resource${field.value != null && !field.fresh ? ' is-stale' : ''}${field.fresh && field.value != null && field.value >= 90 ? ' is-high' : ''}`}
-    title={`${field.detail}${field.value != null && !field.fresh ? `\n上次采样 ${timestamp((field.label === 'GPU' ? gpu?.sampled_at : data?.sampled_at) ?? null)}` : ''}${sample?.error ? `\n${sample.error}` : ''}`}>
+    title={`${field.detail}${field.value != null && !field.fresh ? "\n" + uiText("上次采样 {0}", timestamp((field.label === 'GPU' ? gpu?.sampled_at : data?.sampled_at) ?? null)) : ''}${sample?.error ? `\n${sample.error}` : ''}`}>
     <span>{field.label}</span><b>{field.fresh && field.value != null ? `${Math.round(field.value)}%` : '—'}</b>
   </span>)}</span>
 }

@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useRef, useState, type FormEvent } from 'react'
 import { api, ApiError } from './api'
 import { refreshConsole, useConsole } from './console-data'
@@ -8,7 +9,7 @@ import { Icon, Notice } from './ui'
 
 export function ExistingCodeRegistration({ target, windows }: { target: string; windows: boolean }) {
   const { session, onUnauthorized } = useConsole()
-  const defaultName = useRef('已有代码 ' + crypto.randomUUID().slice(0, 8))
+  const defaultName = useRef(uiText("已有代码") + " " + crypto.randomUUID().slice(0, 8))
   const [name, setName] = useState(''), [command, setCommand] = useState('')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [registered, setRegistered] = useState<{ id: string; name: string }>()
@@ -25,20 +26,20 @@ export function ExistingCodeRegistration({ target, windows }: { target: string; 
       setRegistered(result.service); refreshConsole()
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
-      else setError(failure instanceof ApiError ? failure.message : '暂时未收到登记回执，可使用同一配置重试。')
+      else setError(failure instanceof ApiError ? failure.message : uiText("暂时未收到登记回执，可使用同一配置重试。"))
     } finally { setBusy(false) }
   }
   const href = registered ? withReturn(target === 'local' ? localServiceHref(registered.id) : remoteServiceSyncHref(target, registered.id), returnRoute()) : undefined
   return <div className="stack service-deployment">
     {error && <Notice tone="amber">{error}</Notice>}
-    {registered ? <><Notice tone="green">已登记 {registered.name}，可在服务详情中启动并查看日志。</Notice><a className="btn btn-primary" href={href}>打开服务<Icon name="arrow-right" size={15} /></a></>
+    {registered ? <><Notice tone="green">{uiText("已登记")} {registered.name}{uiText("，可在服务详情中启动并查看日志。")}</Notice><a className="btn btn-primary" href={href}>{uiText("打开服务")}<Icon name="arrow-right" size={15} /></a></>
       : <form className="stack" onSubmit={event => void submit(event)}>
-        <label><span>服务名称 <small className="registration-optional">可选</small></span>
-          <input className="input" placeholder="例如 Web 应用" maxLength={80} value={name} onChange={event => setName(event.target.value)} /></label>
-        <label><span className="registration-command-label"><Icon name="terminal" size={15} />启动命令</span><textarea aria-label="已有代码启动命令" className="input deploy-command" rows={4} required maxLength={8192} value={command}
+        <label><span>{uiText("服务名称")} <small className="registration-optional">{uiText("可选")}</small></span>
+          <input className="input" placeholder={uiText("例如 Web 应用")} maxLength={80} value={name} onChange={event => setName(event.target.value)} /></label>
+        <label><span className="registration-command-label"><Icon name="terminal" size={15} />{uiText("启动命令")}</span><textarea aria-label={uiText("已有代码启动命令")} className="input deploy-command" rows={4} required maxLength={8192} value={command}
           placeholder={windows ? 'cd /d "D:\\my-app"\npython hello.py --port 8080' : 'cd /srv/my-app\npython hello.py --port 8080'} onChange={event => setCommand(event.target.value)} /></label>
-        <p className="muted tiny">请在命令中 cd 到已有代码目录。Spearmint 托管启停和日志，代码由你自行更新。</p>
-        <div className="button-row registration-submit"><button className="btn btn-primary" disabled={busy}><Icon name="plus" size={15} />{busy ? '正在登记…' : '登记服务'}</button></div>
+        <p className="muted tiny">{uiText("请在命令中 cd 到已有代码目录。Spearmint 托管启停和日志，代码由你自行更新。")}</p>
+        <div className="button-row registration-submit"><button className="btn btn-primary" disabled={busy}><Icon name="plus" size={15} />{busy ? uiText("正在登记…") : uiText("登记服务")}</button></div>
       </form>}
   </div>
 }

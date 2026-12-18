@@ -1,0 +1,14 @@
+.locale-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:12px;margin-bottom:16px}
+.locale-preview {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--green);font-size:13px}
+.locale-preview input {vertical-align:middle;accent-color:var(--green)}
+.entry-language {float:right;margin:0 0 8px 8px}
+.entry-language select {border:1px solid var(--edge);border-radius:8px;background:transparent;color:var(--green);padding:4px 6px;font:inherit;font-size:12px}
+.term-reference {position:relative}
+.term-reference button {font-weight:bold;border-radius:50%}
+.term-reference [role=tooltip] {position:absolute;right:0;top:100%;z-index:20;background:white;border:1px solid var(--edge);border-radius:12px;box-shadow:0 8px 32px #12362e20;width:min(21rem,88vw);padding:12px 16px;color:#496056;font-size:13px;line-height:1.55}
+.term-reference strong {color:#154934}
+.term-reference [role=tooltip]>div+div {margin-top:10px}
+:lang(en) .nav-item {min-height:40px;height:auto;white-space:normal}
+:lang(en) .btn {white-space:normal;line-height:1.35}
+:lang(en) .nav-item .nav-planned {font-size:10px}
+@media(max-width:700px){.term-reference [role=tooltip]{position:fixed;top:60px;right:6vw}}

@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useState } from 'react'
 import { ApiError } from './api'
 import { useConsole } from './console-data'
@@ -48,7 +49,7 @@ export function ServiceConfigEditor({ target, service, disabled, onChanged }: {
   }, [target, service.id, readVersion, session.csrf_token, onUnauthorized])
 
   async function savePath() {
-    if (busy || path.trim() === configured || dirty && !confirm('更换路径会放弃当前未保存的修改。继续？')) return
+    if (busy || path.trim() === configured || dirty && !confirm(uiText("更换路径会放弃当前未保存的修改。继续？"))) return
     setBusy(true); setSaved(false); setError('')
     try {
       const next = await workspace<ConfigBinding>(target, session, 'edit', {
@@ -65,7 +66,7 @@ export function ServiceConfigEditor({ target, service, disabled, onChanged }: {
   async function saveContent() {
     if (!file || busy || !dirty) return
     if (new TextEncoder().encode(content).length > 64 * 1024) {
-      setError('配置文件最多支持 64 KiB。')
+      setError(uiText("配置文件最多支持 64 KiB。"))
       return
     }
     setBusy(true); setSaved(false); setError('')
@@ -80,26 +81,26 @@ export function ServiceConfigEditor({ target, service, disabled, onChanged }: {
 
   return <div className="stack service-config-editor">
     <form className="service-config-path" onSubmit={event => { event.preventDefault(); void savePath() }}>
-      <label className="field-label">配置文件路径
+      <label className="field-label">{uiText("配置文件路径")}
         <input className="input" value={path} maxLength={1024} disabled={disabled || busy}
-          placeholder="例如 ./frps.toml 或目标节点上的绝对路径" onChange={event => setPath(event.target.value)} />
+          placeholder={uiText("例如 ./frps.toml 或目标节点上的绝对路径")} onChange={event => setPath(event.target.value)} />
       </label>
-      <button type="submit" className="btn btn-secondary" disabled={disabled || busy || path.trim() === configured}>保存路径</button>
+      <button type="submit" className="btn btn-secondary" disabled={disabled || busy || path.trim() === configured}>{uiText("保存路径")}</button>
     </form>
     {error && <Notice tone="amber">{error}</Notice>}
-    {bindingChanged && <Notice tone="amber">服务登记已更新，请重新读取后再保存。</Notice>}
-    {loading && <Loading label="读取配置文件…" />}
+    {bindingChanged && <Notice tone="amber">{uiText("服务登记已更新，请重新读取后再保存。")}</Notice>}
+    {loading && <Loading label={uiText("读取配置文件…")} />}
     {file && <label className="field-label service-config-content"><span>{file.path}</span>
-      <textarea className="input" aria-label="配置文件内容" value={content} spellCheck={false} readOnly={disabled || busy}
+      <textarea className="input" aria-label={uiText("配置文件内容")} value={content} spellCheck={false} readOnly={disabled || busy}
         onChange={event => { setContent(event.target.value); setSaved(false) }} />
     </label>}
     {configured && !loading && <div className="button-row service-config-actions">
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
-        if (!dirty || confirm('重新读取会放弃未保存的修改。继续？')) setReadVersion(value => value + 1)
-      }}><Icon name="refresh" size={15} />重新读取</button>
+        if (!dirty || confirm(uiText("重新读取会放弃未保存的修改。继续？"))) setReadVersion(value => value + 1)
+      }}><Icon name="refresh" size={15} />{uiText("重新读取")}</button>
       {file && <button type="button" className="btn btn-primary" disabled={disabled || busy || !dirty || bindingChanged || path.trim() !== configured}
-        onClick={() => void saveContent()}>保存配置</button>}
-      {saved && <small role="status" className="muted">已保存文件</small>}
+        onClick={() => void saveContent()}>{uiText("保存配置")}</button>}
+      {saved && <small role="status" className="muted">{uiText("已保存文件")}</small>}
     </div>}
   </div>
 }

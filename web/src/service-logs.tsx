@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, api, READ_TIMEOUT_MS, timestamp } from './api'
 import { refreshConsole } from './console-data'
@@ -48,11 +49,11 @@ export function ServiceLogs({ path, serviceId, onUnauthorized, active = true, re
       if (unavailable) setAuto(false)
       if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
       else if (remote && failure instanceof ApiError && failure.code === 'ROUTE_LOST') {
-        setError('服务目录已变化，等待同步。')
+        setError(uiText("服务目录已变化，等待同步。"))
         if (scope && onRouteLost) onRouteLost(scope)
         else refreshConsole()
       }
-      else setError(deadline.aborted ? '日志读取超时，请重试。' : failure instanceof Error ? failure.message : '日志读取失败')
+      else setError(deadline.aborted ? uiText("日志读取超时，请重试。") : failure instanceof Error ? failure.message : uiText("日志读取失败"))
     } finally {
       if (request.current === controller) {
         request.current = null
@@ -97,7 +98,7 @@ export function ServiceLogs({ path, serviceId, onUnauthorized, active = true, re
   const match = query.toLowerCase()
   const latest = logs && (preview ? logs.text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n').slice(-10).join('\n') : logs.text)
   const text = logs && (match ? logs.text.split('\n').filter((line) => line.toLowerCase().includes(match)).join('\n')
-    || '没有匹配的日志。' : latest || '当前还没有日志。')
+    || uiText("没有匹配的日志。") : latest || uiText("当前还没有日志。"))
   function jumpToLatest() {
     followLatest.current = true
     const element = terminal.current
@@ -110,22 +111,22 @@ export function ServiceLogs({ path, serviceId, onUnauthorized, active = true, re
   if (remote && !active && !preview) return null
 
   return <div hidden={!active && !preview}><Panel className={`${remote ? 'logs-panel remote-logs-panel' : 'logs-panel'}${preview ? ' service-log-preview' : ''}`}
-    title={preview ? '最近 10 条日志' : remote ? '远程服务日志' : '运行日志'} action={
+    title={preview ? uiText("最近 10 条日志") : remote ? uiText("远程服务日志") : uiText("运行日志")} action={
     <div className="button-row">
-      <label className="inline-checkbox"><input type="checkbox" checked={auto} onChange={(event) => setAuto(event.target.checked)} />自动刷新</label>
+      <label className="inline-checkbox"><input type="checkbox" checked={auto} onChange={(event) => setAuto(event.target.checked)} />{uiText("自动刷新")}</label>
       <button className="btn btn-secondary btn-small" disabled={!canRead || busy} onClick={() => void read()}>
-        <Icon name="refresh" size={14} />{busy ? '读取中…' : '刷新'}
+        <Icon name="refresh" size={14} />{busy ? uiText("读取中…") : uiText("刷新")}
       </button>
       {!preview && <button className="btn btn-secondary btn-small" disabled={!logs} onClick={download}>
-        <Icon name="download" size={14} />下载
+        <Icon name="download" size={14} />{uiText("下载")}
       </button>}
-      {preview && fullLogsHref && <a className="panel-link" href={fullLogsHref}>完整日志<Icon name="arrow-up-right" size={14} /></a>}
+      {preview && fullLogsHref && <a className="panel-link" href={fullLogsHref}>{uiText("完整日志")}<Icon name="arrow-up-right" size={14} /></a>}
     </div>}>
     {!preview && <div className="log-filters">
       <label className="search-box log-search"><Icon name="search" size={16} />
-        <input placeholder="在日志中筛选关键词…" aria-label="筛选日志" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input placeholder={uiText("在日志中筛选关键词…")} aria-label={uiText("筛选日志")} value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
-      <select className="input" aria-label="读取日志行数" value={tail}
+      <select className="input" aria-label={uiText("读取日志行数")} value={tail}
         onChange={(event) => {
           const count = lineCounts.find((value) => String(value) === event.target.value)
           if (count === undefined || count === tail) return
@@ -133,15 +134,15 @@ export function ServiceLogs({ path, serviceId, onUnauthorized, active = true, re
           setSample(undefined)
           setTail(count)
         }}>
-        {lineCounts.map((count) => <option key={count} value={count}>最近 {count} 行</option>)}
+        {lineCounts.map((count) => <option key={count} value={count}>{uiText("最近")} {count} {uiText("行")}</option>)}
       </select>
-      <button className="btn btn-secondary btn-small" disabled={!logs} onClick={jumpToLatest}>跳到最新</button>
+      <button className="btn btn-secondary btn-small" disabled={!logs} onClick={jumpToLatest}>{uiText("跳到最新")}</button>
     </div>}
     {!paused && error && <Notice tone="amber">{error}</Notice>}
-    {!preview && <div className="log-caption"><span>{logs?.truncated ? '部分日志已截断' : '日志快照'}</span>
-      <span>{logs ? timestamp(logs.checked_at) : '等待日志'}</span></div>}
+    {!preview && <div className="log-caption"><span>{logs?.truncated ? uiText("部分日志已截断") : uiText("日志快照")}</span>
+      <span>{logs ? timestamp(logs.checked_at) : uiText("等待日志")}</span></div>}
     <pre className="log-terminal" tabIndex={0} ref={terminal} onScroll={({ currentTarget }) => {
       if (logs) followLatest.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 8
-    }}>{text ?? (paused ? '等待服务目录同步。' : busy ? '正在读取日志…' : '日志暂不可用。')}</pre>
+    }}>{text ?? (paused ? uiText("等待服务目录同步。") : busy ? uiText("正在读取日志…") : uiText("日志暂不可用。"))}</pre>
   </Panel></div>
 }

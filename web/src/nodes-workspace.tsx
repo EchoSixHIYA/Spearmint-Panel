@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { GraftLegend } from './network-map'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,27 +16,27 @@ import './nodes-workspace.css'
 
 const QuickSSH = lazy(() => import('./quick-ssh'))
 const validNode = (value?: string | null) => !!value && /^spm1-[a-f0-9]{64}$/.test(value)
-const modeNames: Record<string, string> = { network: '路径诊断', detail: '节点详情', seed: '播种新节点' }
+const modeNames: Record<string, string> = { get network() { return uiText("路径诊断") }, get detail() { return uiText("节点详情") }, get seed() { return uiText("播种新节点") } }
 type Menu = { node: NodeView; anchor: NodeMenuAnchor }
 
 function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: boolean) => void; voting: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const external = node.peer?.graft
   const items = external && !external.management ? [
-    { label: '查看节点服务', icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
-    { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
-    { label: '管理嫁接', icon: 'git-merge', route: '#/federation', section: true },
+    { label: uiText("查看节点服务"), icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
+    { label: uiText("资源与趋势"), icon: 'activity', route: `#/nodes/${node.id}/resources` },
+    { label: uiText("管理嫁接"), icon: 'git-merge', route: '#/federation', section: true },
   ] : [
-    { label: '节点资料与备注', icon: 'info', route: `#/nodes/${node.id}` },
-    { label: '查看节点服务', icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
-    { label: '资源与趋势', icon: 'activity', route: `#/nodes/${node.id}/resources` },
-    { label: '登记服务', icon: 'plus', route: groveServiceRegistrationHref(node.id) },
-    { label: '打开终端与文件', icon: 'terminal', route: `#/ssh/${node.id}`, section: true },
-    ...(!external ? [{ label: '从此节点播种', icon: 'sprout', route: `#/seeds?source=${node.id}` }] : []),
-    ...(!node.local ? [{ label: '路径诊断', icon: 'route', route: `#/topology/${node.id}` }] : []),
-    ...(!external ? [{ label: '版本与更新', icon: 'package', route: `#/maintenance/${node.id}` },
-    { label: '移动节点', icon: 'wind', route: '#/pollen', planned: true, section: true }] : []),
-    { label: '嫁接', icon: 'git-merge', route: '#/federation' },
+    { label: uiText("节点资料与备注"), icon: 'info', route: `#/nodes/${node.id}` },
+    { label: uiText("查看节点服务"), icon: 'layers', route: `#/nodes/${node.id}?tab=services` },
+    { label: uiText("资源与趋势"), icon: 'activity', route: `#/nodes/${node.id}/resources` },
+    { label: uiText("登记服务"), icon: 'plus', route: groveServiceRegistrationHref(node.id) },
+    { label: uiText("打开终端与文件"), icon: 'terminal', route: `#/ssh/${node.id}`, section: true },
+    ...(!external ? [{ label: uiText("从此节点播种"), icon: 'sprout', route: `#/seeds?source=${node.id}` }] : []),
+    ...(!node.local ? [{ label: uiText("路径诊断"), icon: 'route', route: `#/topology/${node.id}` }] : []),
+    ...(!external ? [{ label: uiText("版本与更新"), icon: 'package', route: `#/maintenance/${node.id}` },
+    { label: uiText("移动节点"), icon: 'wind', route: '#/pollen', planned: true, section: true }] : []),
+    { label: uiText("嫁接"), icon: 'git-merge', route: '#/federation' },
   ]
   useLayoutEffect(() => {
     const menu = ref.current
@@ -56,7 +57,7 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
       window.removeEventListener('scroll', dismiss, true)
     }
   }, [close])
-  return createPortal(<div ref={ref} className="node-context-menu" role="menu" aria-label={`${node.name}的操作菜单`}
+  return createPortal(<div ref={ref} className="node-context-menu" role="menu" aria-label={uiText("{0}的操作菜单", node.name)}
     onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); event.stopPropagation(); close(true); return }
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
@@ -66,13 +67,13 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
       controls[event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus()
     }}>
-    <div className="node-context-title" title={node.name}>{node.name}<small>{node.peer?.graft?.name || (node.local ? '当前节点' : 'Grove 成员')}</small></div>
-    {!node.peer?.graft && <a href="#/nodes" role="menuitem" onClick={event => { event.preventDefault(); close(); voting() }}><Icon name="shield" size={16} /><span>投票资格</span></a>}
+    <div className="node-context-title" title={node.name}>{node.name}<small>{node.peer?.graft?.name || (node.local ? uiText("当前节点") : uiText("Grove 成员"))}</small></div>
+    {!node.peer?.graft && <a href="#/nodes" role="menuitem" onClick={event => { event.preventDefault(); close(); voting() }}><Icon name="shield" size={16} /><span>{uiText("投票资格")}</span></a>}
     {items.map(item => <a key={item.label} role="menuitem" className={item.section ? 'node-menu-section' : undefined}
       href={withReturn(item.route, '#/nodes')} onClick={event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
         event.preventDefault(); close(); location.hash = withReturn(item.route, '#/nodes')
-      }}><Icon name={item.icon} size={16} /><span>{item.label}</span>{item.planned && <Badge tone="amber">规划中</Badge>}</a>)}
+      }}><Icon name={item.icon} size={16} /><span>{item.label}</span>{item.planned && <Badge tone="amber">{uiText("规划中")}</Badge>}</a>)}
   </div>, document.body)
 }
 
@@ -97,8 +98,8 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
   const selected = listedNodes.find(node => node.id === target)
   const mode = page === 'topology' && target ? 'network'
     : page === 'nodes' && target ? 'detail' : page === 'seeds' ? progress ? 'progress' : 'seed' : undefined
-  const title = mode === 'progress' ? '新节点接入状态'
-    : `${selected?.name || (target ? shortId(target) : '当前节点')} · ${modeNames[mode || ''] || ''}`
+  const title = mode === 'progress' ? uiText("新节点接入状态")
+    : `${selected?.name || (target ? shortId(target) : uiText("当前节点"))} · ${modeNames[mode || ''] || ''}`
   const inspectorTab = mode === 'network' ? 'network' : mode === 'detail'
     ? (nodeResourcesTarget(location.hash.split('?')[0]) ? 'resources' : params.get('tab') || 'overview') : undefined
   const dialogKey = `${mode}/${target}/${inspectorTab || ''}`
@@ -108,25 +109,25 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
     const value = query.trim().toLocaleLowerCase()
     const node = value && (listedNodes.find(node => node.name.toLocaleLowerCase() === value || node.id.toLocaleLowerCase() === value)
       || listedNodes.find(node => `${node.name} ${node.id}`.toLocaleLowerCase().includes(value)))
-    if (!node) { setSearchError(value ? '没有找到匹配的节点。' : '请输入节点名称或标识。'); return }
+    if (!node) { setSearchError(value ? uiText("没有找到匹配的节点。") : uiText("请输入节点名称或标识。")); return }
     const rect = search.current!.getBoundingClientRect()
     setSearchError(''); setMenu({ node, anchor: { x: rect.left, y: rect.bottom + 6, trigger: search.current! } })
   }
   return <>
     <section className="hero-garden overview-network nodes-network" aria-labelledby="page-title">
       <header className="overview-network-heading">
-        <div><div className="hero-kicker"><span className="pulse-dot" />GROVE / NODES</div><h1 id="page-title" tabIndex={-1}>节点</h1>
-          <p>悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放</p></div>
-        <div className="overview-network-actions"><button className="btn btn-ghost nodes-refresh" aria-label="刷新节点状态" onClick={refreshConsole}><Icon name="refresh" size={16} /></button>
-          {session.grove && groveDetails?.issuer_retired && <a className="btn btn-ghost" href="#/governance"><Icon name="shield" size={15} />投票与分裂</a>}
-          <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? '邀请节点' : '设置 Grove'}</button>
-          <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />添加节点</a></div>
+        <div><div className="hero-kicker"><span className="pulse-dot" />{uiText("网络拓扑")}</div><h1 id="page-title" tabIndex={-1}>{uiText("节点管理")}</h1>
+          <p>{uiText("悬停查看资源 · 右键打开菜单 · 拖动画布 · Ctrl + 滚轮缩放")}</p></div>
+        <div className="overview-network-actions"><button className="btn btn-ghost nodes-refresh" aria-label={uiText("刷新节点状态")} onClick={refreshConsole}><Icon name="refresh" size={16} /></button>
+          {session.grove && groveDetails?.issuer_retired && <a className="btn btn-ghost" href="#/governance"><Icon name="shield" size={15} />{uiText("投票与分裂")}</a>}
+          <button className="btn btn-white" onClick={() => setNodeAccess(true)}><Icon name="link" size={15} />{groveDetails?.configured ? uiText("邀请节点") : uiText("设置 Grove")}</button>
+          <a className="btn btn-white" href={withReturn(`#/seeds${local.data?.node_id ? `?source=${local.data.node_id}` : ''}`, '#/nodes')}><Icon name="plus" size={15} />{uiText("添加节点")}</a></div>
       </header>
       <GraftLegend nodes={listedNodes} />
-      <div className="nodes-network-tools"><span>{listedNodes.length ? `${listedNodes.length} 个节点 · ${listedNodes.filter(node => node.status === 'online').length} 个当前连通` : 'Grove 网络'}</span>
+      <div className="nodes-network-tools"><span>{listedNodes.length ? uiText("{0} 个节点 · {1} 个当前连通", listedNodes.length, listedNodes.filter(node => node.status === 'online').length) : uiText("Grove 网络")}</span>
         <div className="nodes-ring-stats" ref={setStatsSlot} />
-        <form onSubmit={find} className="nodes-network-search"><Icon name="search" size={15} /><input ref={search} type="search" aria-label="查找节点" list="nodes-search-options"
-          value={query} onChange={event => { setQuery(event.target.value); setSearchError('') }} placeholder="查找节点，回车打开操作…" />
+        <form onSubmit={find} className="nodes-network-search"><Icon name="search" size={15} /><input ref={search} type="search" aria-label={uiText("查找节点")} list="nodes-search-options"
+          value={query} onChange={event => { setQuery(event.target.value); setSearchError('') }} placeholder={uiText("查找节点，回车打开操作…")} />
           <datalist id="nodes-search-options">{listedNodes.map(node => <option key={node.id} value={node.name}>{shortId(node.id)}</option>)}</datalist></form>
       </div>
       {searchError && <p className="nodes-search-error" role="status">{searchError}</p>}
@@ -134,13 +135,13 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
     </section>
     {menu && <NodeMenu {...menu} close={closeMenu} voting={() => setVoterNode(menu.node)} />}
     {voterNode && <VoterDialog node={voterNode} close={() => setVoterNode(undefined)} />}
-    {nodeAccess && <Modal title={groveDetails?.configured ? '邀请节点加入 Grove' : '创建或加入 Grove'} onClose={() => setNodeAccess(false)}>
+    {nodeAccess && <Modal title={groveDetails?.configured ? uiText("邀请节点加入 Grove") : uiText("创建或加入 Grove")} onClose={() => setNodeAccess(false)}>
       <GroveCard data={groveDetails} error={groveError} session={session} onUnauthorized={onUnauthorized} directoryCurrent={directoryCurrent} mode="nodes" openJoin={!groveDetails?.configured} />
     </Modal>}
     {mode && <Modal key={dialogKey} title={title} className={`nodes-workspace-dialog is-${mode}`} onClose={() => { location.hash = returnRoute('#/nodes') }}>
       {(mode === 'detail' || mode === 'network') && target && <NodeInspector nodeId={target} onSave={onSave} embedded initialTab={inspectorTab} />}
       {(mode === 'seed' || mode === 'progress') && (target || progress ? <SeedsPage key={target || 'progress'} embedded sourceId={mode === 'seed' ? target : undefined}
-        progressOrigin={progress?.origin} progressNodeId={progress?.nodeId} /> : <Loading label="正在读取本机节点…" />)}
+        progressOrigin={progress?.origin} progressNodeId={progress?.nodeId} /> : <Loading label={uiText("正在读取本机节点…")} />)}
     </Modal>}
   </>
 }
@@ -155,10 +156,10 @@ export function NodeTerminalDialogs({ target }: { target?: string }) {
       return keep ? [...current, nodeId] : current.filter(id => id !== nodeId)
     })
   }
-  return targets.map(nodeId => <Modal key={nodeId} title={`${listedNodes.find(node => node.id === nodeId)?.name || shortId(nodeId)} · 终端与文件`}
-    className="nodes-workspace-dialog is-terminal" open={nodeId === target} dismissOnEscape={false} closeLabel="收起终端"
+  return targets.map(nodeId => <Modal key={nodeId} title={uiText("{0} · 终端与文件", listedNodes.find(node => node.id === nodeId)?.name || shortId(nodeId))}
+    className="nodes-workspace-dialog is-terminal" open={nodeId === target} dismissOnEscape={false} closeLabel={uiText("收起终端")}
     onClose={() => { location.hash = returnRoute('#/nodes') }}>
-    <Suspense fallback={<Loading label="正在打开终端…" />}>
+    <Suspense fallback={<Loading label={uiText("正在打开终端…")} />}>
       <QuickSSH targetId={nodeId} visible={nodeId === target} onRetain={keep => retain(nodeId, keep)} />
     </Suspense>
   </Modal>)

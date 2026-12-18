@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { iconPaths } from './icons'
 import { connectionLabels, nodeConnectionGroup, type ConnectionGroup } from './connection-status'
@@ -10,9 +11,9 @@ export function Icon({ name, size = 18, className = '' }: { name: string; size?:
 }
 
 export function Brand() {
-  return <a className="brand-link" href="#/services" aria-label="Spearmint 服务工作区">
+  return <a className="brand-link" href="#/services" aria-label={uiText("Spearmint 服务工作区")}>
     <span className="brand-mark"><Icon name="sprout" size={25} /></span>
-    <span className="brand-type"><strong>spearmint</strong><small>GROVE CONSOLE</small></span>
+    <span className="brand-type"><strong>spearmint</strong><small>{uiText("控制台")}</small></span>
   </a>
 }
 
@@ -36,18 +37,18 @@ export function Badge({ children, tone = 'neutral' }: { children: ReactNode; ton
 }
 
 export const stateNames: Record<string, string> = {
-  online: '已连接', offline: '离线', unreachable: '不可达', disabled: '已停用', quarantined: '本机已隔离', probing: '探测中',
-  connecting: '连接中', reconnecting: '等待重连', backoff: '等待重连', listening: '监听中', error: '连接异常', idle: '按需连接',
-  unconfigured: '未配置互联',
-  running: '运行中', stopped: '已停止', starting: '启动中', stopping: '停止中', failed: '失败',
-  missing: '目标缺失', unknown: '状态未知', queued: '排队中', succeeded: '已完成', uncertain: '结果待确认', paused: '已暂停',
+  get online() { return uiText("已连接") }, get offline() { return uiText("离线") }, get unreachable() { return uiText("不可达") }, get disabled() { return uiText("已停用") }, get quarantined() { return uiText("本机已隔离") }, get probing() { return uiText("探测中") },
+  get connecting() { return uiText("连接中") }, get reconnecting() { return uiText("等待重连") }, get backoff() { return uiText("等待重连") }, get listening() { return uiText("监听中") }, get error() { return uiText("连接异常") }, get idle() { return uiText("按需连接") },
+  get unconfigured() { return uiText("未配置互联") },
+  get running() { return uiText("运行中") }, get stopped() { return uiText("已停止") }, get starting() { return uiText("启动中") }, get stopping() { return uiText("停止中") }, get failed() { return uiText("失败") },
+  get missing() { return uiText("目标缺失") }, get unknown() { return uiText("状态未知") }, get queued() { return uiText("排队中") }, get succeeded() { return uiText("已完成") }, get uncertain() { return uiText("结果待确认") }, get paused() { return uiText("已暂停") },
 }
 
 export function StateBadge({ state, stale = false }: { state: string; stale?: boolean }) {
   const tone = stale ? 'amber' : ['online', 'running', 'succeeded'].includes(state) ? 'green'
     : ['failed', 'error', 'missing', 'offline', 'unreachable'].includes(state) ? 'red'
     : ['queued', 'starting', 'stopping', 'probing', 'uncertain', 'paused', 'backoff', 'reconnecting', 'connecting', 'quarantined'].includes(state) ? 'amber' : 'neutral'
-  return <Badge tone={tone}>{stale ? '数据陈旧' : stateNames[state] || state}</Badge>
+  return <Badge tone={tone}>{stale ? uiText("数据陈旧") : stateNames[state] || state}</Badge>
 }
 
 export function ServiceHealthBadge({ health }: { health: ServiceHealth }) {
@@ -55,7 +56,7 @@ export function ServiceHealthBadge({ health }: { health: ServiceHealth }) {
 }
 
 export function ServiceStatusFilters({ value, onChange }: { value: ServiceFilter; onChange: (filter: ServiceFilter) => void }) {
-  return <div className="filter-pills" role="group" aria-label="服务状态筛选">
+  return <div className="filter-pills" role="group" aria-label={uiText("服务状态筛选")}>
     {(Object.keys(serviceFilters) as ServiceFilter[]).map((filter) => <button key={filter} type="button"
       className={`pill ${filter === value ? 'active' : ''}`} aria-pressed={filter === value} onClick={() => onChange(filter)}>
       {serviceFilters[filter]}
@@ -98,7 +99,7 @@ export function Notice({ title, children, tone = '', icon = 'info' }: {
     <div>{title && <strong>{title}</strong>}<p>{children}</p></div></div>
 }
 
-export function Loading({ label = '正在读取最新状态…' }: { label?: string }) {
+export function Loading({ label = uiText("正在读取最新状态…") }: { label?: string }) {
   return <div className="loading-state" role="status"><span className="loading-leaf"><Icon name="sprout" size={24} /></span>{label}</div>
 }
 
@@ -116,9 +117,9 @@ export function CopyValue({ value, short = false }: { value: string; short?: boo
     } catch { setError(true) }
   }
   return <span className="copy-value"><code title={value}>{short ? shortId(value) : value}</code>
-    <button type="button" className="icon-button" aria-label={copied ? '已复制' : `复制 ${shortId(value)}`} onClick={() => void copy()}>
+    <button type="button" className="icon-button" aria-label={copied ? uiText("已复制") : uiText("复制 {0}", shortId(value))} onClick={() => void copy()}>
       <Icon name={copied ? 'check' : 'copy'} size={14} /></button>
-    {error && <small role="status">请选中标识手动复制</small>}</span>
+    {error && <small role="status">{uiText("请选中标识手动复制")}</small>}</span>
 }
 
 export function shortId(value: string) { return value.length > 24 ? `${value.slice(0, 12)}…${value.slice(-6)}` : value }
@@ -129,9 +130,9 @@ export function bytes(size: number) {
   return `${number.toFixed(1)} ${units[index]}`
 }
 export function duration(seconds: number | null | undefined) {
-  if (seconds == null) return '等待采样'
-  if (seconds >= 86400) return `${Math.floor(seconds / 86400)} 天 ${Math.floor(seconds % 86400 / 3600)} 小时`
-  return `${Math.floor(seconds / 3600)} 小时 ${Math.floor(seconds % 3600 / 60)} 分钟`
+  if (seconds == null) return uiText("等待采样")
+  if (seconds >= 86400) return uiText("{0} 天 {1} 小时", Math.floor(seconds / 86400), Math.floor(seconds % 86400 / 3600))
+  return uiText("{0} 小时 {1} 分钟", Math.floor(seconds / 3600), Math.floor(seconds % 3600 / 60))
 }
 
 export function Tabs({ items, current, onChange, label }: {
@@ -165,7 +166,7 @@ export function Modal({ title, children, onClose, className = '', dismissOnEscap
   return <dialog ref={ref} className={`console-modal ${className}`} aria-label={title}
     onCancel={event => { event.preventDefault(); if (dismissOnEscape) close.current() }} onClick={(event) => { if (event.target === event.currentTarget) close.current() }}>
     <div className="modal-inner"><div className="modal-heading"><h2>{title}</h2>
-      <button className="icon-button" onClick={onClose} aria-label={closeLabel ?? '关闭对话框'} title={closeLabel}><Icon name="x" /></button></div>{children}</div>
+      <button className="icon-button" onClick={onClose} aria-label={closeLabel ?? uiText("关闭对话框")} title={closeLabel}><Icon name="x" /></button></div>{children}</div>
   </dialog>
 }
 
@@ -191,7 +192,7 @@ export function AuthStory() {
       <circle cx="210" cy="190" r="95" stroke="#ffffff22" fill="none" />
       <path d="M204 339V120M204 248C101 230 91 154 100 119c70 1 102 44 104 129Zm0-73c61-68 120-78 148-71-6 72-67 91-148 100Zm0 112c-81-9-117-52-107-92 61 3 103 39 107 92Z" fill="#addab5" stroke="#3b836e" strokeWidth="4" />
       <path d="M204 124c-31-37-31-80 0-111 33 32 32 77 0 111" fill="#c7e6a9" /></svg></div>
-    <div className="auth-story-copy"><div className="eyebrow">EVERYTHING IS CONNECTED</div><h2>Welcome back<br />to your Grove.</h2><p>你的基础设施，始终在你身边。</p></div>
+    <div className="auth-story-copy"><div className="eyebrow">EVERYTHING IS CONNECTED</div><h2>Welcome back<br />to your Grove.</h2><p>{uiText("你的基础设施，始终在你身边。")}</p></div>
   </div>
 }
 
@@ -206,7 +207,7 @@ export function HealthRing({ connections, total }: {
   const groups = (Object.keys(connectionLabels) as ConnectionGroup[]).filter((group) =>
     ['connected', 'idle', 'unreachable'].includes(group) || connections[group] > 0)
   return <div className="health-summary"><div className="health-ring" style={{ background: `conic-gradient(#5caa7a 0% ${percent}%, #e7ece5 ${percent}% 100%)` } as CSSProperties}>
-    <div><b>{connections.unknown === total ? '—' : `${percent}%`}</b><span>远程节点已连接</span></div></div>
+    <div><b>{connections.unknown === total ? '—' : `${percent}%`}</b><span>{uiText("远程节点已连接")}</span></div></div>
     <div className="health-legend">{groups.map((group) => <div key={group}><span className={`dot ${connectionColors[group]}`} />
       {connectionLabels[group]}<b>{connections[group]}</b></div>)}</div></div>
 }

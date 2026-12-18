@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 // A browser identity owns a distinct signing key for each membership.
 // No password, device seed or reusable login grant is sent to another panel.
 const enc = new TextEncoder()
@@ -22,7 +23,7 @@ export type Invitation = { realm: string; username: string; origin: string; code
 export const usernameFormat = /^[a-z0-9][a-z0-9._-]{0,63}$/
 export function panelOrigin(value: string) {
   const url = new URL(value)
-  if (url.protocol !== 'https:' || url.username || url.password || value !== url.origin) throw Error('请输入完整的 HTTPS 面板地址。')
+  if (url.protocol !== 'https:' || url.username || url.password || value !== url.origin) throw Error(uiText("请输入完整的 HTTPS 面板地址。"))
   return url.origin
 }
 
@@ -38,7 +39,7 @@ export function parseInvite(value: string): Invitation {
     const realm = params.get('realm') || '', username = params.get('username') || '', code = params.get('code') || ''
     if (!/^grv1-[a-f0-9]{32}$/.test(realm) || !usernameFormat.test(username) || !/^[\w-]{43}$/.test(code)) throw Error()
     return { realm, username, origin: panelOrigin(url.origin), code }
-  } catch { throw Error('请粘贴管理员发送的完整账号邀请链接。') }
+  } catch { throw Error(uiText("请粘贴管理员发送的完整账号邀请链接。")) }
 }
 
 async function derive(password: string, salt: Uint8Array<ArrayBuffer>) {
@@ -59,14 +60,14 @@ export function personalName(realm: string, username: string) {
 }
 
 export async function unlock(name: string, password: string, create = false, backup?: string): Promise<Unlocked> {
-  if (!usernameFormat.test(name) || password.length < 12 || password.length > 256) throw Error('请核对用户名和密码，密码至少 12 个字符。')
+  if (!usernameFormat.test(name) || password.length < 12 || password.length > 256) throw Error(uiText("请核对用户名和密码，密码至少 12 个字符。"))
   const previous = localStorage.getItem(prefix + name)
-  if (create && previous) throw Error('此浏览器已登记该个人账号，请直接登录。')
-  if (backup && previous) throw Error('本浏览器已有同名个人账号，不能覆盖。')
-  if (!previous && !create && !backup) throw Error('此浏览器还没有这个个人账号，请先注册或恢复。')
+  if (create && previous) throw Error(uiText("此浏览器已登记该个人账号，请直接登录。"))
+  if (backup && previous) throw Error(uiText("本浏览器已有同名个人账号，不能覆盖。"))
+  if (!previous && !create && !backup) throw Error(uiText("此浏览器还没有这个个人账号，请先注册或恢复。"))
   const saved: Envelope | null = backup || previous ? JSON.parse(backup || previous!) : null
   if (backup && (!saved || typeof saved.iv !== 'string' || typeof saved.body !== 'string' || typeof saved.salt !== 'string'))
-    throw Error('个人账号备份无效。')
+    throw Error(uiText("个人账号备份无效。"))
   const salt = saved?.salt || url64(random(16))
   const key = await crypto.subtle.importKey('raw', await derive(password, raw(salt)), 'AES-GCM', false, ['encrypt', 'decrypt'])
   let profile: Profile
@@ -74,11 +75,11 @@ export async function unlock(name: string, password: string, create = false, bac
     profile = saved ? JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({
       name: 'AES-GCM', iv: raw(saved.iv), additionalData: enc.encode(prefix + name),
     }, key, raw(saved.body)))) : { root: url64(random(32)), places: [] }
-  } catch { throw Error('个人账号密码不正确或本地资料损坏。') }
-  if (!profile || raw(profile.root).length !== 32 || !Array.isArray(profile.places)) throw Error('个人账号资料不完整。')
+  } catch { throw Error(uiText("个人账号密码不正确或本地资料损坏。")) }
+  if (!profile || raw(profile.root).length !== 32 || !Array.isArray(profile.places)) throw Error(uiText("个人账号资料不完整。"))
   for (const p of profile.places) {
     if (!/^grv1-[a-f0-9]{32}$/.test(p.realm) || !usernameFormat.test(p.username) || typeof p.label !== 'string'
-      || p.memberId && !/^usr1-[a-f0-9]{32}$/.test(p.memberId)) throw Error('备份中的成员资料无效。')
+      || p.memberId && !/^usr1-[a-f0-9]{32}$/.test(p.memberId)) throw Error(uiText("备份中的成员资料无效。"))
     panelOrigin(p.origin)
   }
   return { name, profile, key, salt, previous }
@@ -90,7 +91,7 @@ export async function savePersonal(account: Unlocked, changed?: Place) {
   const body = url64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv,
     additionalData: enc.encode(prefix + name) }, key, encoded(profile))))
   const value = JSON.stringify({ salt, iv: url64(iv), body })
-  if (localStorage.getItem(prefix + name) !== account.previous) throw Error('账号资料已在另一标签页更新，请重新登录。')
+  if (localStorage.getItem(prefix + name) !== account.previous) throw Error(uiText("账号资料已在另一标签页更新，请重新登录。"))
   localStorage.setItem(prefix + name, value)
   account.previous = value
   for (const place of changed ? [changed] : profile.places) {
@@ -134,7 +135,7 @@ export async function loginProof(account: Unlocked, place: Place, challenge: Cha
       challenge.source !== node || !/^spm1-[a-f0-9]{64}$/.test(node) ||
       !challenge.scopes.includes('signin') || !challenge.session_until || challenge.seed_executor !== null ||
       challenge.joining !== null || challenge.expires_at - challenge.issued_at !== 300) {
-    throw Error('登录请求与目标 Grove 或账号不一致。')
+    throw Error(uiText("登录请求与目标 Grove 或账号不一致。"))
   }
   const { key } = await keyFor(account, ['login', keyRealm, place.username, place.rotation || ''])
   return { grant: await sign(key, 'administrator-delegation', challenge), approvals: [] }

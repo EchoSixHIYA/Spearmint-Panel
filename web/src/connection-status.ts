@@ -1,12 +1,13 @@
+import { uiText } from './i18n'
 export const connectionLabels = {
-  connected: '已连接',
-  idle: '按需连接',
-  pending: '等待连接',
-  unconfigured: '未配置互联',
-  observed: '邻居近期可达',
-  unreachable: '本机未连通',
-  restricted: '停用或隔离',
-  unknown: '状态未知',
+  get connected() { return uiText("已连接") },
+  get idle() { return uiText("按需连接") },
+  get pending() { return uiText("等待连接") },
+  get unconfigured() { return uiText("未配置互联") },
+  get observed() { return uiText("邻居近期可达") },
+  get unreachable() { return uiText("本机未连通") },
+  get restricted() { return uiText("停用或隔离") },
+  get unknown() { return uiText("状态未知") },
 }
 
 export type ConnectionGroup = keyof typeof connectionLabels
@@ -41,7 +42,7 @@ export function reportedPath(currentId: string | undefined, peer: {
 }
 
 export function pathLabel(path?: readonly string[]) {
-  if (path) return path.length === 2 ? '直连' : `${path.length - 1} 跳`
+  if (path) return path.length === 2 ? uiText("直连") : uiText("{0} 跳", path.length - 1)
 }
 
 export function meshEndpointLabel(address?: string | null, port?: number | null) {
@@ -74,5 +75,5 @@ export function countConnections(nodes: readonly ConnectionEvidence[]) {
 
 export function reachabilityLabel(node: ConnectionEvidence) {
   const reports = reachabilityReports(node)
-  return reports ? `${reports} 个邻居报告近期可达` : undefined
+  return reports ? uiText("{0} 个邻居报告近期可达", reports) : undefined
 }

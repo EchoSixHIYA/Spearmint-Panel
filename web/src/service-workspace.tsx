@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { Fragment, useEffect, useState } from 'react'
 import { ApiError, timestamp, usePoll } from './api'
 import { useConsole, refreshConsole } from './console-data'
@@ -28,7 +29,7 @@ type Detail = Service & ConfigBinding & { command?: string; managed: boolean; ca
   handoff?: string; unregister_reason?: string; can_change_mode: boolean; resources?: ServiceResources; operations: Array<Receipt & { id: string; updated_at: number }> }
 
 function receiptAction(receipt: Receipt) {
-  return receipt.trigger === 'boot' ? '开机自启' : actionNames[receipt.action as keyof typeof actionNames] || receipt.action
+  return receipt.trigger === 'boot' ? uiText("开机自启") : actionNames[receipt.action as keyof typeof actionNames] || receipt.action
 }
 
 function ServiceUsage({ service, unavailable }: { service: Detail; unavailable: boolean }) {
@@ -48,26 +49,26 @@ function ServiceUsage({ service, unavailable }: { service: Detail; unavailable: 
   return <Panel className="service-runtime-panel"><div className="service-runtime-state">
     <StateBadge state={service.observation.status} stale={unavailable} />
     <span>PID <strong>{!unavailable && service.observation.pid > 0 ? service.observation.pid : '—'}</strong></span>
-    {shared && <span className="muted tiny">共享进程占用</span>}
-    <span className="muted tiny service-runtime-time">最近检查 {timestamp(service.observation.checked_at)}</span>
+    {shared && <span className="muted tiny">{uiText("共享进程占用")}</span>}
+    <span className="muted tiny service-runtime-time">{uiText("最近检查")} {timestamp(service.observation.checked_at)}</span>
   </div><dl className="service-usage">
-    <div title="服务进程组占节点全部 CPU 的比例"><dt>CPU</dt><dd>{percent(current ? data?.cpu_percent : undefined)}</dd></div>
-    <div title={shared ? '此服务与其他服务共享宿主进程，显示共享进程的占用' : '服务及其子进程的内存占用'}><dt>内存</dt><dd>{current && data?.memory_bytes != null ? bytes(data.memory_bytes) : '—'}</dd></div>
-    <div><dt>运行时长</dt><dd>{current && data?.uptime_seconds != null ? duration(data.uptime_seconds) : '—'}</dd></div>
-    <div title="服务进程组的 GPU 占用"><dt>GPU</dt><dd>{percent(gpuCurrent ? data?.gpu?.utilization_percent : undefined)}</dd>
-      {gpuCurrent && data?.gpu?.memory_used_bytes != null && <small>显存 {bytes(data.gpu.memory_used_bytes)}</small>}</div>
+    <div title={uiText("服务进程组占节点全部 CPU 的比例")}><dt>CPU</dt><dd>{percent(current ? data?.cpu_percent : undefined)}</dd></div>
+    <div title={shared ? uiText("此服务与其他服务共享宿主进程，显示共享进程的占用") : uiText("服务及其子进程的内存占用")}><dt>{uiText("内存")}</dt><dd>{current && data?.memory_bytes != null ? bytes(data.memory_bytes) : '—'}</dd></div>
+    <div><dt>{uiText("运行时长")}</dt><dd>{current && data?.uptime_seconds != null ? duration(data.uptime_seconds) : '—'}</dd></div>
+    <div title={uiText("服务进程组的 GPU 占用")}><dt>GPU</dt><dd>{percent(gpuCurrent ? data?.gpu?.utilization_percent : undefined)}</dd>
+      {gpuCurrent && data?.gpu?.memory_used_bytes != null && <small>{uiText("显存")} {bytes(data.gpu.memory_used_bytes)}</small>}</div>
   </dl></Panel>
 }
 
 function receiptReason(receipt?: Receipt) {
-  if (receipt?.reason === 'RESTART_BEFORE_DISPATCH') return '面板重启前，这笔操作尚未派发。'
-  if (receipt?.reason === 'PANEL_RESTARTED') return '面板重启，执行结果待确认。'
-  if (receipt?.reason === 'POLICY_CHANGED') return '执行前，所属节点的管理授权已变更。'
-  if (receipt?.reason === 'HOST_ERROR') return '所属节点执行出错。'
-  if (receipt?.reason === 'HOST_TIMEOUT') return '所属节点执行命令超时。'
-  if (receipt?.reason === 'RUNTIME_NOT_READY') return '执行时，服务尚未就绪。'
-  if (receipt?.reason === 'STATE_NOT_REACHED') return '服务未进入请求的运行状态。'
-  if (receipt?.reason === 'OUTCOME_UNCONFIRMED') return '所属节点未能确认执行结果。'
+  if (receipt?.reason === 'RESTART_BEFORE_DISPATCH') return uiText("面板重启前，这笔操作尚未派发。")
+  if (receipt?.reason === 'PANEL_RESTARTED') return uiText("面板重启，执行结果待确认。")
+  if (receipt?.reason === 'POLICY_CHANGED') return uiText("执行前，所属节点的管理授权已变更。")
+  if (receipt?.reason === 'HOST_ERROR') return uiText("所属节点执行出错。")
+  if (receipt?.reason === 'HOST_TIMEOUT') return uiText("所属节点执行命令超时。")
+  if (receipt?.reason === 'RUNTIME_NOT_READY') return uiText("执行时，服务尚未就绪。")
+  if (receipt?.reason === 'STATE_NOT_REACHED') return uiText("服务未进入请求的运行状态。")
+  if (receipt?.reason === 'OUTCOME_UNCONFIRMED') return uiText("所属节点未能确认执行结果。")
   return receipt?.reason
 }
 
@@ -163,10 +164,10 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
     const directory = directories.get(row.node)
     return <tr className={options ? 'service-group-child' : undefined} key={`${row.node}/${row.service.id}`}><td>
       {options?.statusOnly ? <strong>{row.service.name}</strong> : <a className="text-link" href={href}><strong>{row.service.name}</strong></a>}
-      <small className="table-secondary">{row.service.driver === 'docker' ? 'Docker 容器' : '系统服务 / 程序'}</small>
-    </td><td><a href={withReturn(`#/nodes/${row.node}`)}>{row.name}</a><small className="table-secondary">{row.local ? '当前面板 · 本机' : '通过 Mesh 管理'}</small></td>
+      <small className="table-secondary">{row.service.driver === 'docker' ? uiText("Docker 容器") : uiText("系统服务 / 程序")}</small>
+    </td><td><a href={withReturn(`#/nodes/${row.node}`)}>{row.name}</a><small className="table-secondary">{row.local ? uiText("当前面板 · 本机") : uiText("通过 Mesh 管理")}</small></td>
       <td><StateBadge state={row.observation?.status || 'unknown'} stale={row.stale} /></td><td className="muted time-cell">{timestamp(row.observation?.checked_at ?? null)}</td>
-      <td>{options?.statusOnly ? <span className="muted tiny">仅显示状态</span>
+      <td>{options?.statusOnly ? <span className="muted tiny">{uiText("仅显示状态")}</span>
         : <ServiceRowActions target={row.local ? 'local' : row.node} serviceId={row.service.id} nodeName={row.name}
           path={row.local ? `/services/${row.service.id}` : `/peers/${row.node}/services/${row.service.id}`}
           name={row.service.name} status={row.observation?.status} allowed={options?.groupRunning ? [] : row.service.actions}
@@ -175,27 +176,27 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
           detailsHref={href} logsHref={withReturn(row.local ? localServiceHref(row.service.id, 'logs') : remoteServiceHref(row.node, row.service.id, true))} />}</td>
     </tr>
   }
-  return <>{!embedded && <PageHeading eyebrow="WORKSPACE / SERVICES" title="服务" description="找到程序，控制启停，确认结果。">
+  return <>{!embedded && <PageHeading eyebrow="WORKSPACE / SERVICES" title={uiText("服务管理")} description={uiText("找到程序，控制启停，确认结果。")}>
     <button type="button" className="btn btn-secondary" disabled={!defaultTarget} onClick={() => {
       if (defaultTarget) setEditor({ target: defaultTarget.id })
-    }}><Icon name="layers" size={16} />新建服务组</button>
-    <a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(node || undefined))}><Icon name="plus" size={16} />登记服务</a>
-  </PageHeading>}{embedded && <div className="button-row"><a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(initialNode))}>在此节点登记服务</a>
-    {defaultTarget && <button type="button" className="btn btn-secondary" onClick={() => setEditor({ target: defaultTarget.id })}>新建服务组</button>}</div>}
-    <div className="workspace-summary"><strong>{rows.length} 个{partialCatalog ? '已显示服务' : '已登记服务'}</strong><span>{rows.filter(row => !row.stale && row.observation?.status === 'running').length} 个运行中</span>
-      <span role="status">{services.error || error || partialCatalog ? '部分节点的服务目录暂不可用' : ''}</span></div>
-    {upgradeCatalog && <Notice tone="amber">部分节点需要更新后才能使用本次登录的服务操作权限。<a href="#/maintenance">查看群组更新</a></Notice>}
-    {readOnlyCatalog && <Notice tone="amber">目标节点尚未同步当前 Grove 登录权限。</Notice>}
-    <Panel><div className="workspace-filters"><label className="search-box"><Icon name="search" size={16} /><input aria-label="搜索服务" value={search} onChange={e => update('q', e.target.value)} placeholder="搜索服务、节点或程序名称…" /></label>
-      <select className="input" aria-label="按节点筛选" value={node} disabled={embedded} onChange={e => update('node', e.target.value)}><option value="">全部节点</option>{listedNodes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-      <select className="input" aria-label="按状态筛选" value={status} onChange={e => update('status', e.target.value)}><option value="">全部状态</option><option value="running">运行中</option><option value="stopped">已停止</option><option value="failed">失败</option><option value="stale">状态待确认</option></select>
-      <button className="btn btn-secondary" onClick={refreshConsole}>刷新</button></div>
-      {!services.data && !services.error ? <Loading /> : visible.length || groups.length ? <div className="table-wrap"><table className="data-table workspace-service-table"><thead><tr><th>服务</th><th>所属节点</th><th>运行状态</th><th>最近检查</th><th>操作</th></tr></thead><tbody>
+    }}><Icon name="layers" size={16} />{uiText("新建服务组")}</button>
+    <a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(node || undefined))}><Icon name="plus" size={16} />{uiText("登记服务")}</a>
+  </PageHeading>}{embedded && <div className="button-row"><a className="btn btn-primary" href={withReturn(groveServiceRegistrationHref(initialNode))}>{uiText("在此节点登记服务")}</a>
+    {defaultTarget && <button type="button" className="btn btn-secondary" onClick={() => setEditor({ target: defaultTarget.id })}>{uiText("新建服务组")}</button>}</div>}
+    <div className="workspace-summary"><strong>{partialCatalog ? uiText("已显示服务 · {0}", rows.length) : uiText("已登记服务 · {0}", rows.length)}</strong><span>{rows.filter(row => !row.stale && row.observation?.status === 'running').length} {uiText("个运行中")}</span>
+      <span role="status">{services.error || error || partialCatalog ? uiText("部分节点的服务目录暂不可用") : ''}</span></div>
+    {upgradeCatalog && <Notice tone="amber">{uiText("部分节点需要更新后才能使用本次登录的服务操作权限。")}<a href="#/maintenance">{uiText("查看群组更新")}</a></Notice>}
+    {readOnlyCatalog && <Notice tone="amber">{uiText("目标节点尚未同步当前 Grove 登录权限。")}</Notice>}
+    <Panel><div className="workspace-filters"><label className="search-box"><Icon name="search" size={16} /><input aria-label={uiText("搜索服务")} value={search} onChange={e => update('q', e.target.value)} placeholder={uiText("搜索服务、节点或程序名称…")} /></label>
+      <select className="input" aria-label={uiText("按节点筛选")} value={node} disabled={embedded} onChange={e => update('node', e.target.value)}><option value="">{uiText("全部节点")}</option>{listedNodes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
+      <select className="input" aria-label={uiText("按状态筛选")} value={status} onChange={e => update('status', e.target.value)}><option value="">{uiText("全部状态")}</option><option value="running">{uiText("运行中")}</option><option value="stopped">{uiText("已停止")}</option><option value="failed">{uiText("失败")}</option><option value="stale">{uiText("状态待确认")}</option></select>
+      <button className="btn btn-secondary" onClick={refreshConsole}>{uiText("刷新")}</button></div>
+      {!services.data && !services.error ? <Loading /> : visible.length || groups.length ? <div className="table-wrap"><table className="data-table workspace-service-table"><thead><tr><th>{uiText("服务")}</th><th>{uiText("所属节点")}</th><th>{uiText("运行状态")}</th><th>{uiText("最近检查")}</th><th>{uiText("操作")}</th></tr></thead><tbody>
         {groups.map(({ target, group, members, matching }) => {
           const key = `${target.id}/${group.id}`
           const shared = target.id === 'grove'
           const memberNodes = [...new Set(members.map(member => member.memberNode))]
-          const location = memberNodes.length > 1 ? `${memberNodes.length} 个节点`
+          const location = memberNodes.length > 1 ? uiText("{0} 个节点", memberNodes.length)
             : targets.find(item => item.node === memberNodes[0])?.label ?? 'Grove'
           const open = expanded[key] ?? false
           const running = members.filter(({ row }) => row && !row.stale && row.observation?.status === 'running' && row.observation.health !== 'unhealthy').length
@@ -206,23 +207,23 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
             <td><button type="button" className="service-group-toggle" aria-expanded={open}
               onClick={() => setExpanded(previous => ({ ...previous, [key]: !open }))}>
               <Icon name={open ? 'chevron-down' : 'chevron-right'} size={15} /><Icon name="layers" size={17} />
-              <strong>{group.name}</strong><small>{members.length} 项</small>
+              <strong>{group.name}</strong><small>{members.length} {uiText("项")}</small>
             </button></td>
             <td>{location}</td>
-            <td><Badge tone={failed ? 'red' : running === members.length ? 'green' : 'neutral'}>{running}/{members.length} 运行中</Badge>
-              {(unknown || failed) && <small className="table-secondary">{failed ? '成员异常' : '部分状态待确认'}</small>}</td>
+            <td><Badge tone={failed ? 'red' : running === members.length ? 'green' : 'neutral'}>{running}/{members.length} {uiText("运行中")}</Badge>
+              {(unknown || failed) && <small className="table-secondary">{failed ? uiText("成员异常") : uiText("部分状态待确认")}</small>}</td>
             <td>—</td>
             <td><ServiceGroupActions group={group} target={target} shared={shared} onEdit={() => setEditor({ target: target.id, group })} /></td>
           </tr>
           {open && matching.map(member => member.row ? serviceRow(member.row, { statusOnly: member.status_only,
             groupRunning: group.operation?.status === 'running' }) : <tr className="service-group-child" key={`${member.memberNode}/${member.service_id}`}>
-            <td>{member.name || '服务目录暂不可用'}</td><td>{targets.find(item => item.node === member.memberNode)?.label ?? '成员已离开 Grove'}</td>
-            <td><StateBadge state="unknown" stale /></td><td>—</td><td>{member.status_only && '仅显示状态'}</td>
+            <td>{member.name || uiText("服务目录暂不可用")}</td><td>{targets.find(item => item.node === member.memberNode)?.label ?? uiText("成员已离开 Grove")}</td>
+            <td><StateBadge state="unknown" stale /></td><td>—</td><td>{member.status_only && uiText("仅显示状态")}</td>
           </tr>)}
           </Fragment>
         })}
         {visible.map(row => <Fragment key={`${row.node}/${row.service.id}`}>{serviceRow(row)}</Fragment>)}
-      </tbody></table></div> : <EmptyState title={partialCatalog ? '所选范围的服务目录尚未读全' : '没有匹配的服务'} />}
+      </tbody></table></div> : <EmptyState title={partialCatalog ? uiText("所选范围的服务目录尚未读全") : uiText("没有匹配的服务")} />}
     </Panel>
     {editor && <ServiceGroupEditor targets={editor.target === 'grove' ? targets
       : editor.group ? targets.filter(target => target.id === editor.target) : selectableTargets}
@@ -242,21 +243,21 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
   const [configBinding, setConfigBinding] = useState<ConfigBinding>()
   const availableAction = status === 'running' ? 'stop' : status === 'stopped' || status === 'failed' ? 'start' : undefined
   const primary = availableAction ?? 'start'
-  const actionBlock = flow.tracking || blocked ? '操作执行中，等待回执' : readOnly ? '当前会话尚未授权远程服务操作' : stale ? '状态待确认' : undefined
+  const actionBlock = flow.tracking || blocked ? uiText("操作执行中，等待回执") : readOnly ? uiText("当前会话尚未授权远程服务操作") : stale ? uiText("状态待确认") : undefined
   return <div className="service-row-actions">
-    <div className="service-action-icons" role="group" aria-label={`${name} 的操作`}>
+    <div className="service-action-icons" role="group" aria-label={uiText("{0} 的操作", name)}>
       <button type="button" className={`icon-button service-action-${primary}`} aria-label={`${actionNames[primary]} ${name}`}
-        title={actionBlock ?? (!allowed.includes(primary) ? '当前服务不支持此操作' : `${actionNames[primary]} ${name}`)}
+        title={actionBlock ?? (!allowed.includes(primary) ? uiText("当前服务不支持此操作") : `${actionNames[primary]} ${name}`)}
         disabled={!!actionBlock || !availableAction || !allowed.includes(primary)} onClick={() => {
-          if (primary === 'start' || confirm(`停止 ${name}？操作由所属节点执行。`)) void flow.submit(primary)
+          if (primary === 'start' || confirm(uiText("停止 {0}？操作由所属节点执行。", name))) void flow.submit(primary)
         }}><Icon name={primary === 'start' ? 'play' : 'stop'} size={16} /></button>
-      <a className="icon-button" title={`查看 ${name} 日志`} aria-label={`查看 ${name} 日志`} href={logsHref}><Icon name="file-text" size={16} /></a>
-      <button type="button" className="icon-button service-action-more" title="更多操作" aria-label={`${name} 的更多操作`}
+      <a className="icon-button" title={uiText("查看 {0} 日志", name)} aria-label={uiText("查看 {0} 日志", name)} href={logsHref}><Icon name="file-text" size={16} /></a>
+      <button type="button" className="icon-button service-action-more" title={uiText("更多操作")} aria-label={uiText("{0} 的更多操作", name)}
         aria-haspopup="dialog" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(true)}><Icon name="more" size={16} /></button>
     </div>
     {flow.tracking && (flow.intent?.operation?.status === 'uncertain'
-      ? <button type="button" className="service-action-receipt" onClick={() => void flow.query()}>查询原请求</button>
-      : <span className="service-action-receipt" role="status">执行中…</span>)}
+      ? <button type="button" className="service-action-receipt" onClick={() => void flow.query()}>{uiText("查询原请求")}</button>
+      : <span className="service-action-receipt" role="status">{uiText("执行中…")}</span>)}
     {drawerOpen && <ServiceActionDrawer target={target} serviceId={serviceId} name={name} nodeName={nodeName}
       detailsHref={detailsHref} writeBlocked={!!(flow.tracking || blocked || readOnly || controlsOnly)}
       canRestart={!actionBlock && !!availableAction && allowed.includes('restart')}
@@ -264,12 +265,12 @@ function ServiceRowActions({ target, serviceId, nodeName, path, name, status, al
       onConfig={binding => { setDrawerOpen(false); setConfigBinding(binding) }}
       onClone={() => { setDrawerOpen(false); setCloning(true) }}
       onRestart={() => {
-        if (confirm(`重启 ${name}？操作由所属节点执行。`)) { setDrawerOpen(false); void flow.submit('restart') }
+        if (confirm(uiText("重启 {0}？操作由所属节点执行。", name))) { setDrawerOpen(false); void flow.submit('restart') }
       }} />}
     {cloning && <CloneService source={target} serviceId={serviceId} name={name} nodeName={nodeName} onClose={() => setCloning(false)} />}
     {confirmRemoval && <ServiceRowRemoval target={target} serviceId={serviceId} name={name} nodeName={nodeName}
       onClose={() => setConfirmRemoval(false)} />}
-    {configBinding && <Modal className="service-config-modal" title={`${name} · 配置文件`}
+    {configBinding && <Modal className="service-config-modal" title={uiText("{0} · 配置文件", name)}
       onClose={() => { if (allowNavigation()) setConfigBinding(undefined) }}>
       <ServiceConfigEditor target={target} service={configBinding} onChanged={refreshConsole} />
     </Modal>}
@@ -287,21 +288,21 @@ function ServiceActionDrawer({ target, serviceId, name, nodeName, detailsHref, w
   const { session, onUnauthorized } = useConsole()
   const detail = useWorkspace<Detail>(target, session, 'detail', { service_id: serviceId }, onUnauthorized)
   const service = detail.data
-  return <Modal title={name} className="service-action-drawer" onClose={onClose} closeLabel="关闭服务抽屉">
+  return <Modal title={name} className="service-action-drawer" onClose={onClose} closeLabel={uiText("关闭服务抽屉")}>
     <p className="muted service-drawer-node">{nodeName}</p>
     <div className="service-drawer-actions">
-      <a href={detailsHref} onClick={onClose}><Icon name="info" size={17} />服务详情<Icon name="chevron-right" size={15} /></a>
+      <a href={detailsHref} onClick={onClose}><Icon name="info" size={17} />{uiText("服务详情")}<Icon name="chevron-right" size={15} /></a>
       {service && service.config_path !== undefined && <button type="button" disabled={writeBlocked}
-        onClick={() => onConfig(service)}><Icon name="file-text" size={17} />{service.config_path ? '编辑配置文件' : '设置配置文件'}</button>}
-      {canClone(service) && <button type="button" disabled={writeBlocked} onClick={onClone}><Icon name="copy" size={17} />克隆服务</button>}
-      <button type="button" disabled={!canRestart} onClick={onRestart}><Icon name="refresh" size={17} />重启服务</button>
+        onClick={() => onConfig(service)}><Icon name="file-text" size={17} />{service.config_path ? uiText("编辑配置文件") : uiText("设置配置文件")}</button>}
+      {canClone(service) && <button type="button" disabled={writeBlocked} onClick={onClone}><Icon name="copy" size={17} />{uiText("克隆服务")}</button>}
+      <button type="button" disabled={!canRestart} onClick={onRestart}><Icon name="refresh" size={17} />{uiText("重启服务")}</button>
     </div>
     {detail.error ? <Notice tone="amber">{detail.error}</Notice> : !detail.data ? <Loading /> :
       <ServiceBootSetting target={target} service={detail.data} disabled={writeBlocked} onChanged={detail.reload} />}
     <div className="service-drawer-footer">
       <button type="button" className="btn btn-secondary service-drawer-remove" disabled={writeBlocked || !detail.data?.can_unregister}
         title={detail.data?.unregister_reason}
-        onClick={onRemove}><Icon name="x" size={16} />取消登记</button>
+        onClick={onRemove}><Icon name="x" size={16} />{uiText("取消登记")}</button>
     </div>
   </Modal>
 }
@@ -331,11 +332,11 @@ function ServiceBootSetting({ target, service, disabled, onChanged }: {
 
   return <div className="service-boot-setting">
     <label className="service-boot-label">
-      <span><strong>开机自启</strong><small>{current.can_set_autostart ? '每次开机后随节点面板首次启动。' : '启用托管启停后可设置。'}</small></span>
-      <input type="checkbox" role="switch" aria-label="开机自启" checked={current.autostart === true}
+      <span><strong>{uiText("开机自启")}</strong><small>{current.can_set_autostart ? uiText("每次开机后随节点面板首次启动。") : uiText("启用托管启停后可设置。")}</small></span>
+      <input type="checkbox" role="switch" aria-label={uiText("开机自启")} checked={current.autostart === true}
         disabled={disabled || saving || !current.can_set_autostart} onChange={event => void setAutostart(event.target.checked)} />
     </label>
-    {saving && <small role="status" className="muted">正在保存…</small>}
+    {saving && <small role="status" className="muted">{uiText("正在保存…")}</small>}
     {error && <Notice tone="amber">{error}</Notice>}
   </div>
 }
@@ -374,14 +375,14 @@ function ServiceRowRemoval({ target, serviceId, name, nodeName, onClose }: {
     } finally { setBusy(false) }
   }
 
-  return <Modal title={`取消登记 ${registration?.name ?? name}？`} dismissOnEscape={!busy} onClose={() => { if (!busy) onClose() }}>
-    <p>将从 {nodeName} 的 Spearmint 中移除此服务的登记记录。服务文件和数据会保留。</p>
+  return <Modal title={uiText("取消登记 {0}？", registration?.name ?? name)} dismissOnEscape={!busy} onClose={() => { if (!busy) onClose() }}>
+    <p>{uiText("将从 {0} 的 Spearmint 中取消登记，服务文件和数据会保留。", nodeName)}</p>
     {error ? <Notice tone="amber">{error}</Notice> : !registration ? <Loading /> : !registration.can_unregister
-      && <Notice tone="amber">{registration.unregister_reason || '此服务的登记受保护，请在所属节点处理。'}</Notice>}
+      && <Notice tone="amber">{registration.unregister_reason || uiText("此服务的登记受保护，请在所属节点处理。")}</Notice>}
     <div className="modal-actions">
-      <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>取消</button>
+      <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>{uiText("取消")}</button>
       <button type="button" className="btn btn-danger" disabled={busy || !!error || !registration?.can_unregister || registration.version === undefined}
-        onClick={() => void remove()}>{busy ? '正在取消登记…' : '确认取消登记'}</button>
+        onClick={() => void remove()}>{busy ? uiText("正在取消登记…") : uiText("确认取消登记")}</button>
     </div>
   </Modal>
 }
@@ -422,36 +423,36 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
     else setConfirmation(action)
   }
   return <>
-    <a className="back-link" href={returnRoute()}><Icon name="arrow-left" size={15} />返回来源</a>
-    <PageHeading eyebrow="SERVICE / CONTROL" title={current?.name || '服务详情'} description={`${nodeName} · ${current ? serviceDriver(current) : '正在读取目标节点'}`}>
-      {current?.actions.includes(current.observation.status === 'running' ? 'stop' : 'start') && <button className="btn btn-primary" disabled={runtimeBlocked} onClick={() => command(current.observation.status === 'running' ? 'stop' : 'start')}>{current.observation.status === 'running' ? '停止' : '启动'}</button>}
-      {current?.actions.includes('restart') && <button className="btn btn-secondary" disabled={runtimeBlocked} onClick={() => command('restart')}>重启</button>}
-      <button className="btn btn-secondary" onClick={detail.reload}>核对状态</button>
+    <a className="back-link" href={returnRoute()}><Icon name="arrow-left" size={15} />{uiText("返回来源")}</a>
+    <PageHeading eyebrow="SERVICE / CONTROL" title={current?.name || uiText("服务详情")} description={`${nodeName} · ${current ? serviceDriver(current) : uiText("正在读取目标节点")}`}>
+      {current?.actions.includes(current.observation.status === 'running' ? 'stop' : 'start') && <button className="btn btn-primary" disabled={runtimeBlocked} onClick={() => command(current.observation.status === 'running' ? 'stop' : 'start')}>{current.observation.status === 'running' ? uiText("停止") : uiText("启动")}</button>}
+      {current?.actions.includes('restart') && <button className="btn btn-secondary" disabled={runtimeBlocked} onClick={() => command('restart')}>{uiText("重启")}</button>}
+      <button className="btn btn-secondary" onClick={detail.reload}>{uiText("核对状态")}</button>
     </PageHeading>
     {detail.error && <Notice tone="amber">{detail.error}</Notice>}{error && <Notice tone="amber">{error}</Notice>}
-    <Tabs label="服务工作区" current={tab} onChange={next => { if (allowNavigation()) setTab(next) }} items={[{ id: 'overview', label: '概览' }, { id: 'links', label: '访问链接' }, { id: 'logs', label: '日志' }, { id: 'history', label: '操作记录' }, ...(current?.config_path !== undefined ? [{ id: 'config', label: '配置文件' }] : []), { id: 'settings', label: '管理设置' }, ...(canUpdateCode ? [{ id: 'update', label: '代码与更新' }] : [])]} />
+    <Tabs label={uiText("服务工作区")} current={tab} onChange={next => { if (allowNavigation()) setTab(next) }} items={[{ id: 'overview', label: uiText("概览") }, { id: 'links', label: uiText("访问链接") }, { id: 'logs', label: uiText("日志") }, { id: 'history', label: uiText("操作记录") }, ...(current?.config_path !== undefined ? [{ id: 'config', label: uiText("配置文件") }] : []), { id: 'settings', label: uiText("管理设置") }, ...(canUpdateCode ? [{ id: 'update', label: uiText("代码与更新") }] : [])]} />
     {!current && !detail.error && <Loading />}
     {current && tab === 'overview' && <div className="stack service-overview">
-      {targetMissing && <Panel title={current.driver === 'docker' ? '已登记的容器已不存在' : '已登记的运行目标已不存在'}
+      {targetMissing && <Panel title={current.driver === 'docker' ? uiText("已登记的容器已不存在") : uiText("已登记的运行目标已不存在")}
         action={current.can_unregister && <button type="button" className="btn btn-danger btn-small"
-          disabled={!canUnregister} onClick={() => setConfirmation('remove')}>取消登记</button>}>
+          disabled={!canUnregister} onClick={() => setConfirmation('remove')}>{uiText("取消登记")}</button>}>
         <p className="muted tiny">{current.unregister_reason || (!current.can_unregister
-          ? '请在所属节点处理这条登记。'
-          : current.driver === 'docker' ? '如果容器已重建，可以取消旧登记，再从服务页接管新容器。'
-            : '如果服务已替换，可以取消旧登记，再登记新的服务。')}</p>
+          ? uiText("请在所属节点处理这条登记。")
+          : current.driver === 'docker' ? uiText("如果容器已重建，可以取消旧登记，再从服务页接管新容器。")
+            : uiText("如果服务已替换，可以取消旧登记，再登记新的服务。"))}</p>
       </Panel>}
       <ServiceUsage service={current} unavailable={unavailable} />
       <div className={`service-overview-content${hasReceipt ? ' has-receipt' : ''}`}>
         <ServiceLogs path={path} serviceId={id} onUnauthorized={onUnauthorized} remote={!local}
           active={!unavailable && current.logs_available !== false} preview
           fullLogsHref={withReturn(local ? localServiceHref(id, 'logs') : remoteServiceHref(target, id, true))} />
-        {hasReceipt && <Panel title="回执与原因" className="service-receipt">
+        {hasReceipt && <Panel title={uiText("回执与原因")} className="service-receipt">
           {receipt && <><div className="button-row"><strong>{receiptAction(receipt)}</strong><StateBadge state={receipt.status} /></div>
             {receipt.updated_at != null && <p className="muted tiny">{timestamp(receipt.updated_at)}</p>}
             {receipt.id && <CopyValue value={receipt.id} short />}</>}
           {reasons.map(reason => <p key={reason}>{reason}</p>)}
-          {flow.tracking && <div className="button-row"><button className="btn btn-secondary btn-small" onClick={() => void flow.query()}>查询原请求</button>
-            <button className="btn btn-ghost btn-small" onClick={() => { if (confirm('结束结果跟踪？已发出的操作仍可能在目标节点执行。')) flow.clear() }}>结束跟踪</button></div>}
+          {flow.tracking && <div className="button-row"><button className="btn btn-secondary btn-small" onClick={() => void flow.query()}>{uiText("查询原请求")}</button>
+            <button className="btn btn-ghost btn-small" onClick={() => { if (confirm(uiText("结束结果跟踪？已发出的操作仍可能在目标节点执行。"))) flow.clear() }}>{uiText("结束跟踪")}</button></div>}
         </Panel>}
       </div>
     </div>}
@@ -459,7 +460,7 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
     {current && tab === 'config' && current.config_path !== undefined && <Panel className="service-config-panel">
       <ServiceConfigEditor key={id} target={target} service={current} disabled={writeBlocked} onChanged={detail.reload} />
     </Panel>}
-    {current?.controls_only && tab === 'links' && <Notice tone="amber">当前会话可操作服务启停和日志。</Notice>}
+    {current?.controls_only && tab === 'links' && <Notice tone="amber">{uiText("当前会话可操作服务启停和日志。")}</Notice>}
     {current && !current.controls_only && tab === 'links' && <ServiceAccessLinks links={current.access_links} version={current.version ?? 1}
       canEdit={current.can_edit_details && !writeBlocked}
       onSave={async (links, version) => {
@@ -469,49 +470,49 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
         refreshConsole()
         return { links: updated.access_links ?? links, version: updated.version ?? version }
       }} />}
-    {current && tab === 'history' && <Panel title="此服务的操作记录">{current.operations.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>动作</th><th>结果</th><th>时间</th><th>说明</th></tr></thead><tbody>{current.operations.map(item => <tr key={item.id}><td>{receiptAction(item)}</td><td><StateBadge state={item.status} /></td><td>{timestamp(item.updated_at)}</td><td>{item.message || receiptReason(item) || '—'}</td></tr>)}</tbody></table></div> : <EmptyState title="此服务暂无操作记录" />}</Panel>}
+    {current && tab === 'history' && <Panel title={uiText("此服务的操作记录")}>{current.operations.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>{uiText("动作")}</th><th>{uiText("结果")}</th><th>{uiText("时间")}</th><th>{uiText("说明")}</th></tr></thead><tbody>{current.operations.map(item => <tr key={item.id}><td>{receiptAction(item)}</td><td><StateBadge state={item.status} /></td><td>{timestamp(item.updated_at)}</td><td>{item.message || receiptReason(item) || '—'}</td></tr>)}</tbody></table></div> : <EmptyState title={uiText("此服务暂无操作记录")} />}</Panel>}
     {current && tab === 'settings' && <Panel className="service-settings-panel">
-      {current.controls_only && <Notice tone="amber">当前会话可操作服务启停和日志。</Notice>}
-      <div className="service-setting-row"><span className="service-setting-label">服务名称</span><strong className="service-setting-value">{current.name}</strong>
-        <button className="btn btn-secondary btn-small" disabled={writeBlocked || !current.can_edit_details} onClick={() => setEditing(true)}>重命名</button></div>
-      <div className="service-setting-row"><span className="service-setting-label">管理方式</span>
-        <fieldset className="service-mode-options" aria-label="管理方式" disabled={runtimeBlocked || !current.can_change_mode}>
-          <label><input type="radio" name="service-management-mode" value="manage" checked={current.managed} onChange={() => void mutate('mode', { mode: 'manage' })} />托管启停</label>
-          <label><input type="radio" name="service-management-mode" value="observe" checked={!current.managed} onChange={() => void mutate('mode', { mode: 'observe' })} />观察模式</label>
+      {current.controls_only && <Notice tone="amber">{uiText("当前会话可操作服务启停和日志。")}</Notice>}
+      <div className="service-setting-row"><span className="service-setting-label">{uiText("服务名称")}</span><strong className="service-setting-value">{current.name}</strong>
+        <button className="btn btn-secondary btn-small" disabled={writeBlocked || !current.can_edit_details} onClick={() => setEditing(true)}>{uiText("重命名")}</button></div>
+      <div className="service-setting-row"><span className="service-setting-label">{uiText("管理方式")}</span>
+        <fieldset className="service-mode-options" aria-label={uiText("管理方式")} disabled={runtimeBlocked || !current.can_change_mode}>
+          <label><input type="radio" name="service-management-mode" value="manage" checked={current.managed} onChange={() => void mutate('mode', { mode: 'manage' })} />{uiText("托管启停")}</label>
+          <label><input type="radio" name="service-management-mode" value="observe" checked={!current.managed} onChange={() => void mutate('mode', { mode: 'observe' })} />{uiText("观察模式")}</label>
         </fieldset>{!current.controls_only && current.runtime === 'systemd-system' && !current.managed && <HostServiceAuthorization nodeId={target} session={session} onUnauthorized={onUnauthorized}
           disabled={busy} onAuthorized={() => { void mutate('mode', { mode: 'manage' }) }} />}</div>
-      {!current.controls_only && current.driver === 'docker' && <div className="service-setting-row"><span className="service-setting-label">Docker 访问</span>
+      {!current.controls_only && current.driver === 'docker' && <div className="service-setting-row"><span className="service-setting-label">{uiText("Docker 访问")}</span>
         <HostServiceAuthorization nodeId={target} session={session} onUnauthorized={onUnauthorized} scope="docker"
           disabled={busy} onAuthorized={() => { detail.reload(); refreshConsole() }} /></div>}
       <ServiceBootSetting target={target} service={current} disabled={writeBlocked} onChanged={detail.reload} />
-      {current.command && <details className="service-settings-command"><summary>启动命令</summary><pre className="command-block">{current.command}</pre></details>}
-      <section className="service-advanced-management" role="group" aria-labelledby="service-advanced-title"><h3 id="service-advanced-title">高级管理</h3>
-        <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />打开该节点终端</a>
-          {canClone(current) && <button className="btn btn-secondary btn-small" disabled={writeBlocked} onClick={() => setCloning(true)}><Icon name="copy" size={15} />克隆服务</button>}
-          <button className="btn btn-secondary btn-small" onClick={() => setTab('mapping')}><Icon name="globe" size={15} />公网映射<Badge tone="amber">规划中</Badge></button>
-          {current.handoff && current.handoff !== 'independent' && <button className="btn btn-secondary btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('handoff')}>转为系统托管</button>}
-          <button className="btn btn-danger btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('remove')}>取消登记</button></div>
+      {current.command && <details className="service-settings-command"><summary>{uiText("启动命令")}</summary><pre className="command-block">{current.command}</pre></details>}
+      <section className="service-advanced-management" role="group" aria-labelledby="service-advanced-title"><h3 id="service-advanced-title">{uiText("高级管理")}</h3>
+        <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />{uiText("打开该节点终端")}</a>
+          {canClone(current) && <button className="btn btn-secondary btn-small" disabled={writeBlocked} onClick={() => setCloning(true)}><Icon name="copy" size={15} />{uiText("克隆服务")}</button>}
+          <button className="btn btn-secondary btn-small" onClick={() => setTab('mapping')}><Icon name="globe" size={15} />{uiText("公网映射")}<Badge tone="amber">{uiText("规划中")}</Badge></button>
+          {current.handoff && current.handoff !== 'independent' && <button className="btn btn-secondary btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('handoff')}>{uiText("转为系统托管")}</button>}
+          <button className="btn btn-danger btn-small" disabled={!canUnregister} title={current.unregister_reason} onClick={() => setConfirmation('remove')}>{uiText("取消登记")}</button></div>
       </section>
     </Panel>}
     {current && cloning && <CloneService source={target} serviceId={id} name={current.name} nodeName={nodeName} onClose={() => setCloning(false)} />}
-    {current && tab === 'update' && canUpdateCode && <Panel title="更新服务"><ServiceDeployment target={target} service={current} onChanged={detail.reload} onOpen={() => setTab('overview')} /></Panel>}
-    {current && tab === 'mapping' && <div className="stack"><div className="button-row"><button className="btn btn-ghost btn-small" onClick={() => setTab('settings')}><Icon name="arrow-left" size={14} />返回高级管理</button><Badge tone="amber">规划中</Badge></div>
+    {current && tab === 'update' && canUpdateCode && <Panel title={uiText("更新服务")}><ServiceDeployment target={target} service={current} onChanged={detail.reload} onOpen={() => setTab('overview')} /></Panel>}
+    {current && tab === 'mapping' && <div className="stack"><div className="button-row"><button className="btn btn-ghost btn-small" onClick={() => setTab('settings')}><Icon name="arrow-left" size={14} />{uiText("返回高级管理")}</button><Badge tone="amber">{uiText("规划中")}</Badge></div>
       <FrpMappings path={path} session={session} onUnauthorized={onUnauthorized} stale={unavailable} /></div>}
-    {confirmation === 'handoff' && <Modal title={`将 ${current?.name} 交给系统托管？`} onClose={() => setConfirmation(undefined)}>
-      <p>{nodeName} 将按原命令创建{current?.handoff === 'scheduled-task' ? ' Windows 计划任务（需用户登录）' : ' systemd 用户服务'}并启动。检查运行状态后取消面板登记。请保留原目录、脚本和依赖。</p>
-      <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>返回</button>
-        <button className="btn btn-primary" disabled={!canUnregister} onClick={() => { setConfirmation(undefined); void mutate('handoff', {}) }}>启动并交接</button></div>
+    {confirmation === 'handoff' && <Modal title={uiText("将 {0} 交给系统托管？", current?.name)} onClose={() => setConfirmation(undefined)}>
+      <p>{nodeName} {uiText("将按原命令创建")}{current?.handoff === 'scheduled-task' ? " " + uiText("Windows 计划任务（需用户登录）") : " " + uiText("systemd 用户服务")}{uiText("并启动。检查运行状态后取消面板登记。请保留原目录、脚本和依赖。")}</p>
+      <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>{uiText("返回")}</button>
+        <button className="btn btn-primary" disabled={!canUnregister} onClick={() => { setConfirmation(undefined); void mutate('handoff', {}) }}>{uiText("启动并交接")}</button></div>
     </Modal>}
-    {confirmation && confirmation !== 'handoff' && <Modal title={confirmation === 'remove' ? `取消登记 ${current?.name}？` : `${actionNames[confirmation as keyof typeof actionNames]} ${current?.name}？`} onClose={() => setConfirmation(undefined)}>
-      <p>{confirmation === 'remove' ? <>将从 {nodeName} 的 Spearmint 中移除此服务的登记记录。</> : <>目标节点：{nodeName}。操作结果将在当前面板显示。</>}</p>
-      <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>取消</button>
+    {confirmation && confirmation !== 'handoff' && <Modal title={confirmation === 'remove' ? uiText("取消登记 {0}？", current?.name) : `${actionNames[confirmation as keyof typeof actionNames]} ${current?.name}？`} onClose={() => setConfirmation(undefined)}>
+      <p>{confirmation === 'remove' ? uiText("将从 {0} 的 Spearmint 中取消登记，服务文件和数据会保留。", nodeName) : uiText("目标节点为 {0}，操作结果将在当前面板显示。", nodeName)}</p>
+      <div className="modal-actions"><button className="btn btn-secondary" onClick={() => setConfirmation(undefined)}>{uiText("取消")}</button>
         <button className="btn btn-danger" disabled={confirmation === 'remove' ? !canUnregister : runtimeBlocked} onClick={() => {
           const action = confirmation
           setConfirmation(undefined)
           if (action === 'remove') void mutate('remove', {})
           else void flow.submit(action)
-        }}>确认{confirmation === 'remove' ? '取消登记' : actionNames[confirmation as keyof typeof actionNames]}</button></div></Modal>}
-    {editing && current && <Modal title="编辑服务信息" onClose={() => setEditing(false)}><form className="stack" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); void mutate('edit', { name: values.get('name'), endpoint: current.endpoint }) }}>
-      <label className="field-label">服务名称<input className="input" name="name" defaultValue={current.name} maxLength={80} required /></label><div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={() => setEditing(false)}>取消</button><button className="btn btn-primary" disabled={busy}>保存</button></div></form></Modal>}
+        }}>{uiText("确认")}{confirmation === 'remove' ? uiText("取消登记") : actionNames[confirmation as keyof typeof actionNames]}</button></div></Modal>}
+    {editing && current && <Modal title={uiText("编辑服务信息")} onClose={() => setEditing(false)}><form className="stack" onSubmit={event => { event.preventDefault(); const values = new FormData(event.currentTarget); void mutate('edit', { name: values.get('name'), endpoint: current.endpoint }) }}>
+      <label className="field-label">{uiText("服务名称")}<input className="input" name="name" defaultValue={current.name} maxLength={80} required /></label><div className="modal-actions"><button type="button" className="btn btn-secondary" onClick={() => setEditing(false)}>{uiText("取消")}</button><button className="btn btn-primary" disabled={busy}>{uiText("保存")}</button></div></form></Modal>}
   </>
 }

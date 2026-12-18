@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { api, type Session } from './api'
 import type { GroveInfo } from './grove-auth'
 import { loginProof, personalName, remember, unlock, type Challenge, type Place, type Unlocked } from './personal'
@@ -11,7 +12,7 @@ export function requestChallenge(username: string) {
 }
 
 export async function enter(account: Unlocked, place: Place, info: GroveInfo) {
-  if (!info.node_id || info.realm?.id !== place.realm || place.origin !== location.origin) throw Error('请选择该 Grove 的面板。')
+  if (!info.node_id || info.realm?.id !== place.realm || place.origin !== location.origin) throw Error(uiText("请选择该 Grove 的面板。"))
   const proof = await loginProof(account, place, await requestChallenge(place.username), info.node_id)
   const session = await send<Session>('/auth/grove/device/login', proof)
   if (place.role !== session.role) {
@@ -31,6 +32,6 @@ export async function personalLogin(info: GroveInfo | undefined, name: string, p
     const old = account.profile.places.find(p => p.realm === info.login_predecessor && p.username === name)
     if (old) place = { ...old, keyRealm: old.keyRealm || old.realm, realm: info.realm.id, label: info.realm.name, role: undefined }
   }
-  if (!place) throw Error('这个个人账号还没有加入本 Grove。请先接受账号邀请。')
+  if (!place) throw Error(uiText("这个个人账号还没有加入本 Grove。请先接受账号邀请。"))
   return enter(account, { ...place, origin: location.origin }, info)
 }

@@ -1,4 +1,5 @@
 import './mock-api'
+import { useDisplay } from '../src/i18n'
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConsoleData, usePreferences } from '../src/console-data'
@@ -18,6 +19,7 @@ import '../src/style.css'
 import './mock.css'
 
 function DemoApp() {
+  useDisplay()
   const { preferences, save } = usePreferences()
   const [signedIn, setSignedIn] = useState(true)
   const [guide, setGuide] = useState(false)
@@ -41,7 +43,7 @@ function DemoApp() {
       case 'overview': return <OverviewPage />
       case 'nodes': return <NodesPage key={id || 'all'} nodeId={id} resources={!!id && nodeResourcesTarget(location.hash) === id} onSave={save} />
       case 'topology': return <TopologyPage target={id} />
-      case 'ssh': return <QuickSSH key={id || 'picker'} targetId={id} />
+      case 'ssh': return <QuickSSH key={id || 'picker'} targetId={id} visible onRetain={() => {}} />
       case 'services': return <Services section={id} segments={segments} session={demoSession} onUnauthorized={onUnauthorized} />
       case 'exposures': return <ExposuresPage />
       case 'operations': return <OperationsPage section={id} />

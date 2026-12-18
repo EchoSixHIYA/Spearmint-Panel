@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { ApiError, api, type Session } from './api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -8,14 +9,14 @@ export function workspace<T>(target: string, session: Session, action: string, b
 }
 export function workspaceError(error: unknown) {
   if (error instanceof ApiError) {
-    if (error.code === 'NOT_FOUND') return '目标节点或服务已不在当前目录，请刷新后核对。'
-    if (error.code === 'UNSUPPORTED_METHOD' || error.status === 404) return '目标节点需要通过 Grove 群组更新升级后使用此功能。'
-    if (['OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT'].includes(error.code || '')) return '到目标节点的 Mesh 路径暂时不可用，请稍后刷新。'
-    if (error.code === 'DENIED') return '请核对 Grove 登录状态和成员目录同步情况。'
-    if (error.code === 'CONFLICT') return '服务或运行状态已变化，请刷新后核对。正在运行的程序需要先停止再取消登记。'
+    if (error.code === 'NOT_FOUND') return uiText("目标节点或服务已不在当前目录，请刷新后核对。")
+    if (error.code === 'UNSUPPORTED_METHOD' || error.status === 404) return uiText("目标节点需要通过 Grove 群组更新升级后使用此功能。")
+    if (['OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT'].includes(error.code || '')) return uiText("到目标节点的 Mesh 路径暂时不可用，请稍后刷新。")
+    if (error.code === 'DENIED') return uiText("请核对 Grove 登录状态和成员目录同步情况。")
+    if (error.code === 'CONFLICT') return uiText("服务或运行状态已变化，请刷新后核对。正在运行的程序需要先停止再取消登记。")
     return error.message
   }
-  return '暂未收到目标节点回执，请检查连接后重试。'
+  return uiText("暂未收到目标节点回执，请检查连接后重试。")
 }
 export function useWorkspace<T>(target: string, session: Session, action: string, body: object,
   onUnauthorized: () => void, interval = 5000) {
@@ -83,7 +84,7 @@ export function useServiceOperation(path: string, session: Session, version: num
         const receipt = await api<any>(`${path}/operations/${saved.request_id}`, { signal: AbortSignal.timeout(25_000) })
         accept(current, receipt)
       } else if (saved && !saved.pending) accept(current, saved)
-      else remember({ ...current, error: '尚未查到执行回执，已保留原请求。查询不会重新执行操作。' })
+      else remember({ ...current, error: uiText("尚未查到执行回执，已保留原请求。查询不会重新执行操作。") })
     } catch (error) { remember({ ...current, error: workspaceError(error) }) }
     finally { busy.current = false }
   }

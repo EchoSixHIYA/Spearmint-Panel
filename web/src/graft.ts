@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { api, ApiError, type Session } from './api'
 
 export type Endpoint = { name: string; realm: string; node: string }
@@ -18,7 +19,7 @@ export function post<T>(session: Session, url: string, body: object, signal?: Ab
 }
 
 export function errorText(error: unknown) {
-  return error instanceof Error ? error.message : '连接已中断。'
+  return error instanceof Error ? error.message : uiText("连接已中断。")
 }
 
 async function retry<T>(run: () => Promise<T>, signal: AbortSignal) {
@@ -47,7 +48,7 @@ export class Graft {
     this.port.postMessage({ close: true })
     this.control.abort()
     this.port.close()
-    this.response?.fail(Error('连接已关闭。'))
+    this.response?.fail(Error(uiText("连接已关闭。")))
     void this.release()
   }
   async release() {
@@ -56,7 +57,7 @@ export class Graft {
     if (job) await post(this.session, '/service-exports/close', { job }).catch(() => {})
   }
   async offer(service_id: string) {
-    if (this.packing || this.offered) throw Error('请先结束上一项迁移。')
+    if (this.packing || this.offered) throw Error(uiText("请先结束上一项迁移。"))
     this.packing = true
     const job = fresh()
     try {
@@ -69,7 +70,7 @@ export class Graft {
           await wait(600)
           progress = await retry(() => post<Snapshot>(this.session, '/service-exports/status', { job }, this.signal), this.signal)
         }
-        if (progress.status !== 'ready') throw Error(progress.error || '源服务打包失败。')
+        if (progress.status !== 'ready') throw Error(progress.error || uiText("源服务打包失败。"))
         offer.size = progress.size
         offer.sha256 = progress.sha256
       }
@@ -85,7 +86,7 @@ export class Graft {
   async transferMessage(data: { read?: number; job?: string; id: string; part?: Part; error?: string; finish?: boolean }) {
     if (this.response && this.response.id === data.id) {
       if (data.part) this.response.done(data.part)
-      else this.response.fail(Error(data.error || '分块未收到。'))
+      else this.response.fail(Error(data.error || uiText("分块未收到。")))
     }
     if (!this.offered || this.offered.job !== data.job) return
     if (data.finish) { await this.release(); return }
@@ -103,7 +104,7 @@ export class Graft {
     try {
       return await new Promise<Part>((done, fail) => {
         this.response = { id, done, fail }
-        timeout = setTimeout(() => fail(Error('等待分块超时。')), 12000)
+        timeout = setTimeout(() => fail(Error(uiText("等待分块超时。"))), 12000)
         this.port.postMessage({ id, read: offset, job })
       })
     } finally { clearTimeout(timeout); this.response = undefined }
@@ -115,9 +116,9 @@ export class Graft {
     let uploading = false
     try {
       const caps = await post<{ platform: string }>(this.session, path + 'capabilities', {}, this.signal)
-      if (!caps.platform || caps.platform !== clone.platform) throw Error('两台机器需要相同的操作系统和处理器架构。')
+      if (!caps.platform || caps.platform !== clone.platform) throw Error(uiText("两台机器需要相同的操作系统和处理器架构。"))
       if ((kind !== 'package' && kind !== 'docker') || !Number.isSafeInteger(size) || size < 0 ||
-          (kind === 'package' ? !size || !/^[a-f0-9]{64}$/.test(sha256 || '') : size !== 0)) throw Error('迁移清单不完整。')
+          (kind === 'package' ? !size || !/^[a-f0-9]{64}$/.test(sha256 || '') : size !== 0)) throw Error(uiText("迁移清单不完整。"))
       const initial = await send('begin', { name, clone, command, kind, options, size, version: null, service_id: null,
         filename: size ? 'clone.zip' : '', sha256 })
       uploading = true
@@ -126,11 +127,11 @@ export class Graft {
         if (received.has(offset / chunk)) continue
         const part = await retry(() => this.read(offer.job, offset), this.signal)
         const bytes = Uint8Array.from(atob(part.data.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))
-        if (bytes.length !== Math.min(chunk, size - offset)) throw Error('分块长度异常。')
+        if (bytes.length !== Math.min(chunk, size - offset)) throw Error(uiText("分块长度异常。"))
         await retry(() => api('/peers/local/service-deployment-upload/' + job + '?offset=' + offset, {
           method: 'PUT', headers: { 'X-CSRF-Token': this.session.csrf_token, 'X-Chunk-SHA256': part.sha256 },
           body: bytes, signal: this.signal }), this.signal)
-        progress('传输代码与配置 · ' + Math.floor((offset + bytes.length) * 100 / size) + '%')
+        progress(uiText("传输代码与配置 ·") + " " + Math.floor((offset + bytes.length) * 100 / size) + '%')
       }
       uploading = false
       let result = await send('launch', {})
@@ -139,8 +140,8 @@ export class Graft {
         result = await retry(() => send('status', {}), this.signal)
       }
       if (result.status !== 'succeeded' || result.readiness_result?.status !== 'ready')
-        throw Error(result.error || '尚未确认目标服务就绪，请核对部署记录。')
-      progress('目标服务已就绪。源服务保持原状。')
+        throw Error(result.error || uiText("尚未确认目标服务就绪，请核对部署记录。"))
+      progress(uiText("目标服务已就绪。源服务保持原状。"))
     } finally {
       this.port.postMessage({ finish: true, job: offer.job })
       if (uploading) await post(this.session, path + 'cancel', { job }).catch(() => {})

@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { memberPanelOrigin } from './grove-directory.ts'
 
 const targets = ['linux-amd64', 'linux-arm64', 'windows-amd64'] as const
@@ -45,11 +46,11 @@ function releaseWebBuild(web: [string, string][]) {
 }
 
 export function parseUpgradePreflight(text: string): UpgradePreflight {
-  if (text.length > 8192) throw new Error('预检输出过长，请只粘贴回执所在的一行。')
+  if (text.length > 8192) throw new Error(uiText("预检输出过长，请只粘贴回执所在的一行。"))
   const lines = text.trim().split(/\r?\n/).filter(line => line.startsWith(preflightPrefix))
-  if (lines.length !== 1) throw new Error('请粘贴一条安装器返回的预检回执。')
+  if (lines.length !== 1) throw new Error(uiText("请粘贴一条安装器返回的预检回执。"))
   const value: unknown = JSON.parse(lines[0].slice(preflightPrefix.length))
-  if (!record(value)) throw new Error('预检回执格式无效。')
+  if (!record(value)) throw new Error(uiText("预检回执格式无效。"))
   const { version, node_id, origin, previous_commit, candidate_commit, schema, panel_running, backup_verified, backup_sha256,
     target, package_checksums_sha256, keep_stopped } = value
   const platform = targets.find(item => item === target)
@@ -64,7 +65,7 @@ export function parseUpgradePreflight(text: string): UpgradePreflight {
       || (package_checksums_sha256 !== undefined && (typeof package_checksums_sha256 !== 'string'
         || package_checksums_sha256.length !== 64 || !sha256Pattern.test(package_checksums_sha256)))
       || (backup_sha256 !== undefined && (!backup_verified || typeof backup_sha256 !== 'string'
-        || backup_sha256.length !== 64 || !sha256Pattern.test(backup_sha256)))) throw new Error('预检回执字段无效。')
+        || backup_sha256.length !== 64 || !sha256Pattern.test(backup_sha256)))) throw new Error(uiText("预检回执字段无效。"))
   return { version, node_id, origin, previous_commit, candidate_commit, schema, panel_running, backup_verified,
     ...(backup_sha256 === undefined ? {} : { backup_sha256 }), ...(platform ? { target: platform } : {}),
     ...(keep_stopped === undefined ? {} : { keep_stopped }),
@@ -72,16 +73,16 @@ export function parseUpgradePreflight(text: string): UpgradePreflight {
 }
 
 export function parseUpgradeRecoveryStatus(text: string): UpgradeRecoveryStatus {
-  if (text.length > 8192) throw new Error('恢复状态输出过长，请只粘贴状态所在的一行。')
+  if (text.length > 8192) throw new Error(uiText("恢复状态输出过长，请只粘贴状态所在的一行。"))
   const lines = text.trim().split(/\r?\n/).filter(line => line.startsWith(recoveryStatusPrefix))
-  if (lines.length !== 1) throw new Error('请粘贴一条安装器返回的恢复状态。')
+  if (lines.length !== 1) throw new Error(uiText("请粘贴一条安装器返回的恢复状态。"))
   const value: unknown = JSON.parse(lines[0].slice(recoveryStatusPrefix.length))
   if (record(value)) {
     const { pending, previous_commit, candidate_commit, panel_was_running, node_id, origin, schema, target,
       package_checksums_sha256 } = value
     if (Object.hasOwn(value, 'busy')) {
       if (value.busy === true && Object.keys(value).length === 1) return { busy: true }
-      throw new Error('恢复状态字段无效。')
+      throw new Error(uiText("恢复状态字段无效。"))
     }
     if (pending === false && Object.keys(value).length === 1) return { pending }
     const platform = targets.find(item => item === target)
@@ -101,7 +102,7 @@ export function parseUpgradeRecoveryStatus(text: string): UpgradeRecoveryStatus 
       }
     }
   }
-  throw new Error('恢复状态字段无效。')
+  throw new Error(uiText("恢复状态字段无效。"))
 }
 
 export function matchesUpgradePreflight(receipt: UpgradePreflight, candidate: ReleaseCandidate,
@@ -117,18 +118,18 @@ export function matchesUpgradePreflight(receipt: UpgradePreflight, candidate: Re
 
 export async function parseDeploymentManifest(text: string): Promise<ReleaseCandidate | PackageManifest> {
   const value: unknown = JSON.parse(text)
-  if (!record(value)) throw new Error('清单格式无效。')
+  if (!record(value)) throw new Error(uiText("清单格式无效。"))
   if (Object.hasOwn(value, 'packages')) return releaseFromManifest(value)
-  if (value.format !== 'native-executable-with-runtime-and-web') throw new Error('原生包清单格式无效。')
+  if (value.format !== 'native-executable-with-runtime-and-web') throw new Error(uiText("原生包清单格式无效。"))
   const { version, commit, schema } = releaseMetadata(value)
   const target = targets.find(item => {
     const [os, architecture] = item.split('-')
     return os === value.os && architecture === value.architecture
   })
-  if (!target) throw new Error('清单中的原生包平台无效。')
+  if (!target) throw new Error(uiText("清单中的原生包平台无效。"))
   const digest = value.package_checksums_sha256
   if (digest !== undefined && (typeof digest !== 'string' || digest.length !== 64 || !sha256Pattern.test(digest))) {
-    throw new Error('原生包清单中的包内文件清单摘要无效。')
+    throw new Error(uiText("原生包清单中的包内文件清单摘要无效。"))
   }
   return { version, commit, schema, target, archive: archiveName(version, target, commit),
     ...(digest === undefined ? {} : { checksumsSha256: digest }),
@@ -138,9 +139,9 @@ export async function parseDeploymentManifest(text: string): Promise<ReleaseCand
 async function releaseFromManifest(value: Record<string, unknown>): Promise<ReleaseCandidate> {
   const { version, commit, schema } = releaseMetadata(value)
   const { packages, package_checksums: checksums } = value
-  if (!Array.isArray(packages) || packages.length !== targets.length) throw new Error('发布清单的平台列表无效。')
+  if (!Array.isArray(packages) || packages.length !== targets.length) throw new Error(uiText("发布清单的平台列表无效。"))
   if (checksums !== undefined && (!record(checksums) || Object.keys(checksums).length !== targets.length)) {
-    throw new Error('发布清单中的包内文件清单摘要无效。')
+    throw new Error(uiText("发布清单中的包内文件清单摘要无效。"))
   }
   const parsed = targets.map(target => {
     const matches = packages.filter(item => record(item) && item.target === target)
@@ -148,12 +149,12 @@ async function releaseFromManifest(value: Record<string, unknown>): Promise<Rele
     const archive = archiveName(version, target, commit)
     if (matches.length !== 1 || item.archive !== archive || item.schema !== schema
         || typeof item.sha256 !== 'string' || item.sha256.length !== 64 || !/^[a-f0-9]{64}$/.test(item.sha256)) {
-      throw new Error('清单中的归档信息无效。')
+      throw new Error(uiText("清单中的归档信息无效。"))
     }
     if (checksums === undefined) return { target, archive, sha256: item.sha256, schema }
     const digest = checksums[target]
     if (typeof digest !== 'string' || digest.length !== 64 || !sha256Pattern.test(digest)) {
-      throw new Error('发布清单中的包内文件清单摘要无效。')
+      throw new Error(uiText("发布清单中的包内文件清单摘要无效。"))
     }
     return { target, archive, sha256: item.sha256, schema, checksumsSha256: digest }
   })
@@ -164,7 +165,7 @@ export function packageCandidate(manifest: PackageManifest, checksum: string): R
   const { target, archive, schema, checksumsSha256, ...metadata } = manifest
   const line = checksum.trim()
   if (line.length !== 66 + archive.length || line.slice(66) !== archive || line.slice(64, 66) !== '  '
-      || !/^[a-f0-9]{64}$/.test(line.slice(0, 64))) throw new Error('SHA-256 文件与原生包清单中的归档名不符，或格式无效。')
+      || !/^[a-f0-9]{64}$/.test(line.slice(0, 64))) throw new Error(uiText("SHA-256 文件与原生包清单中的归档名不符，或格式无效。"))
   return { ...metadata, schema, singlePackage: true, packages: [{ target, archive, schema, sha256: line.slice(0, 64),
     ...(checksumsSha256 === undefined ? {} : { checksumsSha256 }) }] }
 }
@@ -174,7 +175,7 @@ function releaseMetadata(value: Record<string, unknown>) {
   if (typeof version !== 'string' || version.length > 64 || !/^[a-zA-Z0-9][a-zA-Z0-9.+-]*$/.test(version)
       || version.trim() !== version || typeof commit !== 'string' || commit.length !== 40 || !commitPattern.test(commit)
       || typeof schema !== 'number' || !Number.isInteger(schema) || schema < 1 || schema > 2 ** 31 - 1) {
-    throw new Error('清单版本、提交或 schema 无效。')
+    throw new Error(uiText("清单版本、提交或 schema 无效。"))
   }
   return { version, commit, schema }
 }
@@ -185,11 +186,11 @@ function archiveName(version: string, target: Target, commit: string) {
 
 async function releaseWebMetadata(web: unknown, prefix: string) {
   if (web === undefined) return {}
-  if (!record(web) || !Object.hasOwn(web, `${prefix}index.html`)) throw new Error('清单中的前端文件信息无效。')
+  if (!record(web) || !Object.hasOwn(web, `${prefix}index.html`)) throw new Error(uiText("清单中的前端文件信息无效。"))
   const webFiles = Object.keys(web).sort().map((name): [string, string] => {
     const digest = web[name]
     if (!name.startsWith(prefix) || typeof digest !== 'string' || digest.length !== 64 || !/^[a-f0-9]{64}$/.test(digest)) {
-      throw new Error('清单中的前端文件信息无效。')
+      throw new Error(uiText("清单中的前端文件信息无效。"))
     }
     return [name.slice(prefix.length), digest]
   })
@@ -272,8 +273,8 @@ export function releaseRolloutStatus(candidate: ReleaseCandidate, host?: Deploym
 }
 
 export const rolloutLabels = {
-  matched: '已核对一致', 'not-installed': '可预检', migration: '需迁移数据库', restore: '需恢复兼容备份',
-  mismatch: '核对异常', unverified: '待确认', unsupported: '无对应平台包',
+  get matched() { return uiText("已核对一致") }, get 'not-installed'() { return uiText("可预检") }, get migration() { return uiText("需迁移数据库") }, get restore() { return uiText("需恢复兼容备份") },
+  get mismatch() { return uiText("核对异常") }, get unverified() { return uiText("待确认") }, get unsupported() { return uiText("无对应平台包") },
 } satisfies Record<ReturnType<typeof releaseRolloutStatus>, string>
 
 function quoteWindows(value: string) { return "'" + value.replace(/['‘’‚‛]/g, '$&$&') + "'" }
@@ -353,9 +354,9 @@ export function releaseInstallerCommand(candidate: ReleaseCandidate, host: Deplo
 }
 
 export async function verifyReleaseArchive(bundle: ReleasePackage, file: File): Promise<boolean> {
-  if (file.name !== bundle.archive) throw new Error('文件名与清单中的归档不符。')
-  if (!file.size) throw new Error('所选归档是空文件。')
-  if (file.size > MAX_BROWSER_ARCHIVE_SIZE) throw new Error('归档超过浏览器核对上限，请用命令行计算 SHA-256。')
-  if (!globalThis.crypto?.subtle) throw new Error('当前浏览器无法计算 SHA-256，请用命令行核对。')
+  if (file.name !== bundle.archive) throw new Error(uiText("文件名与清单中的归档不符。"))
+  if (!file.size) throw new Error(uiText("所选归档是空文件。"))
+  if (file.size > MAX_BROWSER_ARCHIVE_SIZE) throw new Error(uiText("归档超过浏览器核对上限，请用命令行计算 SHA-256。"))
+  if (!globalThis.crypto?.subtle) throw new Error(uiText("当前浏览器无法计算 SHA-256，请用命令行核对。"))
   return await sha256(await file.arrayBuffer()) === bundle.sha256
 }

@@ -1,17 +1,18 @@
+import { uiText } from './i18n'
 export const serviceFilters = {
-  all: '全部',
-  running: '运行中',
-  attention: '需要关注',
-  unhealthy: '健康检查异常',
-  stopped: '已停止',
+  get all() { return uiText("全部") },
+  get running() { return uiText("运行中") },
+  get attention() { return uiText("需要关注") },
+  get unhealthy() { return uiText("健康检查异常") },
+  get stopped() { return uiText("已停止") },
 }
 
 export type ServiceFilter = keyof typeof serviceFilters
 
 export const serviceHealthLabels = {
-  starting: '健康检查等待就绪',
-  healthy: '健康检查通过',
-  unhealthy: '健康检查异常',
+  get starting() { return uiText("健康检查等待就绪") },
+  get healthy() { return uiText("健康检查通过") },
+  get unhealthy() { return uiText("健康检查异常") },
 }
 
 export type ServiceHealth = keyof typeof serviceHealthLabels

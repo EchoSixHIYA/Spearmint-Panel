@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 export function supportsPasskey() {
   return window.isSecureContext && typeof PublicKeyCredential !== 'undefined' && !!navigator.credentials
 }
@@ -13,7 +14,7 @@ function toBase64Url(buffer: ArrayBuffer) {
 }
 
 function serialize(credential: Credential | null) {
-  if (!(credential instanceof PublicKeyCredential)) throw new Error('验证器没有返回凭据。')
+  if (!(credential instanceof PublicKeyCredential)) throw new Error(uiText("验证器没有返回凭据。"))
   if (typeof credential.toJSON === 'function') return credential.toJSON()
   const response = credential.response
   const clientDataJSON = toBase64Url(response.clientDataJSON)
@@ -29,11 +30,11 @@ function serialize(credential: Credential | null) {
       userHandle: response.userHandle === null ? null : toBase64Url(response.userHandle),
     } }
   }
-  throw new Error('验证器返回了未知凭据。')
+  throw new Error(uiText("验证器返回了未知凭据。"))
 }
 
 export async function createPasskey(options: PublicKeyCredentialCreationOptionsJSON) {
-  if (!supportsPasskey()) throw new Error('当前浏览器或地址不支持 Passkey。')
+  if (!supportsPasskey()) throw new Error(uiText("当前浏览器或地址不支持 Passkey。"))
   const publicKey = typeof PublicKeyCredential.parseCreationOptionsFromJSON === 'function'
     ? PublicKeyCredential.parseCreationOptionsFromJSON(options)
     : {
@@ -50,7 +51,7 @@ export async function createPasskey(options: PublicKeyCredentialCreationOptionsJ
 }
 
 export async function getPasskey(options: PublicKeyCredentialRequestOptionsJSON) {
-  if (!supportsPasskey()) throw new Error('当前浏览器或地址不支持 Passkey。')
+  if (!supportsPasskey()) throw new Error(uiText("当前浏览器或地址不支持 Passkey。"))
   const publicKey = typeof PublicKeyCredential.parseRequestOptionsFromJSON === 'function'
     ? PublicKeyCredential.parseRequestOptionsFromJSON(options)
     : {

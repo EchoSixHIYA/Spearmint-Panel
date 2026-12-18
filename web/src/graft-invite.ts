@@ -1,10 +1,10 @@
+import { uiText } from './i18n'
 import { panelOrigin } from './personal'
 import type { Session } from './api'
 import { post, type Endpoint } from './graft'
 
 export const codeLimit = 32768
 const lifetime = 5 * 60_000
-const expired = '邀请已过期，请重新生成。'
 const encoder = new TextEncoder()
 const prefix = 'spmt-graft1'
 const reply = 'spmt-return1'
@@ -59,7 +59,7 @@ async function seal(kind: string, ticket: Ticket, me: Identity, sdp: string) {
   const combined = new Uint8Array(iv.length + bytes.byteLength)
   combined.set(iv)
   combined.set(new Uint8Array(bytes), iv.length)
-  if (combined.length > 23000) throw Error('连接信息过长，请减少同时启用的网络接口后重试。')
+  if (combined.length > 23000) throw Error(uiText("连接信息过长，请减少同时启用的网络接口后重试。"))
   return encode(combined)
 }
 
@@ -73,13 +73,13 @@ async function unseal(kind: string, { id, key }: Pick<Ticket, 'id' | 'key'>, val
     if (!Number.isSafeInteger(data.expires) || data.expires > Date.now() + lifetime + 30000 ||
         typeof data.sdp !== 'string' || data.sdp.match(/^m=/gm)?.length !== 1 ||
         !/^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?$/m.test(data.sdp)) throw Error()
-  } catch { throw Error(kind === prefix ? '邀请码无效或不完整。' : '回传码与本次邀请不匹配。') }
-  if (Date.now() >= data.expires) throw Error(expired)
+  } catch { throw Error(kind === prefix ? uiText("邀请码无效或不完整。") : uiText("回传码与本次邀请不匹配。")) }
+  if (Date.now() >= data.expires) throw Error(uiText("邀请已过期，请重新生成。"))
   const partner = await post<Partner>(me.session, proofPath, {
     action: 'verify', attestation: data.attestation, ...await binding(kind, id, data.sdp, data.expires, me.merging)
   })
   panelOrigin(partner.origin)
-  if (me.realm === partner.realm || me.node === partner.node) throw Error('请连接另一个独立的 Grove。')
+  if (me.realm === partner.realm || me.node === partner.node) throw Error(uiText("请连接另一个独立的 Grove。"))
   return { ...partner, sdp: data.sdp, expires: data.expires }
 }
 
@@ -99,7 +99,7 @@ export async function openInvite(text: string, me: Identity) {
     const [, id, secret, value] = parts(text, prefix)
     pending = await ticket(id, secret)
     payload = value
-  } catch { throw Error('请粘贴完整的跨 Grove 连接邀请码。') }
+  } catch { throw Error(uiText("请粘贴完整的跨 Grove 连接邀请码。")) }
   const peer = await unseal(prefix, pending, payload, me)
   return { peer, pending: { ...pending, expires: peer.expires } }
 }
@@ -114,9 +114,9 @@ export async function openAnswer(pending: Ticket, text: string, me: Identity) {
     const [, id, value] = parts(text, reply)
     if (id !== pending.id) throw Error()
     payload = value
-  } catch { throw Error('请粘贴与本次邀请对应的回传码。') }
+  } catch { throw Error(uiText("请粘贴与本次邀请对应的回传码。")) }
   const peer = await unseal(reply, pending, payload, me)
-  if (peer.expires !== pending.expires) throw Error('回传码与本次邀请不匹配。')
+  if (peer.expires !== pending.expires) throw Error(uiText("回传码与本次邀请不匹配。"))
   return peer
 }
 
@@ -139,12 +139,12 @@ export function deliverReturn() {
     channel.onmessage = e => {
       if (e.data !== 'received') return
       channel.close()
-      document.body.textContent = '已回传，可关闭本页。'
+      document.body.textContent = uiText("已回传，可关闭本页。")
       window.close()
     }
     channel.postMessage(code)
-    document.body.textContent = '正在回传。如未连接，请回到原页面复制回传码。'
+    document.body.textContent = uiText("正在回传。如未连接，请回到原页面复制回传码。")
     setTimeout(() => channel.close(), 10000)
-  } catch { document.body.textContent = '回传码无效，请重新连接。' }
+  } catch { document.body.textContent = uiText("回传码无效，请重新连接。") }
   return true
 }

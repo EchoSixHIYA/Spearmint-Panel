@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api, READ_TIMEOUT_MS, type Session, timestamp, usePoll } from './api'
 import { useConsole, refreshConsole } from './console-data'
@@ -14,12 +15,12 @@ import { matchesServiceStatus, serviceHealthState, type ServiceFilter } from './
 export type Action = 'start' | 'stop' | 'restart'
 export type Operation = { id: string; action: Action; status: string; message: string | null; updated_at: number; reason?: string }
 export function localOperationMessage(operation: Operation) {
-  if (operation.reason === 'RESTART_BEFORE_DISPATCH') return '面板重启前，这笔操作还在排队，未执行。'
-  if (operation.reason === 'PANEL_RESTARTED') return '面板派发这笔操作后重启，结果待确认。请查看服务当前状态。'
+  if (operation.reason === 'RESTART_BEFORE_DISPATCH') return uiText("面板重启前，这笔操作还在排队，未执行。")
+  if (operation.reason === 'PANEL_RESTARTED') return uiText("面板派发这笔操作后重启，结果待确认。请查看服务当前状态。")
   return operation.message
 }
 export function LocalOperationBadge({ operation }: { operation: Operation }) {
-  return operation.reason === 'RESTART_BEFORE_DISPATCH' ? <Badge tone="neutral">未执行</Badge>
+  return operation.reason === 'RESTART_BEFORE_DISPATCH' ? <Badge tone="neutral">{uiText("未执行")}</Badge>
     : <StateBadge state={operation.status} />
 }
 export type Observation = { status: string; message: string | null; health: string | null; pid: number; checked_at: number | null; last_seen_at: number | null; last_status: string | null; stale: boolean }
@@ -36,23 +37,23 @@ type SystemServiceManagement = { ready: true } | { ready: false; reason: string;
 type SystemdDelegation = { ready: true; listed_actions: Record<Action, boolean>; listed_logs: boolean }
   | Extract<SystemServiceManagement, { ready: false }>
 const managementReasons: Record<string, string> = {
-  invalid_allowlist: '本机服务允许列表无法读取，请在节点终端核对配置。',
-  not_allowed: '此服务已不在本机允许列表中。',
-  access_denied: 'Spearmint 运行账号没有查询该服务状态的权限。',
-  control_denied: 'Spearmint 运行账号缺少此服务的启动或停止权限。',
-  missing: 'Windows 服务管理器中找不到该服务。',
-  unit_unavailable: '暂时无法读取这个 systemd 系统服务，请在所属节点核对单元状态。',
-  sudo_blocked: '面板进程启用了 NoNewPrivileges，无法使用委派的 sudo 命令执行启停或读取服务日志。',
+  get invalid_allowlist() { return uiText("本机服务允许列表无法读取，请在节点终端核对配置。") },
+  get not_allowed() { return uiText("此服务已不在本机允许列表中。") },
+  get access_denied() { return uiText("Spearmint 运行账号没有查询该服务状态的权限。") },
+  get control_denied() { return uiText("Spearmint 运行账号缺少此服务的启动或停止权限。") },
+  get missing() { return uiText("Windows 服务管理器中找不到该服务。") },
+  get unit_unavailable() { return uiText("暂时无法读取这个 systemd 系统服务，请在所属节点核对单元状态。") },
+  get sudo_blocked() { return uiText("面板进程启用了 NoNewPrivileges，无法使用委派的 sudo 命令执行启停或读取服务日志。") },
 }
 
 function managementNotice(management: { data?: SystemServiceManagement; error: string }, runtime: Service['runtime']) {
-  if (management.error) return '暂时无法核对系统服务的管理条件。'
+  if (management.error) return uiText("暂时无法核对系统服务的管理条件。")
   if (management.data?.ready === false) {
-    if (runtime === 'systemd-system' && management.data.reason === 'not_allowed') return '此单元已不在本机配置的 systemd 服务列表中。'
-    return managementReasons[management.data.reason] || '暂时无法核对该系统服务的管理条件。'
+    if (runtime === 'systemd-system' && management.data.reason === 'not_allowed') return uiText("此单元已不在本机配置的 systemd 服务列表中。")
+    return managementReasons[management.data.reason] || uiText("暂时无法核对该系统服务的管理条件。")
   }
 }
-const accessPermissions = { directory: '服务目录', status: '状态', logs: '日志' }
+const accessPermissions = { get directory() { return uiText("服务目录") }, get status() { return uiText("状态") }, get logs() { return uiText("日志") } }
 type AccessPermission = keyof typeof accessPermissions
 type PeerAccess = Record<AccessPermission, boolean> & {
   node_id: string; host: string; active: boolean; actions: Action[]; configured_account_actions?: Action[]
@@ -64,7 +65,7 @@ type AccessSubmission = {
   permissions: Record<AccessPermission, boolean>
   grant: { mode: 'keep' } | { mode: 'revoke' } | { mode: 'replace'; actions: Action[]; hours: number; sampledAt?: number }
 }
-export const actions: Record<Action, string> = { start: '启动', stop: '停止', restart: '重启' }
+export const actions: Record<Action, string> = { get start() { return uiText("启动") }, get stop() { return uiText("停止") }, get restart() { return uiText("重启") } }
 export { stateNames as statuses } from './ui'
 
 type LocalActionRequest = { key: string; action: Action; version?: number }
@@ -74,8 +75,8 @@ function decodeLocalAction({ key, action, version }: Record<string, unknown> & {
   if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)) return
   return { key, action: action as Action, version }
 }
-export const drivers = { process: '托管进程', docker: 'Docker 容器' }
-const systemServices = { 'systemd-system': 'systemd 系统服务', 'windows-service': 'Windows 系统服务' }
+export const drivers = { get process() { return uiText("托管进程") }, get docker() { return uiText("Docker 容器") } }
+const systemServices = { get 'systemd-system'() { return uiText("systemd 系统服务") }, get 'windows-service'() { return uiText("Windows 系统服务") } }
 export function serviceDriver({ driver, runtime }: Service) { return runtime ? systemServices[runtime] : drivers[driver] }
 export function serviceSearchText(service: Service) {
   return [service.name, serviceDriver(service), service.registered_target, service.endpoint, service.id].join(' ')
@@ -88,15 +89,15 @@ type ServiceRegistrationRequest = { key: string; kind: RegistrationKind; target:
 type ContainerChoices = { containers: { id: string; name: string; state: string }[]; truncated: boolean }
 type SystemServiceCandidate = { readable: true; status: Observation['status'] } | { readable: false; reason: string }
 const systemCandidateReasons: Record<string, string> = {
-  unit_unavailable: '找不到已加载的系统服务，或面板账号暂时无法读取它。',
-  missing: 'Windows 服务控制管理器未找到该服务。',
-  access_denied: '面板运行账号没有查询此 Windows 服务状态的权限。',
-  scm_error: 'Windows 服务控制管理器暂时无法完成查询。',
-  query_failed: '无法读取该 Windows 服务的状态。',
+  get unit_unavailable() { return uiText("找不到已加载的系统服务，或面板账号暂时无法读取它。") },
+  get missing() { return uiText("Windows 服务控制管理器未找到该服务。") },
+  get access_denied() { return uiText("面板运行账号没有查询此 Windows 服务状态的权限。") },
+  get scm_error() { return uiText("Windows 服务控制管理器暂时无法完成查询。") },
+  get query_failed() { return uiText("无法读取该 Windows 服务的状态。") },
 }
 const containerId = /^[a-f0-9]{64}$/
 const containerStates: Record<string, string> = {
-  running: '运行中', exited: '已退出', created: '已创建', paused: '已暂停', restarting: '重启中', removing: '移除中', dead: '异常退出',
+  get running() { return uiText("运行中") }, get exited() { return uiText("已退出") }, get created() { return uiText("已创建") }, get paused() { return uiText("已暂停") }, get restarting() { return uiText("重启中") }, get removing() { return uiText("移除中") }, get dead() { return uiText("异常退出") },
 }
 
 function decodeServiceRegistration({ key, kind, target, name }: Record<string, unknown> & { key: string }): ServiceRegistrationRequest | undefined {
@@ -161,7 +162,7 @@ function ExistingServiceRegistration({ kind, session, onUnauthorized, onClose, o
         let target = reference
         if (docker && !containerId.test(target)) {
           const resolved = await api<{ id: string }>(`${registration.path}/resolve?container=${encodeURIComponent(target)}`, { signal })
-          if (typeof resolved.id !== 'string' || !containerId.test(resolved.id)) throw new Error('Docker 返回了无效的容器 ID。')
+          if (typeof resolved.id !== 'string' || !containerId.test(resolved.id)) throw new Error(uiText("Docker 返回了无效的容器 ID。"))
           target = resolved.id
         }
         if (signal.aborted) return
@@ -174,7 +175,7 @@ function ExistingServiceRegistration({ kind, session, onUnauthorized, onClose, o
         body: JSON.stringify({ [registration.field]: submitted.target, name: submitted.name }),
       })
       if (controller.signal.aborted) return
-      if (typeof result?.id !== 'string' || !/^[a-f0-9]{32}$/.test(result.id)) throw new Error('登记响应缺少有效的服务 ID。')
+      if (typeof result?.id !== 'string' || !/^[a-f0-9]{32}$/.test(result.id)) throw new Error(uiText("登记响应缺少有效的服务 ID。"))
       clear(submitted.key)
       location.hash = serviceAccessRoute(result.id, sourceNodeId)
       onClose()
@@ -186,13 +187,13 @@ function ExistingServiceRegistration({ kind, session, onUnauthorized, onClose, o
         && cause.serviceId && /^[a-f0-9]{32}$/.test(cause.serviceId)) {
         setExistingId(cause.serviceId)
       } else if (cause instanceof ApiError && cause.status === 409) {
-        setFailure(!docker ? '登记未完成。请核对系统服务是否可读取、是否已登记，以及显示名称是否重复。'
-          : '登记未完成。请核对该容器是否已经登记，以及显示名称是否重复。')
+        setFailure(!docker ? uiText("登记未完成。请核对系统服务是否可读取、是否已登记，以及显示名称是否重复。")
+          : uiText("登记未完成。请核对该容器是否已经登记，以及显示名称是否重复。"))
       } else if (docker && cause instanceof ApiError && cause.status === 404) {
-        setFailure('在本机配置的 Docker 中找不到该容器。')
+        setFailure(uiText("在本机配置的 Docker 中找不到该容器。"))
       } else if (deadline.aborted && !submitted) {
-        setFailure('查询容器 ID 超时，请重试。')
-      } else if (!submitted || !uncertainSubmission(cause)) setFailure(cause instanceof Error ? cause.message : '登记失败')
+        setFailure(uiText("查询容器 ID 超时，请重试。"))
+      } else if (!submitted || !uncertainSubmission(cause)) setFailure(cause instanceof Error ? cause.message : uiText("登记失败"))
     } finally {
       inFlight.current = null
       if (!controller.signal.aborted) setPending(false)
@@ -200,82 +201,82 @@ function ExistingServiceRegistration({ kind, session, onUnauthorized, onClose, o
     }
   }
 
-  const back = <button type="button" className="btn btn-secondary" disabled={pending} onClick={onBack}>返回选择服务类型</button>
+  const back = <button type="button" className="btn btn-secondary" disabled={pending} onClick={onBack}>{uiText("返回选择服务类型")}</button>
   const message = failure && <p className="error" role="alert">{failure}</p>
   if (registeredHref) return <div className="stack">
-    <Notice>该服务已登记，可以继续设置管理模式与访问权限。</Notice>
+    <Notice>{uiText("该服务已登记，可以继续设置管理模式与访问权限。")}</Notice>
     <div className="modal-actions">{!request && back}<a className="btn btn-primary" href={registeredHref}
       onClick={(event) => {
         event.preventDefault()
         if (request) clear(request.key)
         location.hash = registeredHref
         onClose()
-      }}>打开已登记服务</a></div>
+      }}>{uiText("打开已登记服务")}</a></div>
   </div>
   if (request) return <div className="stack">
-    <dl className="facts"><div><dt>登记目标</dt><dd className="break-anywhere">{request.target}</dd></div>
-      <div><dt>显示名称</dt><dd>{request.name}</dd></div></dl>
-    <p role="status">{pending ? '正在登记…' : services.error ? '暂时无法读取本机服务，连接恢复后会重新核对。'
-      : !services.data ? '正在核对本机服务列表…' : '本机服务列表暂未返回这个目标，可重试同一笔登记。'}</p>
+    <dl className="facts"><div><dt>{uiText("登记目标")}</dt><dd className="break-anywhere">{request.target}</dd></div>
+      <div><dt>{uiText("显示名称")}</dt><dd>{request.name}</dd></div></dl>
+    <p role="status">{pending ? uiText("正在登记…") : services.error ? uiText("暂时无法读取本机服务，连接恢复后会重新核对。")
+      : !services.data ? uiText("正在核对本机服务列表…") : uiText("本机服务列表暂未返回这个目标，可重试同一笔登记。")}</p>
     {!pending && message}
     <div className="modal-actions">
-      <button type="button" className="btn btn-secondary" disabled={pending} onClick={() => { clear(request.key); onBack() }}>结束跟踪</button>
+      <button type="button" className="btn btn-secondary" disabled={pending} onClick={() => { clear(request.key); onBack() }}>{uiText("结束跟踪")}</button>
       <button type="button" className="btn btn-primary" disabled={pending || !services.data || !!services.error}
-        onClick={() => void registerService(request)}>重试同一目标</button>
+        onClick={() => void registerService(request)}>{uiText("重试同一目标")}</button>
     </div>
   </div>
   if (!docker && (error || !data || !names.length)) return <>
-    {error ? <Notice tone="amber">暂时无法读取本机配置的系统服务。{error}</Notice>
-      : !data ? <Loading label="正在读取已配置的系统服务…" />
-      : <Notice>没有可登记的系统服务。{systemd
-        ? '请在所属节点核对 SPEARMINT_SYSTEMD_UNITS 和已登记服务。'
-        : '请在所属节点用 spearmint service windows-allowlist 核对允许列表和已登记服务。'}</Notice>}
+    {error ? <Notice tone="amber">{uiText("暂时无法读取本机配置的系统服务。")}{error}</Notice>
+      : !data ? <Loading label={uiText("正在读取已配置的系统服务…")} />
+      : <Notice>{uiText("没有可登记的系统服务。")}{systemd
+        ? uiText("请在所属节点核对 SPEARMINT_SYSTEMD_UNITS 和已登记服务。")
+        : uiText("请在所属节点用 spearmint service windows-allowlist 核对允许列表和已登记服务。")}</Notice>}
     {message}
-    <div className="modal-actions">{back}{failure && <a className="btn btn-primary" href="#/services/local" onClick={onClose}>查看本机服务</a>}</div>
+    <div className="modal-actions">{back}{failure && <a className="btn btn-primary" href="#/services/local" onClick={onClose}>{uiText("查看本机服务")}</a>}</div>
   </>
   return <form className="stack" onSubmit={(event) => { event.preventDefault(); void registerService() }}>
-    <p className="muted">{docker ? '从本机配置的 Docker 登记已有容器，即可查看状态和日志。' : '登记后以观察模式查看服务状态。'}</p>
+    <p className="muted">{docker ? uiText("从本机配置的 Docker 登记已有容器，即可查看状态和日志。") : uiText("登记后以观察模式查看服务状态。")}</p>
     <div className="form-grid">
-      {!docker ? <label>系统服务<select required value={reference} disabled={pending} onChange={(event) => setSelection(event.target.value)}>
-        <option value="">选择服务</option>
+      {!docker ? <label>{uiText("系统服务")}<select required value={reference} disabled={pending} onChange={(event) => setSelection(event.target.value)}>
+        <option value="">{uiText("选择服务")}</option>
         {names.map((value) => <option key={value} value={value}>{value}</option>)}
       </select></label> : <>
-        {(container || (!containers.error && !!containers.data?.containers.length)) && <label>选择容器
+        {(container || (!containers.error && !!containers.data?.containers.length)) && <label>{uiText("选择容器")}
           <select value={container?.id ?? ''} disabled={pending} onChange={(event) => {
             setContainer(containers.data?.containers.find((item) => item.id === event.target.value))
           }}>
-            <option value="">手动输入名称或 ID</option>
+            <option value="">{uiText("手动输入名称或 ID")}</option>
             {container && (containers.error || !containers.data?.containers.some((item) => item.id === container.id)) &&
-              <option value={container.id}>{container.name} · 上次选择</option>}
+              <option value={container.id}>{container.name} {uiText("· 上次选择")}</option>}
             {!containers.error && containers.data?.containers.map((item) => <option key={item.id} value={item.id}>
               {item.name} · {containerStates[item.state] || item.state}
             </option>)}
           </select>
         </label>}
-        {!container && <label>容器名称或 ID<input required value={selection} maxLength={128}
+        {!container && <label>{uiText("容器名称或 ID")}<input required value={selection} maxLength={128}
           pattern={'[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}'} disabled={pending} onChange={(event) => setSelection(event.target.value)} /></label>}
       </>}
-      <label>显示名称<input value={name} maxLength={80} placeholder={defaultName || '默认使用登记对象的名称'}
+      <label>{uiText("显示名称")}<input value={name} maxLength={80} placeholder={defaultName || uiText("默认使用登记对象的名称")}
         disabled={pending} onChange={(event) => setName(event.target.value)} /></label>
     </div>
-    {nameInUse && <p className="muted" role="status">该名称已用于原登记，请为新容器输入其他显示名称。</p>}
+    {nameInUse && <p className="muted" role="status">{uiText("该名称已用于原登记，请为新容器输入其他显示名称。")}</p>}
     {candidatePath && <div className="stack" aria-live="polite">
-      {candidateUnsupported ? <p className="muted">当前版本会在登记时检查服务状态。</p>
-        : candidate.error ? <Notice tone="amber">暂时无法核对所选服务。{candidate.error}</Notice>
-        : !candidate.data ? <Loading label="正在查询所选服务…" />
-        : candidate.data.readable ? <p className="muted">服务状态 <StateBadge state={candidate.data.status} /></p>
-        : <Notice tone="amber">{systemCandidateReasons[candidate.data.reason] ?? '所选服务暂时无法读取。'}</Notice>}
+      {candidateUnsupported ? <p className="muted">{uiText("当前版本会在登记时检查服务状态。")}</p>
+        : candidate.error ? <Notice tone="amber">{uiText("暂时无法核对所选服务。")}{candidate.error}</Notice>
+        : !candidate.data ? <Loading label={uiText("正在查询所选服务…")} />
+        : candidate.data.readable ? <p className="muted">{uiText("服务状态")} <StateBadge state={candidate.data.status} /></p>
+        : <Notice tone="amber">{systemCandidateReasons[candidate.data.reason] ?? uiText("所选服务暂时无法读取。")}</Notice>}
       {!candidateUnsupported && (candidate.error || candidate.data?.readable === false) &&
-        <div><button type="button" className="btn btn-secondary" onClick={refreshConsole}>重新检查服务</button></div>}
+        <div><button type="button" className="btn btn-secondary" onClick={refreshConsole}>{uiText("重新检查服务")}</button></div>}
     </div>}
-    {docker && (containers.error ? <p className="muted">暂时无法列出容器，仍可手动输入名称或 ID。</p>
-      : !containers.data ? <p className="muted">正在读取本机容器…</p>
-      : containers.data.truncated ? <p className="muted">只显示部分容器，可手动输入其他容器的名称或 ID。</p>
-      : !containers.data.containers.length ? <p className="muted">暂无可登记的容器。</p> : null)}
+    {docker && (containers.error ? <p className="muted">{uiText("暂时无法列出容器，仍可手动输入名称或 ID。")}</p>
+      : !containers.data ? <p className="muted">{uiText("正在读取本机容器…")}</p>
+      : containers.data.truncated ? <p className="muted">{uiText("只显示部分容器，可手动输入其他容器的名称或 ID。")}</p>
+      : !containers.data.containers.length ? <p className="muted">{uiText("暂无可登记的容器。")}</p> : null)}
     {message}
-    <div className="modal-actions">{back}{failure && <a className="btn btn-secondary" href="#/services/local" onClick={onClose}>查看本机服务</a>}
+    <div className="modal-actions">{back}{failure && <a className="btn btn-secondary" href="#/services/local" onClick={onClose}>{uiText("查看本机服务")}</a>}
       <button type="submit" className="btn btn-primary" disabled={!ready || !reference || !candidateReady || nameInUse || pending}>
-      {pending ? '正在登记…' : '登记为观察模式'}
+      {pending ? uiText("正在登记…") : uiText("登记为观察模式")}
     </button></div>
   </form>
 }
@@ -290,23 +291,23 @@ function RegistrationHelp({ session, onUnauthorized, onClose, sourceNodeId, repl
   const submission = usePendingSubmission('spearmint-service-registration', `${owner ?? ''}:${serviceRegistrationRoute(sourceNodeId)}`,
     session.csrf_token, decodeServiceRegistration)
   const kind = submission.pending?.kind ?? selectedKind
-  const system = os === 'Windows' ? { id: 'windows', title: 'Windows 系统服务' } as const
-    : os === 'Linux' ? { id: 'systemd', title: 'systemd 系统服务' } as const : undefined
-  const title = kind === 'docker' ? 'Docker 容器' : kind === 'process' ? '前台程序' : systemServices[kind === 'windows' ? 'windows-service' : 'systemd-system']
-  return <Modal title={kind ? `登记${title}` : '登记一个服务'} onClose={onClose}>
+  const system = os === 'Windows' ? { id: 'windows', title: uiText("Windows 系统服务") } as const
+    : os === 'Linux' ? { id: 'systemd', title: uiText("systemd 系统服务") } as const : undefined
+  const title = kind === 'docker' ? uiText("Docker 容器") : kind === 'process' ? uiText("前台程序") : systemServices[kind === 'windows' ? 'windows-service' : 'systemd-system']
+  return <Modal title={kind ? uiText("登记{0}", title) : uiText("登记一个服务")} onClose={onClose}>
     {replacementFor && kind === 'docker' && !submission.pending && <Notice>
-      「{replacementFor}」的原登记还占用这个显示名称。登记新容器时请选择不同的显示名称，然后为新服务配置访问权限。
+      「{replacementFor}{uiText("」的原登记还占用这个显示名称。登记新容器时请选择不同的显示名称，然后为新服务配置访问权限。")}
     </Notice>}
-    {local.error ? <Notice tone="amber">暂时无法确认当前节点。{local.error}</Notice>
-      : !owner || !submission.ready ? <Loading label="正在读取登记进度…" /> : !kind ? <div className="stack">
+    {local.error ? <Notice tone="amber">{uiText("暂时无法确认当前节点。")}{local.error}</Notice>
+      : !owner || !submission.ready ? <Loading label={uiText("正在读取登记进度…")} /> : !kind ? <div className="stack">
       {system && <button type="button" className="btn btn-secondary" onClick={() => setKind(system.id)}><Icon name="server" />{system.title}</button>}
-      <button type="button" className="btn btn-secondary" onClick={() => setKind('docker')}><Icon name="package" />Docker 容器</button>
-      <button type="button" className="btn btn-secondary" onClick={() => setKind('process')}><Icon name="terminal" />前台程序</button>
+      <button type="button" className="btn btn-secondary" onClick={() => setKind('docker')}><Icon name="package" />{uiText("Docker 容器")}</button>
+      <button type="button" className="btn btn-secondary" onClick={() => setKind('process')}><Icon name="terminal" />{uiText("前台程序")}</button>
       {sourceNodeId && <details>
-        <summary>打开已登记服务</summary>
-        {services.error ? <Notice tone="amber">暂时无法读取已登记服务。{services.error}</Notice>
-          : !services.data ? <Loading label="正在读取已登记服务…" />
-          : !services.data.length ? <p>此节点还没有已登记服务。</p>
+        <summary>{uiText("打开已登记服务")}</summary>
+        {services.error ? <Notice tone="amber">{uiText("暂时无法读取已登记服务。")}{services.error}</Notice>
+          : !services.data ? <Loading label={uiText("正在读取已登记服务…")} />
+          : !services.data.length ? <p>{uiText("此节点还没有已登记服务。")}</p>
           : <ul className="service-list">{services.data.map((service) => <li key={service.id}>
             <a className="text-link" href={serviceAccessRoute(service.id, sourceNodeId)}>
               {service.name}<Icon name="arrow-right" size={14} />
@@ -340,19 +341,19 @@ function ProcessRegistration({ os, sourceNodeId, onClose, onBack }: {
     setLookup({ id, requestedAt: performance.now() })
     refreshConsole()
   }}>
-    <p>在所属节点的终端，以 Spearmint 运行账号执行。沿用面板的状态目录，填写程序的绝对路径、工作目录和启动参数。</p>
+    <p>{uiText("在所属节点的终端，以 Spearmint 运行账号执行。沿用面板的状态目录，填写程序的绝对路径、工作目录和启动参数。")}</p>
     <pre className="command-block">{os === 'Windows' ? '.\\spearmint.exe service register-process --name "我的服务" --cwd "C:\\Apps\\MyApp" -- "C:\\Apps\\MyApp\\app.exe"' : './spearmint service register-process --name "我的服务" --cwd /srv/my-app -- /srv/my-app/start'}</pre>
-    <label className="field-label">终端返回的服务 ID
+    <label className="field-label">{uiText("终端返回的服务 ID")}
       <input className="input" value={input} onChange={event => { setInput(event.target.value); setLookup(undefined) }}
         autoComplete="off" spellCheck={false} />
     </label>
-    {lookup && <p role="status">{services.error ? '暂时无法读取本机服务。连接恢复后会重新核对。'
-      : !fresh ? '正在核对本机服务…' : service ? `已找到「${service.name}」。` : '本机尚未找到对应的前台程序。请核对服务 ID 和登记使用的状态目录。'}</p>}
+    {lookup && <p role="status">{services.error ? uiText("暂时无法读取本机服务。连接恢复后会重新核对。")
+      : !fresh ? uiText("正在核对本机服务…") : service ? uiText("已找到「{0}」。", service.name) : uiText("本机尚未找到对应的前台程序。请核对服务 ID 和登记使用的状态目录。")}</p>}
     <div className="modal-actions">
-      <button type="button" className="btn btn-secondary" onClick={onBack}>返回选择服务类型</button>
+      <button type="button" className="btn btn-secondary" onClick={onBack}>{uiText("返回选择服务类型")}</button>
       {href ? <a className="btn btn-primary" href={href}
-        onClick={event => { event.preventDefault(); location.hash = href; onClose() }}>打开已登记服务</a>
-        : <button type="submit" className="btn btn-primary" disabled={!validId}>查找服务</button>}
+        onClick={event => { event.preventDefault(); location.hash = href; onClose() }}>{uiText("打开已登记服务")}</a>
+        : <button type="submit" className="btn btn-primary" disabled={!validId}>{uiText("查找服务")}</button>}
     </div>
   </form>
 }
@@ -386,34 +387,34 @@ export function Services({ session, onUnauthorized, section, segments }: {
   const visible = data?.filter((item) => serviceSearchText(item).toLowerCase().includes(query.trim().toLowerCase())
     && matchesServiceStatus(filter, observed(item)))
   return <>
-    <PageHeading eyebrow="OPERATIONS / SERVICES" title="服务管理" description="管理已经登记的程序与容器，让每一次操作都有清楚的状态和结果。">
+    <PageHeading eyebrow="OPERATIONS / SERVICES" title={uiText("服务管理")} description={uiText("管理已经登记的程序与容器，让每一次操作都有清楚的状态和结果。")}>
       <a className="btn btn-primary" href={groveServiceRegistrationHref()}>
-        <Icon name="plus" size={16} />{scope === 'local' ? '登记本机服务' : '登记服务'}
+        <Icon name="plus" size={16} />{scope === 'local' ? uiText("登记本机服务") : uiText("登记服务")}
       </a>
     </PageHeading>
     {scope === 'local' && <div className="metrics-grid">
-      <Metric label="本机已登记" value={data?.length ?? '—'} detail="当前节点的服务" icon="layers" />
-      <Metric label="运行中" value={count('running')} detail="最近一次有效观测" icon="play" />
-      <Metric label="需要关注" value={count('attention')} detail="异常或数据陈旧" icon="alert-triangle" />
-      <Metric label="已停止" value={count('stopped')} detail="等待下一次启动" icon="pause" />
+      <Metric label={uiText("本机已登记")} value={data?.length ?? '—'} detail={uiText("当前节点的服务")} icon="layers" />
+      <Metric label={uiText("运行中")} value={count('running')} detail={uiText("最近一次有效观测")} icon="play" />
+      <Metric label={uiText("需要关注")} value={count('attention')} detail={uiText("异常或数据陈旧")} icon="alert-triangle" />
+      <Metric label={uiText("已停止")} value={count('stopped')} detail={uiText("等待下一次启动")} icon="pause" />
     </div>}
-    <Tabs label="服务范围" current={scope} onChange={(value) => { location.hash = value === 'all' ? '#/services' : `#/services/${value}` }}
-      items={[{ id: 'all', label: '全部服务', icon: 'layers' }, { id: 'local', label: '本机服务', icon: 'server' }, { id: 'remote', label: '远程服务', icon: 'network' }]} />
+    <Tabs label={uiText("服务范围")} current={scope} onChange={(value) => { location.hash = value === 'all' ? '#/services' : `#/services/${value}` }}
+      items={[{ id: 'all', label: uiText("全部服务"), icon: 'layers' }, { id: 'local', label: uiText("本机服务"), icon: 'server' }, { id: 'remote', label: uiText("远程服务"), icon: 'network' }]} />
     {scope === 'local' ? <Panel>
-      <div className="filter-toolbar"><label className="search-box"><Icon name="search" size={17} /><input aria-label="搜索服务" placeholder="搜索服务名称、单元名或容器 ID…" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      <div className="filter-toolbar"><label className="search-box"><Icon name="search" size={17} /><input aria-label={uiText("搜索服务")} placeholder={uiText("搜索服务名称、单元名或容器 ID…")} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
         <ServiceStatusFilters value={filter} onChange={setFilter} />
       </div>
-      {services.error && <Notice tone="amber" title="服务状态暂时无法更新">{services.error}</Notice>}
-      {!data ? services.error ? <EmptyState icon="wifi-off" title="等待恢复服务连接">连接恢复后会自动重新读取服务列表。</EmptyState> : <Loading label="正在读取服务…" /> : !data.length ? <EmptyState icon="layers" title="本机还没有登记服务" action={<a className="btn btn-secondary" href={groveServiceRegistrationHref()}><Icon name="plus" size={16} />登记服务</a>}>接管运行中的系统服务或容器，或者为指定程序创建托管服务。</EmptyState>
-        : !visible?.length ? <EmptyState icon="search" title="没有匹配的服务">换个关键词，或选择其他状态。</EmptyState>
-          : <div className="table-wrap"><table className="data-table service-table"><thead><tr><th>服务</th><th>所属节点</th><th>驱动</th><th>状态</th><th>最近观测</th><th><span className="sr-only">服务入口</span></th></tr></thead>
+      {services.error && <Notice tone="amber" title={uiText("服务状态暂时无法更新")}>{services.error}</Notice>}
+      {!data ? services.error ? <EmptyState icon="wifi-off" title={uiText("等待恢复服务连接")}>{uiText("连接恢复后会自动重新读取服务列表。")}</EmptyState> : <Loading label={uiText("正在读取服务…")} /> : !data.length ? <EmptyState icon="layers" title={uiText("本机还没有登记服务")} action={<a className="btn btn-secondary" href={groveServiceRegistrationHref()}><Icon name="plus" size={16} />{uiText("登记服务")}</a>}>{uiText("接管运行中的系统服务或容器，或者为指定程序创建托管服务。")}</EmptyState>
+        : !visible?.length ? <EmptyState icon="search" title={uiText("没有匹配的服务")}>{uiText("换个关键词，或选择其他状态。")}</EmptyState>
+          : <div className="table-wrap"><table className="data-table service-table"><thead><tr><th>{uiText("服务")}</th><th>{uiText("所属节点")}</th><th>{uiText("驱动")}</th><th>{uiText("状态")}</th><th>{uiText("最近观测")}</th><th><span className="sr-only">{uiText("服务入口")}</span></th></tr></thead>
             <tbody>{visible.map((item) => <tr key={item.id}><td><a className="service-name-cell" href={`#/services/${item.id}`}><span className="service-cell-icon"><Icon name={item.driver === 'docker' ? 'package' : 'terminal'} size={20} /></span><span><strong>{item.name}</strong><small title={item.registered_target}>{item.registered_target
               ? item.driver === 'docker' ? item.registered_target.slice(0, 12) : item.registered_target
-              : item.endpoint || (item.actions.length ? '可管理生命周期' : '只读观察模式')}</small></span></a></td>
-              <td><span className="subtle-link">本机节点</span></td><td><Badge tone="outline">{serviceDriver(item)}</Badge></td><td><ServiceState observation={item.observation} unavailable={!!services.error} /></td><td className="muted time-cell">{timestamp(item.observation.checked_at)}</td>
+              : item.endpoint || (item.actions.length ? uiText("可管理生命周期") : uiText("只读观察模式"))}</small></span></a></td>
+              <td><span className="subtle-link">{uiText("本机节点")}</span></td><td><Badge tone="outline">{serviceDriver(item)}</Badge></td><td><ServiceState observation={item.observation} unavailable={!!services.error} /></td><td className="muted time-cell">{timestamp(item.observation.checked_at)}</td>
               <td><div className="button-row">
-                {item.runtime && <a className="text-link" href={localServiceHref(item.id, 'access')} aria-label={`查看 ${item.name} 的管理条件`}>管理条件</a>}
-                <a className="icon-button" href={`#/services/${item.id}`} aria-label={`查看 ${item.name}`}><Icon name="arrow-up-right" size={16} /></a>
+                {item.runtime && <a className="text-link" href={localServiceHref(item.id, 'access')} aria-label={uiText("查看 {0} 的管理条件", item.name)}>{uiText("管理条件")}</a>}
+                <a className="icon-button" href={`#/services/${item.id}`} aria-label={uiText("查看 {0}", item.name)}><Icon name="arrow-up-right" size={16} /></a>
               </div></td></tr>)}</tbody></table></div>}
     </Panel> : <ServiceInventory includeLocal={scope === 'all'} filter={filter} onFilter={setFilter} />}
     {registration && <RegistrationHelp key={JSON.stringify([local.data?.node_id, registration.sourceNodeId])}
@@ -517,15 +518,15 @@ function ServiceDetail({ id, tab, sourceNodeId, session, onUnauthorized }: {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'SERVICE_VERSION_CHANGED') {
         clear(request.key)
-        setActionError('服务登记已变化，本次操作未提交。请核对最新登记后重新发起。')
+        setActionError(uiText("服务登记已变化，本次操作未提交。请核对最新登记后重新发起。"))
         setRefreshActionsAfter(performance.now())
         refreshConsole()
         return
       }
       if (!pending && !deadline.aborted && !uncertainSubmission(error)) clear(request.key)
       if (error instanceof ApiError && error.status === 401) onUnauthorized()
-      else setActionError(deadline.aborted ? '提交响应超时，正在查询原请求的回执。'
-        : error instanceof Error ? error.message : '操作结果尚未确认，请检查操作记录。')
+      else setActionError(deadline.aborted ? uiText("提交响应超时，正在查询原请求的回执。")
+        : error instanceof Error ? error.message : uiText("操作结果尚未确认，请检查操作记录。"))
     } finally {
       inFlight.current = false
       setSubmitting(false)
@@ -534,7 +535,7 @@ function ServiceDetail({ id, tab, sourceNodeId, session, onUnauthorized }: {
   function begin(action: Action) {
     void submit({ key: crypto.randomUUID(), action, version: current?.version })
   }
-  if (!current) return <><PageHeading eyebrow="OPERATIONS / SERVICE" title="服务详情" description="读取服务的最新状态与操作记录。" />{pollError ? <Panel><EmptyState title="无法读取这个服务">{pollError}</EmptyState><a href="#/services" className="btn btn-secondary">返回服务列表</a></Panel> : <Loading />}</>
+  if (!current) return <><PageHeading eyebrow="OPERATIONS / SERVICE" title={uiText("服务详情")} description={uiText("读取服务的最新状态与操作记录。")} />{pollError ? <Panel><EmptyState title={uiText("无法读取这个服务")}>{pollError}</EmptyState><a href="#/services" className="btn btn-secondary">{uiText("返回服务列表")}</a></Panel> : <Loading />}</>
   const observation = current.observation
   const observationStale = observation.stale || !!pollError
   const health = serviceHealthState(observation.health, observationStale)
@@ -543,76 +544,76 @@ function ServiceDetail({ id, tab, sourceNodeId, session, onUnauthorized }: {
   const containerMissing = !!detail && current.driver === 'docker' && !observationStale && observation.status === 'missing'
   let containerIssue: string | undefined
   if (current.driver === 'docker') {
-    if (observationStale || observation.status === 'unknown') containerIssue = '暂时无法确认已登记容器的状态。请等待新的 Docker 观测。'
-    else if (observation.status === 'missing') containerIssue = '原容器已不存在。请登记新容器后再启用管理。'
-    else if (['starting', 'stopping'].includes(observation.status)) containerIssue = '容器正在启动或停止。状态稳定后会重新核对可用操作。'
+    if (observationStale || observation.status === 'unknown') containerIssue = uiText("暂时无法确认已登记容器的状态。请等待新的 Docker 观测。")
+    else if (observation.status === 'missing') containerIssue = uiText("原容器已不存在。请登记新容器后再启用管理。")
+    else if (['starting', 'stopping'].includes(observation.status)) containerIssue = uiText("容器正在启动或停止。状态稳定后会重新核对可用操作。")
   }
   const foregroundModeCommand = `spearmint service mode ${id} manage`
   const primaryAction = observation.status === 'running' ? 'stop' : 'start'
   const detailsBusy = busy || !!pollError
   return <>
-    <a className="back-link" href="#/services"><Icon name="arrow-left" size={15} />返回服务列表</a>
+    <a className="back-link" href="#/services"><Icon name="arrow-left" size={15} />{uiText("返回服务列表")}</a>
     <PageHeading eyebrow="OPERATIONS / SERVICE" title={current.name} description={`${localName} · ${serviceDriver(current)}`}>
       {!current.approval_required && current.actions.includes(primaryAction) && <button className="btn btn-primary" disabled={newActionBlocked}
         onClick={() => primaryAction === 'stop' ? setConfirmation({ action: 'stop', scope }) : begin('start')}>
-        <Icon name={primaryAction === 'stop' ? 'pause' : 'play'} size={15} />{submitting ? '正在提交…' : primaryAction === 'stop' ? '停止服务' : '启动服务'}</button>}
+        <Icon name={primaryAction === 'stop' ? 'pause' : 'play'} size={15} />{submitting ? uiText("正在提交…") : primaryAction === 'stop' ? uiText("停止服务") : uiText("启动服务")}</button>}
       {!current.approval_required && current.actions.includes('restart') && <button className="btn btn-secondary" disabled={newActionBlocked}
-        onClick={() => setConfirmation({ action: 'restart', scope })}><Icon name="refresh" size={15} />重启</button>}
+        onClick={() => setConfirmation({ action: 'restart', scope })}><Icon name="refresh" size={15} />{uiText("重启")}</button>}
     </PageHeading>
     <div className="detail-identity"><span className="detail-identity-icon service"><Icon name={current.driver === 'docker' ? 'package' : 'terminal'} size={25} /></span>
-      <div className="detail-identity-tags"><StateBadge state={observation.status} stale={observationStale} /><Badge tone="outline">{current.actions.length ? '管理模式' : '观察模式'}</Badge><CopyValue value={current.id} /></div><span className="muted tiny">最近检查 {timestamp(observation.checked_at)}</span></div>
-    {current.approval_required && <Notice tone="amber" title="此服务需要独立批准">请从获准的来源节点完成签署。{' '}
-      <a className="text-link" href="#/operations/approvals">打开操作与审批<Icon name="arrow-right" size={14} /></a>
+      <div className="detail-identity-tags"><StateBadge state={observation.status} stale={observationStale} /><Badge tone="outline">{current.actions.length ? uiText("管理模式") : uiText("观察模式")}</Badge><CopyValue value={current.id} /></div><span className="muted tiny">{uiText("最近检查")} {timestamp(observation.checked_at)}</span></div>
+    {current.approval_required && <Notice tone="amber" title={uiText("此服务需要独立批准")}>{uiText("请从获准的来源节点完成签署。")}{' '}
+      <a className="text-link" href="#/operations/approvals">{uiText("打开操作与审批")}<Icon name="arrow-right" size={14} /></a>
     </Notice>}
-    {(pollError || actionError) && <Notice title="操作或状态更新未完成" tone="amber">{actionError || pollError}</Notice>}
+    {(pollError || actionError) && <Notice title={uiText("操作或状态更新未完成")} tone="amber">{actionError || pollError}</Notice>}
     {pending && !submitting && <div className="stack">
-      <Notice title={`${actions[pending.action]}请求待确认`} tone="amber">
-        正在查询原请求的回执。可在核对服务状态和操作记录后结束跟踪。
+      <Notice title={uiText("{0}请求待确认", actions[pending.action])} tone="amber">
+        {uiText("正在查询原请求的回执。可在核对服务状态和操作记录后结束跟踪。")}
       </Notice>
       <div className="button-row">
         <button className="btn btn-secondary btn-small" disabled={blocked || !current.actions.includes(pending.action)}
-          onClick={() => void submit(pending)}>重试同一请求</button>
-        <button className="btn btn-secondary btn-small" onClick={() => { clear(pending.key); setActionError('') }}>结束跟踪</button>
+          onClick={() => void submit(pending)}>{uiText("重试同一请求")}</button>
+        <button className="btn btn-secondary btn-small" onClick={() => { clear(pending.key); setActionError('') }}>{uiText("结束跟踪")}</button>
       </div>
     </div>}
     {tab !== 'access' && managementIssue && (managed || tab === 'logs') && <Notice tone="amber">{managementIssue}
-      {managementEndpoint && <>{' '}<a className="text-link" href={localServiceHref(id, 'access')}>查看管理条件</a></>}
+      {managementEndpoint && <>{' '}<a className="text-link" href={localServiceHref(id, 'access')}>{uiText("查看管理条件")}</a></>}
     </Notice>}
-    {containerMissing && <Notice tone="amber" title="原容器已不存在">
-      如已重建容器，可选择新容器登记为观察模式。{' '}
-      <button type="button" className="btn btn-secondary btn-small" onClick={() => setRegisteringReplacement(true)}>登记新容器</button>
+    {containerMissing && <Notice tone="amber" title={uiText("原容器已不存在")}>
+      {uiText("如已重建容器，可选择新容器登记为观察模式。")}{' '}
+      <button type="button" className="btn btn-secondary btn-small" onClick={() => setRegisteringReplacement(true)}>{uiText("登记新容器")}</button>
     </Notice>}
     {observation.message && <Notice tone={['failed', 'unknown'].includes(observation.status) ? 'amber' : ''}>{observation.message}</Notice>}
-    <Tabs label="服务详情" current={tab} onChange={setTab} items={[{ id: 'overview', label: '概览', icon: 'layout-dashboard' }, { id: 'logs', label: '运行日志', icon: 'terminal' }, { id: 'history', label: '操作记录', icon: 'clock' }, { id: 'access', label: '管理设置', icon: 'shield' }]} />
-    <div role="tabpanel" aria-labelledby={`服务详情-${tab}`}>
-      {tab === 'overview' && <>{!managed && <Notice title="此服务处于观察模式">
-        {modeInPanel ? <>{managementIssue || containerIssue || (managementEndpoint && managementUnavailable ? '正在核对运行账号权限。'
-          : '可在管理设置中核对所需权限并启用管理模式。')}{' '}
-          <a className="text-link" href={localServiceHref(id, 'access')}>前往管理设置<Icon name="arrow-right" size={14} /></a></>
-          : <>以 Spearmint 运行账号确认原进程已停止，再执行 <code>{foregroundModeCommand}</code>。</>}
+    <Tabs label={uiText("服务详情")} current={tab} onChange={setTab} items={[{ id: 'overview', label: uiText("概览"), icon: 'layout-dashboard' }, { id: 'logs', label: uiText("运行日志"), icon: 'terminal' }, { id: 'history', label: uiText("操作记录"), icon: 'clock' }, { id: 'access', label: uiText("管理设置"), icon: 'shield' }]} />
+    <div role="tabpanel" aria-labelledby={uiText("服务详情-{0}", tab)}>
+      {tab === 'overview' && <>{!managed && <Notice title={uiText("此服务处于观察模式")}>
+        {modeInPanel ? <>{managementIssue || containerIssue || (managementEndpoint && managementUnavailable ? uiText("正在核对运行账号权限。")
+          : uiText("可在管理设置中核对所需权限并启用管理模式。"))}{' '}
+          <a className="text-link" href={localServiceHref(id, 'access')}>{uiText("前往管理设置")}<Icon name="arrow-right" size={14} /></a></>
+          : <>{uiText("以 Spearmint 运行账号确认原进程已停止，再执行")} <code>{foregroundModeCommand}</code>。</>}
       </Notice>}
-        <div className="metrics-grid"><Metric label="运行状态" value={<StateBadge state={observation.status} stale={observationStale} />} detail={observationStale ? '请等待新的有效观测' : '来自执行节点'} icon="activity" />
-        <Metric label="主进程 PID" value={observation.pid > 0 ? observation.pid : '—'} detail="最近观测到的主进程" icon="cpu" />
-        <Metric label="健康检查" value={health ? <ServiceHealthBadge health={health} /> : observationStale ? '待更新' : '暂无结果'} detail="由工作负载报告" icon="shield-check" />
-        <Metric label="本机操作" value={current.approval_required ? '需审批' : !managed ? '观察模式' : managementUnavailable ? '待核对' : '可管理'}
-          detail={current.approval_required ? '独立签名批准' : !managed ? '可查看服务状态' : managementUnavailable
-            ? managementIssue || '正在核对系统服务的管理条件' : current.actions.map((a) => actions[a]).join(' / ')} icon="settings" /></div>
-        <div className="columns-2"><Panel title="服务信息" action={detail?.can_edit_details && current.version !== undefined &&
-          <button type="button" className="btn btn-secondary btn-small" disabled={detailsBusy} onClick={() => setEditing(true)}>编辑服务信息</button>}>
-          <dl className="facts"><div><dt>所属节点</dt><dd>{localName}</dd></div><div><dt>执行方式</dt><dd>{current.runtime ? systemServices[current.runtime] : current.driver === 'process' ? local.data?.platform?.process_backend === 'systemd' ? 'systemd 用户服务' : '原生进程监管' : '本机 Docker'}</dd></div>
-            {current.registered_target && <div><dt>{current.driver === 'docker' ? 'Docker 容器 ID'
-              : current.runtime === 'systemd-system' ? 'systemd 单元名' : 'Windows 服务名称'}</dt><dd><CopyValue value={current.registered_target} /></dd></div>}
-            <div><dt>服务版本</dt><dd>{current.version ?? '—'}</dd></div><div><dt>登记端点</dt><dd>{current.endpoint || '未登记'}</dd></div><div><dt>最近有效观测</dt><dd>{timestamp(observation.last_seen_at)}</dd></div></dl>
+        <div className="metrics-grid"><Metric label={uiText("运行状态")} value={<StateBadge state={observation.status} stale={observationStale} />} detail={observationStale ? uiText("请等待新的有效观测") : uiText("来自执行节点")} icon="activity" />
+        <Metric label={uiText("主进程 PID")} value={observation.pid > 0 ? observation.pid : '—'} detail={uiText("最近观测到的主进程")} icon="cpu" />
+        <Metric label={uiText("健康检查")} value={health ? <ServiceHealthBadge health={health} /> : observationStale ? uiText("待更新") : uiText("暂无结果")} detail={uiText("由工作负载报告")} icon="shield-check" />
+        <Metric label={uiText("本机操作")} value={current.approval_required ? uiText("需审批") : !managed ? uiText("观察模式") : managementUnavailable ? uiText("待核对") : uiText("可管理")}
+          detail={current.approval_required ? uiText("独立签名批准") : !managed ? uiText("可查看服务状态") : managementUnavailable
+            ? managementIssue || uiText("正在核对系统服务的管理条件") : current.actions.map((a) => actions[a]).join(' / ')} icon="settings" /></div>
+        <div className="columns-2"><Panel title={uiText("服务信息")} action={detail?.can_edit_details && current.version !== undefined &&
+          <button type="button" className="btn btn-secondary btn-small" disabled={detailsBusy} onClick={() => setEditing(true)}>{uiText("编辑服务信息")}</button>}>
+          <dl className="facts"><div><dt>{uiText("所属节点")}</dt><dd>{localName}</dd></div><div><dt>{uiText("执行方式")}</dt><dd>{current.runtime ? systemServices[current.runtime] : current.driver === 'process' ? local.data?.platform?.process_backend === 'systemd' ? uiText("systemd 用户服务") : uiText("原生进程监管") : uiText("本机 Docker")}</dd></div>
+            {current.registered_target && <div><dt>{current.driver === 'docker' ? uiText("Docker 容器 ID")
+              : current.runtime === 'systemd-system' ? uiText("systemd 单元名") : uiText("Windows 服务名称")}</dt><dd><CopyValue value={current.registered_target} /></dd></div>}
+            <div><dt>{uiText("服务版本")}</dt><dd>{current.version ?? '—'}</dd></div><div><dt>{uiText("登记端点")}</dt><dd>{current.endpoint || uiText("未登记")}</dd></div><div><dt>{uiText("最近有效观测")}</dt><dd>{timestamp(observation.last_seen_at)}</dd></div></dl>
         </Panel>
-          <Panel title="最近操作" action={<button className="panel-link plain-button" onClick={() => setTab('history')}>全部记录<Icon name="arrow-up-right" size={14} /></button>}><OperationList operations={recent.slice(0, 3)} /></Panel></div>
+          <Panel title={uiText("最近操作")} action={<button className="panel-link plain-button" onClick={() => setTab('history')}>{uiText("全部记录")}<Icon name="arrow-up-right" size={14} /></button>}><OperationList operations={recent.slice(0, 3)} /></Panel></div>
         <FrpMappings path={path} session={session} onUnauthorized={onUnauthorized} /></>}
-      {tab === 'logs' && !hasLogs && <Panel title="运行日志"><Notice>Windows 系统服务的应用日志由服务自身管理。请使用该服务的日志工具或 Windows 事件查看器。</Notice></Panel>}
+      {tab === 'logs' && !hasLogs && <Panel title={uiText("运行日志")}><Notice>{uiText("Windows 系统服务的应用日志由服务自身管理。请使用该服务的日志工具或 Windows 事件查看器。")}</Notice></Panel>}
       {tab === 'logs' && current.runtime === 'systemd-system' && managementUnavailable && !managementIssue
-        && <Loading label="正在核对系统服务的管理条件…" />}
+        && <Loading label={uiText("正在核对系统服务的管理条件…")} />}
       {hasLogs && <ServiceLogs path={path} serviceId={id} onUnauthorized={onUnauthorized}
         active={tab === 'logs' && !(current.runtime === 'systemd-system' && managementUnavailable)} />}
-      {tab === 'history' && <Panel title="操作记录"><OperationList operations={recent} /></Panel>}
-      {tab === 'access' && <div className="stack"><Panel title="本机访问"><dl className="facts"><div><dt>当前账户</dt><dd>{session.username}</dd></div><div><dt>账户角色</dt><dd>节点管理员</dd></div><div><dt>服务模式</dt><dd>{current.actions.length ? '可管理' : '只读观察'}</dd></div><div><dt>授权操作</dt><dd>{current.approval_required ? '需要独立批准' : current.actions.map((a) => actions[a]).join('、') || '状态与日志'}</dd></div></dl></Panel>
+      {tab === 'history' && <Panel title={uiText("操作记录")}><OperationList operations={recent} /></Panel>}
+      {tab === 'access' && <div className="stack"><Panel title={uiText("本机访问")}><dl className="facts"><div><dt>{uiText("当前账户")}</dt><dd>{session.username}</dd></div><div><dt>{uiText("账户角色")}</dt><dd>{uiText("节点管理员")}</dd></div><div><dt>{uiText("服务模式")}</dt><dd>{current.actions.length ? uiText("可管理") : uiText("只读观察")}</dd></div><div><dt>{uiText("授权操作")}</dt><dd>{current.approval_required ? uiText("需要独立批准") : current.actions.map((a) => actions[a]).join('、') || uiText("状态与日志")}</dd></div></dl></Panel>
         {modeInPanel && current.version !== undefined
           && <ServiceModeControl path={path} version={current.version} managed={managed}
             runtime={current.runtime} busy={busy || !!pollError || !detail} management={management}
@@ -644,11 +645,11 @@ export function ServiceActionConfirmation({ action, name, onClose, onConfirm, di
   action: 'stop' | 'restart'; name: string; onClose: () => void; onConfirm: () => void; disabled?: boolean
 }) {
   return <Modal title={`${actions[action]} ${name}？`} onClose={onClose}>
-    <p>此操作可能中断正在使用的连接。</p>
+    <p>{uiText("此操作可能中断正在使用的连接。")}</p>
     <div className="modal-actions">
-      <button className="btn btn-secondary" onClick={onClose}>取消</button>
+      <button className="btn btn-secondary" onClick={onClose}>{uiText("取消")}</button>
       <button className={`btn ${action === 'stop' ? 'btn-danger' : 'btn-primary'}`} disabled={disabled}
-        onClick={onConfirm}>确认{actions[action]}</button>
+        onClick={onConfirm}>{uiText("确认")}{actions[action]}</button>
     </div>
   </Modal>
 }
@@ -703,7 +704,7 @@ function EditServiceDetails({ path, name, endpoint, version, busy, detail, reque
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onUnauthorized()
       else if (deadline.aborted || uncertainSubmission(cause)) setAttempt({ ...submitted, recheckAfter: performance.now() })
-      else setError(cause instanceof Error ? cause.message : '无法保存服务信息')
+      else setError(cause instanceof Error ? cause.message : uiText("无法保存服务信息"))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -711,28 +712,28 @@ function EditServiceDetails({ path, name, endpoint, version, busy, detail, reque
     }
   }
 
-  return <Modal title="编辑服务信息" onClose={close}>
+  return <Modal title={uiText("编辑服务信息")} onClose={close}>
     {checked ? <div className="stack">
-      <Notice>已从所属节点确认保存结果。</Notice>
-      <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={close}>完成</button></div>
+      <Notice>{uiText("已从所属节点确认保存结果。")}</Notice>
+      <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={close}>{uiText("完成")}</button></div>
     </div> : <form onSubmit={(event) => { event.preventDefault(); void save() }}>
       <div className="form-grid">
-        <label className="field-label">显示名称<input className="input" required maxLength={80} value={draftName}
+        <label className="field-label">{uiText("显示名称")}<input className="input" required maxLength={80} value={draftName}
           disabled={pending} onChange={(event) => setDraftName(event.target.value)} /></label>
-        <label className="field-label">登记端点<input className="input" maxLength={180} placeholder="可选，例如 127.0.0.1:8554"
+        <label className="field-label">{uiText("登记端点")}<input className="input" maxLength={180} placeholder={uiText("可选，例如 127.0.0.1:8554")}
           value={draftEndpoint} disabled={pending} onChange={(event) => setDraftEndpoint(event.target.value)} /></label>
       </div>
-      {waiting ? <Notice tone="amber">{detail ? '正在从所属节点核对保存结果。草稿已保留。'
-        : '暂时无法核对保存结果。草稿已保留。'}</Notice>
-        : changed ? <Notice tone="amber">服务登记已更新。载入当前信息会替换此草稿。</Notice>
-        : attempt && <Notice tone="amber">当前记录仍是保存前的版本。可以核对后重试。</Notice>}
+      {waiting ? <Notice tone="amber">{detail ? uiText("正在从所属节点核对保存结果。草稿已保留。")
+        : uiText("暂时无法核对保存结果。草稿已保留。")}</Notice>
+        : changed ? <Notice tone="amber">{uiText("服务登记已更新。载入当前信息会替换此草稿。")}</Notice>
+        : attempt && <Notice tone="amber">{uiText("当前记录仍是保存前的版本。可以核对后重试。")}</Notice>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="modal-actions">
-        <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>取消</button>
+        <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>{uiText("取消")}</button>
         {changed && <button type="button" className="btn btn-secondary" disabled={busy || pending || waiting}
-          onClick={loadCurrent}>载入当前信息</button>}
+          onClick={loadCurrent}>{uiText("载入当前信息")}</button>}
         <button type="submit" className="btn btn-primary" disabled={!canSave}>
-          {pending ? '正在保存…' : '保存服务信息'}
+          {pending ? uiText("正在保存…") : uiText("保存服务信息")}
         </button>
       </div>
     </form>}
@@ -780,7 +781,7 @@ function UnregisterService({ path, serviceId, name, version, busy, session, onUn
       if (cause instanceof ApiError && cause.status === 401) onUnauthorized()
       else if (deadline.aborted || uncertainSubmission(cause) || (cause instanceof ApiError && cause.status === 404)) {
         setRecheckAfter(performance.now())
-      } else setError(cause instanceof Error ? cause.message : '无法取消登记')
+      } else setError(cause instanceof Error ? cause.message : uiText("无法取消登记"))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -788,20 +789,20 @@ function UnregisterService({ path, serviceId, name, version, busy, session, onUn
     }
   }
 
-  return <Panel title="取消登记" action={<button type="button" className="btn btn-secondary" disabled={busy || pending || waiting || removed}
-    onClick={() => { setError(''); setConfirmVersion(version) }}>取消登记</button>}>
-    <p className="muted">将服务从面板目录移除，并撤销此登记的跨节点授权。</p>
-    {confirmVersion !== undefined && <Modal title={`取消登记 ${name}？`} onClose={close}>
-      <p>原服务会留在所属主机上，并继续保持当前运行状态。</p>
-      {waiting ? <Notice tone="amber">{services.error ? '暂时无法核对本机服务目录，正在等待恢复。'
-        : '正在从本机服务目录核对取消登记的结果。'}</Notice>
-        : changed ? <Notice tone="amber">服务登记已更新，请重新打开确认窗口。</Notice>
-        : fresh && registered && <Notice tone="amber">该服务仍在目录中。可以核对后重试。</Notice>}
+  return <Panel title={uiText("取消登记")} action={<button type="button" className="btn btn-secondary" disabled={busy || pending || waiting || removed}
+    onClick={() => { setError(''); setConfirmVersion(version) }}>{uiText("取消登记")}</button>}>
+    <p className="muted">{uiText("将服务从面板目录移除，并撤销此登记的跨节点授权。")}</p>
+    {confirmVersion !== undefined && <Modal title={uiText("取消登记 {0}？", name)} onClose={close}>
+      <p>{uiText("原服务会留在所属主机上，并继续保持当前运行状态。")}</p>
+      {waiting ? <Notice tone="amber">{services.error ? uiText("暂时无法核对本机服务目录，正在等待恢复。")
+        : uiText("正在从本机服务目录核对取消登记的结果。")}</Notice>
+        : changed ? <Notice tone="amber">{uiText("服务登记已更新，请重新打开确认窗口。")}</Notice>
+        : fresh && registered && <Notice tone="amber">{uiText("该服务仍在目录中。可以核对后重试。")}</Notice>}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="modal-actions">
-        <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>返回</button>
+        <button type="button" className="btn btn-secondary" disabled={pending} onClick={close}>{uiText("返回")}</button>
         <button type="button" className="btn btn-danger" disabled={!canRemove}
-          onClick={() => void remove()}>{pending ? '正在取消登记…' : '确认取消登记'}</button>
+          onClick={() => void remove()}>{pending ? uiText("正在取消登记…") : uiText("确认取消登记")}</button>
       </div>
     </Modal>}
   </Panel>
@@ -821,7 +822,7 @@ function ServiceModeControl({ path, version, managed, runtime, busy, management,
   const [error, setError] = useState('')
   const inFlight = useRef(false)
   const mode: Mode = managed ? 'observe' : 'manage'
-  const label = managed ? '切回观察模式' : '启用管理模式'
+  const label = managed ? uiText("切回观察模式") : uiText("启用管理模式")
   const windows = runtime === 'windows-service'
   const reason = managementNotice(management, runtime)
   const controlRights = windows && !management.error && management.data?.ready === false
@@ -848,7 +849,7 @@ function ServiceModeControl({ path, version, managed, runtime, busy, management,
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onUnauthorized()
       else if (deadline.aborted || uncertainSubmission(cause)) setRecheck({ mode, version, after: performance.now() })
-      else setError(cause instanceof Error ? cause.message : '无法切换服务模式')
+      else setError(cause instanceof Error ? cause.message : uiText("无法切换服务模式"))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -856,26 +857,26 @@ function ServiceModeControl({ path, version, managed, runtime, busy, management,
     }
   }
 
-  return <Panel title="管理模式" action={<button type="button" className="btn btn-secondary" disabled={disabled}
-    onClick={() => void save()}>{pending ? '正在切换…' : label}</button>}>
-    <p className="muted">切换模式只更新面板的管理设置，当前服务会继续运行。</p>
+  return <Panel title={uiText("管理模式")} action={<button type="button" className="btn btn-secondary" disabled={disabled}
+    onClick={() => void save()}>{pending ? uiText("正在切换…") : label}</button>}>
+    <p className="muted">{uiText("切换模式只更新面板的管理设置，当前服务会继续运行。")}</p>
     {containerIssue && <Notice tone="amber">{containerIssue}</Notice>}
     {reason && runtime && <Notice tone="amber">{reason}</Notice>}
     {controlRights && <dl className="facts">
       {(['start', 'stop'] as const).map(action => <div key={action}>
-        <dt>{actions[action]}权限</dt><dd>{controlRights[action] === true ? '已确认' : controlRights[action] === false ? '被拒绝' : '未能确认'}</dd>
+        <dt>{actions[action]}{uiText("权限")}</dt><dd>{controlRights[action] === true ? uiText("已确认") : controlRights[action] === false ? uiText("被拒绝") : uiText("未能确认")}</dd>
       </div>)}
     </dl>}
-    {runtime && !reason && <p role="status" className="muted">{!management.data?.ready ? '正在核对系统服务的管理条件…'
-      : windows ? 'Spearmint 运行账号具备查询、启动和停止权限。'
-      : '启停和重启需要主机管理员为此单元配置 sudo 委派。'}</p>}
+    {runtime && !reason && <p role="status" className="muted">{!management.data?.ready ? uiText("正在核对系统服务的管理条件…")
+      : windows ? uiText("Spearmint 运行账号具备查询、启动和停止权限。")
+      : uiText("启停和重启需要主机管理员为此单元配置 sudo 委派。")}</p>}
     {runtime && <div><button type="button" className="btn btn-secondary btn-small"
-      disabled={!management.data && !management.error} onClick={onRecheckManagement}>重新核对管理条件</button></div>}
+      disabled={!management.data && !management.error} onClick={onRecheckManagement}>{uiText("重新核对管理条件")}</button></div>}
     {runtime === 'systemd-system' && !reason && management.data?.ready &&
       <SystemdDelegationCheck key={managementScope} path={path} onUnauthorized={onUnauthorized} />}
     {recheck && <Notice tone={confirmed ? '' : 'amber'}><span role="status">
-      {waiting ? '正在从所属节点核对模式切换结果。' : confirmed ? `已确认${recheck.mode === 'manage' ? '启用管理模式' : '切回观察模式'}。`
-        : '已重新读取服务模式，请核对当前状态。'}
+      {waiting ? uiText("正在从所属节点核对模式切换结果。") : confirmed ? uiText("已确认{0}。", recheck.mode === 'manage' ? uiText("启用管理模式") : uiText("切回观察模式"))
+        : uiText("已重新读取服务模式，请核对当前状态。")}
     </span></Notice>}
     {error && <p className="error" role="alert">{error}</p>}
   </Panel>
@@ -903,7 +904,7 @@ function SystemdDelegationCheck({ path, onUnauthorized }: { path: string; onUnau
     } catch (cause) {
       if (controller.signal.aborted) return
       if (cause instanceof ApiError && cause.status === 401) onUnauthorized()
-      else setError(cause instanceof Error ? cause.message : '无法核对 sudo 委派。')
+      else setError(cause instanceof Error ? cause.message : uiText("无法核对 sudo 委派。"))
     } finally {
       request.current = null
       if (!controller.signal.aborted) setPending(false)
@@ -913,29 +914,29 @@ function SystemdDelegationCheck({ path, onUnauthorized }: { path: string; onUnau
   const result = sample?.result
   return <div className="stack">
     <div><button type="button" className="btn btn-secondary btn-small" disabled={pending}
-      onClick={() => void check()}>{pending ? '正在核对 sudo 委派…' : '核对 sudo 委派'}</button></div>
+      onClick={() => void check()}>{pending ? uiText("正在核对 sudo 委派…") : uiText("核对 sudo 委派")}</button></div>
     {error && <p className="error" role="alert">{error}</p>}
     {result?.ready === false && <Notice tone="amber">{managementNotice({ data: result, error: '' }, 'systemd-system')}</Notice>}
     {sample && result?.ready && <div role="status">
       <dl className="facts">
         {(Object.keys(actions) as Action[]).map((action) => <div key={action}>
-          <dt>{actions[action]}</dt><dd>{result.listed_actions[action] ? 'sudo 已列出' : '未能确认'}</dd>
+          <dt>{actions[action]}</dt><dd>{result.listed_actions[action] ? uiText("sudo 已列出") : uiText("未能确认")}</dd>
         </div>)}
-        <div><dt>读取日志</dt><dd>{result.listed_logs ? 'sudo 已列出' : '未能确认'}</dd></div>
+        <div><dt>{uiText("读取日志")}</dt><dd>{result.listed_logs ? uiText("sudo 已列出") : uiText("未能确认")}</dd></div>
       </dl>
-      <p className="muted">上次核对 · {timestamp(sample.checkedAt)}。实际操作仍由主机校验，包括是否需要密码。</p>
+      <p className="muted">{uiText("上次核对 ·")} {timestamp(sample.checkedAt)}{uiText("。实际操作仍由主机校验，包括是否需要密码。")}</p>
     </div>}
   </div>
 }
 
 function accessSummary(peer: PeerAccess, service: ServiceAccessView, now: number) {
-  if (!peer.active) return '节点当前未获准访问'
-  if (!peer.directory) return '未向此节点导出服务目录'
-  if (service.independent_approval) return '需要独立审批'
-  if (service.available_actions?.length === 0) return '服务处于观察模式'
-  if (peer.account_grant_expires_at != null && peer.account_grant_expires_at <= now) return '操作授权已过期'
+  if (!peer.active) return uiText("节点当前未获准访问")
+  if (!peer.directory) return uiText("未向此节点导出服务目录")
+  if (service.independent_approval) return uiText("需要独立审批")
+  if (service.available_actions?.length === 0) return uiText("服务处于观察模式")
+  if (peer.account_grant_expires_at != null && peer.account_grant_expires_at <= now) return uiText("操作授权已过期")
   if (peer.actions.length) return peer.actions.map((action) => actions[action]).join('、')
-  return '无操作授权'
+  return uiText("无操作授权")
 }
 
 function matchesAccountGrant(grant: AccessSubmission['grant'], previous: PeerAccess, latest: PeerAccess, sampledAt?: number) {
@@ -980,39 +981,39 @@ function ServiceAccess({ path, serviceId, sourceNodeId, serviceVersion, manageme
       available: data.independent_approval ? [] : data.available_actions || [], logsAvailable: data.logs_available !== false }))
   }
 
-  return <Panel title="跨节点授权">
-    {error ? <Notice tone="amber">暂时无法读取跨节点授权。{error}</Notice>
-      : !data ? <Loading label="正在读取跨节点授权…" />
+  return <Panel title={uiText("跨节点授权")}>
+    {error ? <Notice tone="amber">{uiText("暂时无法读取跨节点授权。")}{error}</Notice>
+      : !data ? <Loading label={uiText("正在读取跨节点授权…")} />
       : <>
         {sourceNodeId && <div className="stack">
-          {selected ? <Notice title={`来自 ${sourceName} 的访问`}><span role="status">
-            {selected.active && savedSourceRevision && selected.revision === savedSourceRevision && '来源权限已保存。'}当前授权：{accessSummary(selected, data, now)}。
+          {selected ? <Notice title={uiText("来自 {0} 的访问", sourceName)}><span role="status">
+            {selected.active && savedSourceRevision && selected.revision === savedSourceRevision && uiText("来源权限已保存。")}{uiText("当前授权：")}{accessSummary(selected, data, now)}。
           </span></Notice>
-            : <Notice tone="amber" title="当前服务节点未登记此来源">请先核对两台节点的 Mesh 互联配置。</Notice>}
+            : <Notice tone="amber" title={uiText("当前服务节点未登记此来源")}>{uiText("请先核对两台节点的 Mesh 互联配置。")}</Notice>}
           {((data.available_actions && selected?.revision) || returnHref) && <div className="button-row">
               {data.available_actions && selected?.revision &&
-                <button type="button" className="btn btn-secondary btn-small" onClick={() => edit(selected)}>编辑来源权限</button>}
-              {returnHref && <a className="btn btn-secondary btn-small" href={returnHref}>返回来源面板查看服务<Icon name="arrow-up-right" size={14} /></a>}
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => edit(selected)}>{uiText("编辑来源权限")}</button>}
+              {returnHref && <a className="btn btn-secondary btn-small" href={returnHref}>{uiText("返回来源面板查看服务")}<Icon name="arrow-up-right" size={14} /></a>}
             </div>}
         </div>}
-        {data.independent_approval && <Notice>此服务的跨节点操作需要独立批准。<a className="text-link" href="#/operations/approvals">进入操作与审批</a></Notice>}
+        {data.independent_approval && <Notice>{uiText("此服务的跨节点操作需要独立批准。")}<a className="text-link" href="#/operations/approvals">{uiText("进入操作与审批")}</a></Notice>}
         {managementIssue && !!data.available_actions?.length && !data.independent_approval &&
-          <Notice tone="amber">当前主机暂时无法执行已授权的操作。请查看上方的管理模式检查结果。</Notice>}
+          <Notice tone="amber">{uiText("当前主机暂时无法执行已授权的操作。请查看上方的管理模式检查结果。")}</Notice>}
         {data.peers.length ? <div className="table-wrap"><table className="data-table">
-          <thead><tr><th scope="col">来源节点</th><th scope="col">读取权限</th><th scope="col">操作授权</th>{data.available_actions && <th scope="col">设置</th>}</tr></thead>
+          <thead><tr><th scope="col">{uiText("来源节点")}</th><th scope="col">{uiText("读取权限")}</th><th scope="col">{uiText("操作授权")}</th>{data.available_actions && <th scope="col">{uiText("设置")}</th>}</tr></thead>
           <tbody>{data.peers.map((peer) => <tr key={peer.node_id}>
             <td><strong>{names.get(peer.node_id) || peer.host}</strong> <CopyValue value={peer.node_id} short /></td>
-            <td>{(Object.keys(accessPermissions) as AccessPermission[]).filter((key) => peer[key]).map((key) => accessPermissions[key]).join('、') || '未导出'}</td>
+            <td>{(Object.keys(accessPermissions) as AccessPermission[]).filter((key) => peer[key]).map((key) => accessPermissions[key]).join('、') || uiText("未导出")}</td>
             <td>{accessSummary(peer, data, now)}
               {!!peer.configured_account_actions?.length && !peer.actions.length &&
-                <div className="muted">原授权动作 · {peer.configured_account_actions.map((action) => actions[action]).join('、')}</div>}
+                <div className="muted">{uiText("原授权动作 ·")} {peer.configured_account_actions.map((action) => actions[action]).join('、')}</div>}
               {peer.actions.length > 0 && peer.account_grant_expires_at != null && peer.account_grant_expires_at > now &&
-                <div className="muted">有效至 {timestamp(peer.account_grant_expires_at)}</div>}</td>
+                <div className="muted">{uiText("有效至")} {timestamp(peer.account_grant_expires_at)}</div>}</td>
             {data.available_actions && <td>{peer.revision && <button type="button" className="btn btn-secondary btn-small"
-              aria-label={`编辑 ${names.get(peer.node_id) || peer.host} 的权限`}
-              onClick={() => edit(peer)}>编辑</button>}</td>}
+              aria-label={uiText("编辑 {0} 的权限", names.get(peer.node_id) || peer.host)}
+              onClick={() => edit(peer)}>{uiText("编辑")}</button>}</td>}
           </tr>)}</tbody>
-        </table></div> : <EmptyState icon="network" title="还没有配置远程节点" />}
+        </table></div> : <EmptyState icon="network" title={uiText("还没有配置远程节点")} />}
       </>}
     {editing && <ServiceAccessEditor key={editing.generation} path={path} name={names.get(editing.peer.node_id) || editing.peer.host}
       peer={editing.peer} available={editing.available} logsAvailable={editing.logsAvailable}
@@ -1095,7 +1096,7 @@ function ServiceAccessEditor({ path, name, peer, available, logsAvailable, lates
         setRecheckAfter(performance.now())
         refreshConsole()
       } else if (deadline.aborted || uncertainSubmission(cause)) verifyWrite()
-      else setError(cause instanceof Error ? cause.message : '保存权限失败')
+      else setError(cause instanceof Error ? cause.message : uiText("保存权限失败"))
     } finally {
       inFlight.current = false
       setPending(false)
@@ -1104,55 +1105,55 @@ function ServiceAccessEditor({ path, name, peer, available, logsAvailable, lates
 
   if (confirmedRevision && !acknowledged) {
     const finish = () => onSaved(confirmedRevision)
-    return <Modal title={`编辑 ${name} 的权限`} onClose={finish}>
-      <Notice>当前权限与提交内容一致。
+    return <Modal title={uiText("编辑 {0} 的权限", name)} onClose={finish}>
+      <Notice>{uiText("当前权限与提交内容一致。")}
         {submitted?.grant.mode === 'replace' && latest?.account_grant_expires_at != null &&
-          <>操作授权有效至 {timestamp(latest.account_grant_expires_at)}。</>}
+          <>{uiText("操作授权有效至")} {timestamp(latest.account_grant_expires_at)}。</>}
       </Notice>
-      <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={finish}>完成</button></div>
+      <div className="modal-actions"><button type="button" className="btn btn-primary" onClick={finish}>{uiText("完成")}</button></div>
     </Modal>
   }
 
-  return <Modal title={`编辑 ${name} 的权限`} onClose={() => { if (!inFlight.current) onClose() }}>
+  return <Modal title={uiText("编辑 {0} 的权限", name)} onClose={() => { if (!inFlight.current) onClose() }}>
     {(unavailable || waiting || outdated || conflict || recheckAfter !== undefined) && <Notice tone="amber">
-      {unavailable ? '暂时无法读取当前权限。草稿已保留。'
-        : waiting ? '正在重新读取权限，请稍候。'
-        : !latest?.revision ? '该来源的最新权限不可用。草稿已保留。'
-        : outdated || conflict ? '当前权限或节点状态已有变化。载入最新权限会替换此草稿。'
+      {unavailable ? uiText("暂时无法读取当前权限。草稿已保留。")
+        : waiting ? uiText("正在重新读取权限，请稍候。")
+        : !latest?.revision ? uiText("该来源的最新权限不可用。草稿已保留。")
+        : outdated || conflict ? uiText("当前权限或节点状态已有变化。载入最新权限会替换此草稿。")
         : acknowledged && submitted?.grant.mode === 'replace' && (sampledAt === undefined || submitted.grant.sampledAt === undefined)
-          ? '所属节点已接受保存。当前面板版本缺少采样时间，无法核对授权有效期。可载入最新权限查看。'
-        : acknowledged ? '所属节点已接受保存，最新权限仍待核对。'
-        : '上次保存结果待确认。已重新读取权限，可核对后重试。'}
+          ? uiText("所属节点已接受保存。当前面板版本缺少采样时间，无法核对授权有效期。可载入最新权限查看。")
+        : acknowledged ? uiText("所属节点已接受保存，最新权限仍待核对。")
+        : uiText("上次保存结果待确认。已重新读取权限，可核对后重试。")}
     </Notice>}
-    {!peer.active && <Notice>该节点当前未获准访问。你可以撤销已有权限。</Notice>}
-    <fieldset className="service-access-fields" disabled={fieldsLocked}><legend>读取权限</legend><div className="button-row">
+    {!peer.active && <Notice>{uiText("该节点当前未获准访问。你可以撤销已有权限。")}</Notice>}
+    <fieldset className="service-access-fields" disabled={fieldsLocked}><legend>{uiText("读取权限")}</legend><div className="button-row">
       {(Object.keys(permissions) as AccessPermission[]).filter((key) => key !== 'logs' || logsAvailable).map((key) => <label className="inline-checkbox" key={key}>
         <input type="checkbox" checked={permissions[key]} disabled={!peer.active && !permissions[key]}
           onChange={(event) => setPermissions({ ...permissions, [key]: event.target.checked })} />{accessPermissions[key]}
       </label>)}
     </div></fieldset>
-    {(available.length > 0 || peer.account_grant_expires_at != null) && <fieldset className="service-access-fields" disabled={fieldsLocked}><legend>账号操作授权</legend>
-      <select className="input" aria-label="账号操作授权" value={grantMode} onChange={(event) => {
+    {(available.length > 0 || peer.account_grant_expires_at != null) && <fieldset className="service-access-fields" disabled={fieldsLocked}><legend>{uiText("账号操作授权")}</legend>
+      <select className="input" aria-label={uiText("账号操作授权")} value={grantMode} onChange={(event) => {
         const mode = event.target.value
         if (mode === 'keep' || mode === 'replace' || mode === 'revoke') setGrantMode(mode)
       }}>
-        <option value="keep">保持现有授权</option>
-        <option value="replace" disabled={!peer.active || !permissions.directory || !available.length}>设置授权</option>
-        <option value="revoke" disabled={peer.account_grant_expires_at == null}>撤销授权</option>
+        <option value="keep">{uiText("保持现有授权")}</option>
+        <option value="replace" disabled={!peer.active || !permissions.directory || !available.length}>{uiText("设置授权")}</option>
+        <option value="revoke" disabled={peer.account_grant_expires_at == null}>{uiText("撤销授权")}</option>
       </select>
       {replace && <><div className="button-row">{available.map((action) => <label className="inline-checkbox" key={action}>
         <input type="checkbox" checked={selected.includes(action)} onChange={(event) => setSelected(event.target.checked
           ? [...selected, action] : selected.filter((item) => item !== action))} />{actions[action]}
-      </label>)}</div><label className="field-label">有效期（小时）<input className="input" type="number" min={1} max={2160}
+      </label>)}</div><label className="field-label">{uiText("有效期（小时）")}<input className="input" type="number" min={1} max={2160}
         value={hours} onChange={(event) => setHours(event.target.value)} /></label></>}
-      {peer.directory && !permissions.directory && <p className="muted">取消服务目录会同时撤销该节点的账号操作授权。</p>}
+      {peer.directory && !permissions.directory && <p className="muted">{uiText("取消服务目录会同时撤销该节点的账号操作授权。")}</p>}
     </fieldset>}
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="modal-actions"><button type="button" className="btn btn-secondary" disabled={pending} onClick={onClose}>取消</button>
+    <div className="modal-actions"><button type="button" className="btn btn-secondary" disabled={pending} onClick={onClose}>{uiText("取消")}</button>
       {(outdated || conflict || acknowledged) && onReload && <button type="button" className="btn btn-secondary" disabled={pending || waiting}
-        onClick={onReload}>载入最新权限</button>}
+        onClick={onReload}>{uiText("载入最新权限")}</button>}
       <button type="button" className="btn btn-primary" disabled={!canSave}
-        onClick={() => void save()}>{pending ? '正在保存…' : '保存权限'}</button></div>
+        onClick={() => void save()}>{pending ? uiText("正在保存…") : uiText("保存权限")}</button></div>
   </Modal>
 }
 
@@ -1163,12 +1164,12 @@ export function OperationList({ operations }: { operations: Operation[] }) {
       <span className={`activity-ico ${operation.status === 'failed' && operation.reason !== 'RESTART_BEFORE_DISPATCH' ? 'warning' : ''}`}>
         <Icon name={operation.status === 'succeeded' ? 'check-circle' : 'activity'} size={18} /></span>
       <div className="activity-content">
-        <div className="activity-title"><strong>{actions[operation.action]}服务</strong><LocalOperationBadge operation={operation} /></div>
+        <div className="activity-title"><strong>{actions[operation.action]}{uiText("服务")}</strong><LocalOperationBadge operation={operation} /></div>
         <small>{timestamp(operation.updated_at)}</small>
         {message && <p className="operation-message">{message}</p>}
-        <details><summary>操作标识</summary><CopyValue value={operation.id} /></details>
+        <details><summary>{uiText("操作标识")}</summary><CopyValue value={operation.id} /></details>
       </div>
     </div>
   })}</div>
-    : <EmptyState icon="clock" title="还没有操作记录">从这里发起的操作会在执行后留下记录。</EmptyState>
+    : <EmptyState icon="clock" title={uiText("还没有操作记录")}>{uiText("从这里发起的操作会在执行后留下记录。")}</EmptyState>
 }

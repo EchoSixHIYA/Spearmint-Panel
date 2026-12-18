@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { compareMemberDirectories, memberDirectoryDifferences, memberPanelOrigin, type DirectoryMember, type MemberDirectoryVersion } from './grove-directory.ts'
 import { deploymentWebDifference, rolloutLabels, type ReleaseCandidate } from './release-compatibility.ts'
 
@@ -15,8 +16,8 @@ type Evidence = {
   web?: { status: string; build: string | null; package_match?: boolean; package_web_sha256?: string }
   directory?: MemberDirectoryVersion
 }
-export const queryLabels = { 'no-mesh': '无可用 Mesh 配置', 'route-changed': 'Mesh 路径已变更',
-  'connection-unconfirmed': 'Mesh 连接待确认', 'not-queried': '尚未查询', unsupported: '节点版本未提供状态', unavailable: '暂时无法读取' }
+export const queryLabels = { get 'no-mesh'() { return uiText("无可用 Mesh 配置") }, get 'route-changed'() { return uiText("Mesh 路径已变更") },
+  get 'connection-unconfirmed'() { return uiText("Mesh 连接待确认") }, get 'not-queried'() { return uiText("尚未查询") }, get unsupported() { return uiText("节点版本未提供状态") }, get unavailable() { return uiText("暂时无法读取") } }
 type ReportRow = { name?: string; observedAt?: string; evidence?: Evidence; query?: keyof typeof queryLabels;
   rollout?: keyof typeof rolloutLabels; path?: string[] }
 type Candidate = Pick<ReleaseCandidate, 'version' | 'commit' | 'schema'> & { archives?: string; webSha256?: string }
@@ -82,11 +83,11 @@ function evidence(value: Record<string, unknown>): Evidence {
 }
 
 export function parseDeploymentReport(text: string): DeploymentReport {
-  if (text.length > MAX_DEPLOYMENT_REPORT_SIZE) throw new Error('核对报告超过 1 MiB。')
+  if (text.length > MAX_DEPLOYMENT_REPORT_SIZE) throw new Error(uiText("核对报告超过 1 MiB。"))
   const value: unknown = JSON.parse(text)
   if (!record(value) || value.version !== 1 || !date(value.generated_at) || !record(value.source) || !Array.isArray(value.nodes)
       || (value.grove_id !== undefined && !matches(value.grove_id, groveId))
-      || (value.source.node_id !== undefined && !matches(value.source.node_id, nodeId))) throw new Error('版本核对报告格式无效。')
+      || (value.source.node_id !== undefined && !matches(value.source.node_id, nodeId))) throw new Error(uiText("版本核对报告格式无效。"))
   const rows = new Map<string, ReportRow>()
   const candidate = candidateMetadata(value.candidate)
   const source = value.source.node_id
@@ -95,7 +96,7 @@ export function parseDeploymentReport(text: string): DeploymentReport {
     rollout: candidate && knownLabel(rolloutLabels, value.source.candidate_status) })
   for (const row of value.nodes) {
     if (!record(row) || !matches(row.node_id, nodeId) || rows.has(row.node_id) || typeof row.status !== 'string') {
-      throw new Error('节点标识无效或重复。')
+      throw new Error(uiText("节点标识无效或重复。"))
     }
     const observation = row.status === 'reported' && record(row.observation) ? row.observation : undefined
     const observedAt = date(observation?.received_at) ? observation.received_at : undefined
@@ -112,12 +113,12 @@ export function parseDeploymentReport(text: string): DeploymentReport {
   let directorySnapshot: DeploymentReport['directorySnapshot']
   if (members !== undefined) {
     const directory = source ? rows.get(source)?.evidence?.directory : undefined
-    if (!directory || !value.grove_id || !Array.isArray(members) || members.length > 64) throw new Error('成员目录快照格式无效。')
+    if (!directory || !value.grove_id || !Array.isArray(members) || members.length > 64) throw new Error(uiText("成员目录快照格式无效。"))
     const ids = new Set<string>()
     const entries = members.map((member: unknown): DirectoryMember => {
       if (!record(member) || !matches(member.node_id, nodeId) || ids.has(member.node_id)
           || typeof member.origin !== 'string' || memberPanelOrigin(member.origin) !== member.origin
-          || (member.enabled !== 0 && member.enabled !== 1)) throw new Error('成员目录快照条目无效或重复。')
+          || (member.enabled !== 0 && member.enabled !== 1)) throw new Error(uiText("成员目录快照条目无效或重复。"))
       ids.add(member.node_id)
       return { node_id: member.node_id, origin: member.origin, enabled: member.enabled }
     })

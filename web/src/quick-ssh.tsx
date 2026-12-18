@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -24,15 +25,15 @@ function decode(data: string) {
 }
 function terminalError(failure: unknown) {
   if (failure instanceof ApiError) {
-    if (failure.code === 'TERMINAL_CLOSED') return '终端会话已结束，请重新连接。'
-    if (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 404) return '目标节点需要先通过 Grove 群组更新升级，才能打开快速 SSH。'
-    if (failure.code === 'HOST_PERMISSION') return '目标节点的运行账号没有访问该文件的权限。'
-    if (failure.code === 'TERMINAL_IO') return '目标节点暂时无法读写终端或文件。'
-    if (failure.code === 'CONFLICT') return '文件或会话状态已变化，请刷新后重试。'
-    if (failure.code === 'DENIED') return '请使用当前 Grove 的管理员账号，并确认目标节点仍在 Grove 中。'
-    if (['OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT'].includes(failure.code ?? '')) return '到目标节点的 Mesh 连接暂时不可用。'
+    if (failure.code === 'TERMINAL_CLOSED') return uiText("终端会话已结束，请重新连接。")
+    if (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 404) return uiText("目标节点需要先通过 Grove 群组更新升级，才能打开快速 SSH。")
+    if (failure.code === 'HOST_PERMISSION') return uiText("目标节点的运行账号没有访问该文件的权限。")
+    if (failure.code === 'TERMINAL_IO') return uiText("目标节点暂时无法读写终端或文件。")
+    if (failure.code === 'CONFLICT') return uiText("文件或会话状态已变化，请刷新后重试。")
+    if (failure.code === 'DENIED') return uiText("请使用当前 Grove 的管理员账号，并确认目标节点仍在 Grove 中。")
+    if (['OFFLINE', 'NO_ROUTE', 'ROUTE_LOST', 'TIMEOUT'].includes(failure.code ?? '')) return uiText("到目标节点的 Mesh 连接暂时不可用。")
   }
-  return '暂时无法完成操作，请检查节点连接后重试。'
+  return uiText("暂时无法完成操作，请检查节点连接后重试。")
 }
 
 function request<T>(connection: Connection, session: Session, action: string, body: object, signal?: AbortSignal) {
@@ -52,7 +53,7 @@ export default function QuickSSH({ targetId, visible, onRetain }: { targetId: st
   useEffect(() => {
     if (connection?.graftChannel && !grafts.error && connection.graftChannel !== activeChannel) {
       setConnection(undefined)
-      setError('嫁接已断开或路径已变更，原会话已结束。')
+      setError(uiText("嫁接已断开或路径已变更，原会话已结束。"))
       onRetain(false)
     }
   }, [connection, activeChannel, grafts.error])
@@ -92,11 +93,11 @@ export default function QuickSSH({ targetId, visible, onRetain }: { targetId: st
   return <>
     {error && <Notice tone="amber">{error}</Notice>}
     {!connection ? <Panel>
-      {opening && <Loading label="正在连接目标节点…" />}
+      {opening && <Loading label={uiText("正在连接目标节点…")} />}
       <div className="button-row quick-ssh-connect">
         {selected && <strong>{selected.name}</strong>}
         <button className="btn btn-primary" disabled={!selected || opening} onClick={() => void connect()}>
-          <Icon name="terminal" size={16} />{opening ? '正在连接…' : '打开终端'}
+          <Icon name="terminal" size={16} />{opening ? uiText("正在连接…") : uiText("打开终端")}
         </button>
       </div>
     </Panel> : <SSHWorkspace key={connection.id} connection={connection} visible={visible} close={() => {
@@ -131,7 +132,7 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
     } catch (failure) {
       if (released.current) close()
       else if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
-      else setError(`断开连接失败。${terminalError(failure)}`)
+      else setError(uiText("断开连接失败。{0}", terminalError(failure)))
     } finally { closingRequest.current = false; setClosing(false) }
   }
 
@@ -191,7 +192,7 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
           || (!failure.code && failure.status >= 500)
         if (transient) {
           if (++failures >= 3) setError(failure instanceof ApiError && failure.code === 'TERMINAL_IO'
-            ? '目标节点暂时无法读写终端，正在重试…' : '正在重连终端…')
+            ? uiText("目标节点暂时无法读写终端，正在重试…") : uiText("正在重连终端…"))
           schedule(Math.min(failures * 500, 2500))
         } else {
           setError(terminalError(failure)); stopped = true
@@ -216,15 +217,15 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
   }, [connection, session, onUnauthorized])
 
   return <div className="quick-ssh-workspace">
-    <Tabs label="终端工作区" current={tab} onChange={setTab} items={[{ id: 'terminal', label: '终端' }, { id: 'files', label: '文件' }]} />
+    <Tabs label={uiText("终端工作区")} current={tab} onChange={setTab} items={[{ id: 'terminal', label: uiText("终端") }, { id: 'files', label: uiText("文件") }]} />
     <div hidden={tab !== 'terminal'}>
-    <Panel className="quick-ssh-console" title={`${connection.name} · 终端`} action={<div className="button-row">
-      <button className="btn btn-secondary" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}>清屏</button>
-      <button className="btn btn-secondary" disabled={closing} onClick={() => void closeSession()}>{ended ? '关闭已结束的会话' : closing ? '正在断开…' : '断开连接'}</button>
+    <Panel className="quick-ssh-console" title={uiText("{0} · 终端", connection.name)} action={<div className="button-row">
+      <button className="btn btn-secondary" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}>{uiText("清屏")}</button>
+      <button className="btn btn-secondary" disabled={closing} onClick={() => void closeSession()}>{ended ? uiText("关闭已结束的会话") : closing ? uiText("正在断开…") : uiText("断开连接")}</button>
     </div>}>
       {error && <Notice tone="amber">{error}</Notice>}
-      {ended && !error && <p className="muted">终端会话已结束。</p>}
-      <div className="quick-ssh-terminal" ref={container} aria-label={`${connection.name} 交互终端`} />
+      {ended && !error && <p className="muted">{uiText("终端会话已结束。")}</p>}
+      <div className="quick-ssh-terminal" ref={container} aria-label={uiText("{0} 交互终端", connection.name)} />
     </Panel>
     </div>
     {!ended && <div hidden={tab !== 'files'}><FileBrowser connection={connection} visible={visible} /></div>}
@@ -262,7 +263,7 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
   }
   useEffect(() => { void perform(() => browse('')) }, [connection.id])
   async function download(file: FileEntry, editing: boolean) {
-    if (editing && file.size > 512 * 1024) { setError('文件较大，请下载后编辑并重新上传。'); return }
+    if (editing && file.size > 512 * 1024) { setError(uiText("文件较大，请下载后编辑并重新上传。")); return }
     const chunks: Uint8Array<ArrayBuffer>[] = []
     let offset = 0
     do {
@@ -270,7 +271,7 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
       const part = await files<FileChunk>({ operation: 'read', path: file.path, version: file.version, offset })
       const data = decode(part.data)
       chunks.push(data); offset = part.offset
-      setProgress(`正在读取 ${file.name} · ${bytes(offset)} / ${bytes(file.size)}`)
+      setProgress(uiText("正在读取 {0} · {1} / {2}", file.name, bytes(offset), bytes(file.size)))
       if (!data.length) break
     } while (offset < file.size)
     const blob = new Blob(chunks)
@@ -281,7 +282,7 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
         const text = new TextDecoder('utf-8', { fatal: true }).decode(data)
         setEditor({ file, text, original: text })
       }
-      catch { setError('文件不是 UTF-8 文本，请下载后使用对应工具编辑。') }
+      catch { setError(uiText("文件不是 UTF-8 文本，请下载后使用对应工具编辑。")) }
     } else {
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a'); anchor.href = url; anchor.download = file.name; anchor.click()
@@ -300,7 +301,7 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
       const offset = result.offset
       const chunk = new Uint8Array(await data.slice(offset, offset + 8192).arrayBuffer())
       result = await files({ operation: 'write', transfer, offset, data: encode(chunk) })
-      setProgress(`正在保存 ${name} · ${bytes(result.offset)} / ${bytes(data.size)}`)
+      setProgress(uiText("正在保存 {0} · {1} / {2}", name, bytes(result.offset), bytes(data.size)))
     }
     await files({ operation: 'finish', transfer })
     const refreshed = await browse(listing.path)
@@ -313,22 +314,22 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
   }
   function navigate(event: FormEvent) { event.preventDefault(); void perform(() => browse(path)) }
   const entries = [...(listing?.items ?? [])].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
-  return <Panel className="quick-ssh-files" title="文件" action={<div className="button-row">
-    <button className="btn btn-secondary" disabled={busy || !listing?.parent} onClick={() => void perform(() => browse(listing!.parent!))}>上一级</button>
-    <button className="btn btn-secondary" disabled={busy} onClick={() => void perform(() => browse(listing?.path ?? ''))}>刷新</button>
-    <button className="btn btn-secondary" disabled={busy || !listing} onClick={() => uploadInput.current?.click()}>上传文件</button>
+  return <Panel className="quick-ssh-files" title={uiText("文件")} action={<div className="button-row">
+    <button className="btn btn-secondary" disabled={busy || !listing?.parent} onClick={() => void perform(() => browse(listing!.parent!))}>{uiText("上一级")}</button>
+    <button className="btn btn-secondary" disabled={busy} onClick={() => void perform(() => browse(listing?.path ?? ''))}>{uiText("刷新")}</button>
+    <button className="btn btn-secondary" disabled={busy || !listing} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</button>
     <input ref={uploadInput} type="file" hidden onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ''
       if (file) void perform(async () => {
         const previous = listing?.items.find(item => item.name === file.name)
-        if (previous && !window.confirm(`覆盖 ${file.name}？`)) return
+        if (previous && !window.confirm(uiText("覆盖 {0}？", file.name))) return
         await upload(file.name, file, previous)
       })
     }} />
   </div>}>
     <form className="quick-ssh-path" onSubmit={navigate}>
-      <input className="input" aria-label="目标目录路径" value={path} onChange={event => setPath(event.target.value)} />
-      <button className="btn btn-secondary" disabled={busy}>打开目录</button>
+      <input className="input" aria-label={uiText("目标目录路径")} value={path} onChange={event => setPath(event.target.value)} />
+      <button className="btn btn-secondary" disabled={busy}>{uiText("打开目录")}</button>
     </form>
     {!!listing?.drives.length && <div className="button-row quick-ssh-drives">{listing.drives.map(drive => <button key={drive} className="btn btn-secondary btn-small" disabled={busy}
       onClick={() => void perform(() => browse(drive))}>{drive}</button>)}</div>}
@@ -337,26 +338,26 @@ function FileBrowser({ connection, visible }: { connection: Connection; visible:
     <div className={`quick-ssh-file-columns ${editor ? 'has-editor' : ''}`}>
     {editor && <div className="stack-small quick-ssh-edit-pane">
       <strong>{editor.file.path}</strong>
-      <textarea className="input quick-ssh-editor" aria-label="文件内容" value={editor.text} disabled={busy}
+      <textarea className="input quick-ssh-editor" aria-label={uiText("文件内容")} value={editor.text} disabled={busy}
         onChange={event => setEditor({ ...editor, text: event.target.value })} spellCheck={false} />
       <div className="button-row"><button className="btn btn-primary" disabled={busy}
-        onClick={() => void perform(() => upload(editor.file.name, new Blob([editor.text]), editor.file))}>保存文件</button>
-        <button className="btn btn-secondary" disabled={busy} onClick={() => { if (!editor || editor.text === editor.original || allowNavigation()) setEditor(undefined) }}>关闭编辑</button></div>
+        onClick={() => void perform(() => upload(editor.file.name, new Blob([editor.text]), editor.file))}>{uiText("保存文件")}</button>
+        <button className="btn btn-secondary" disabled={busy} onClick={() => { if (!editor || editor.text === editor.original || allowNavigation()) setEditor(undefined) }}>{uiText("关闭编辑")}</button></div>
     </div>}
-    <div className="table-wrap quick-ssh-list"><table className="data-table"><thead><tr><th>名称</th><th>大小</th><th>操作</th></tr></thead>
+    <div className="table-wrap quick-ssh-list"><table className="data-table"><thead><tr><th>{uiText("名称")}</th><th>{uiText("大小")}</th><th>{uiText("操作")}</th></tr></thead>
       <tbody>{entries.map(file => <tr key={file.path}>
         <td>{file.directory ? <button className="text-link quick-ssh-folder" disabled={busy}
           onClick={() => void perform(() => browse(file.path))}><Icon name="folder" size={16} />{file.name}</button> : file.name}</td>
         <td>{file.directory ? '—' : bytes(file.size)}</td>
         <td>{!file.directory && <div className="button-row">
-          <button className="btn btn-secondary btn-small" disabled={busy} onClick={() => void perform(() => download(file, true))}>编辑</button>
-          <button className="btn btn-secondary btn-small" disabled={busy} onClick={() => void perform(() => download(file, false))}>下载</button>
-          <button className="btn btn-secondary btn-small" onClick={() => void navigator.clipboard.writeText(file.path).catch(() => setError('浏览器未允许复制路径。'))}>复制路径</button>
+          <button className="btn btn-secondary btn-small" disabled={busy} onClick={() => void perform(() => download(file, true))}>{uiText("编辑")}</button>
+          <button className="btn btn-secondary btn-small" disabled={busy} onClick={() => void perform(() => download(file, false))}>{uiText("下载")}</button>
+          <button className="btn btn-secondary btn-small" onClick={() => void navigator.clipboard.writeText(file.path).catch(() => setError(uiText("浏览器未允许复制路径。")))}>{uiText("复制路径")}</button>
         </div>}</td>
       </tr>)}</tbody></table>
-      {listing && !entries.length && <p className="muted">当前目录为空。</p>}
+      {listing && !entries.length && <p className="muted">{uiText("当前目录为空。")}</p>}
       {listing?.next_offset != null && <button className="btn btn-secondary" disabled={busy}
-        onClick={() => void perform(() => browse(listing.path, listing.next_offset!))}>下一页</button>}
+        onClick={() => void perform(() => browse(listing.path, listing.next_offset!))}>{uiText("下一页")}</button>}
     </div></div>
   </Panel>
 }

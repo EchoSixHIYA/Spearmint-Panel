@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 // A reliable, ordered DTLS data channel. Keep the same local MessagePort for
 // status, merge and export messages, even when a 256 KiB export needs many frames.
 const maxMessage = 1024 * 1024
@@ -26,15 +27,15 @@ export class GraftChannel {
       open(this.ports.port1)
     }
     wire.onmessage = e => {
-      try { this.read(e.data) } catch { this.end('对方发送的连接数据不完整。') }
+      try { this.read(e.data) } catch { this.end(uiText("对方发送的连接数据不完整。")) }
     }
-    wire.onclose = wire.onerror = () => this.end('对方已断开连接。')
+    wire.onclose = wire.onerror = () => this.end(uiText("对方已断开连接。"))
     this.pc.onconnectionstatechange = () => {
-      if (this.pc.connectionState === 'failed') this.end('浏览器之间无法直连。请在同一台电脑或同一局域网打开两侧面板后重试。')
+      if (this.pc.connectionState === 'failed') this.end(uiText("浏览器之间无法直连。请在同一台电脑或同一局域网打开两侧面板后重试。"))
     }
     this.ports.port2.onmessage = e => {
       if (this.closed) return
-      try { this.write(e.data) } catch { this.end('发送失败，请重新连接。') }
+      try { this.write(e.data) } catch { this.end(uiText("发送失败，请重新连接。")) }
     }
   }
   private end(reason: string) {
@@ -78,7 +79,7 @@ export class GraftChannel {
   }
   private waiting() {
     if (!this.opened && !this.closed)
-      this.timer = setTimeout(() => this.end('直连超时。请在同一台电脑或同一局域网打开两侧面板后重试。'), 25000)
+      this.timer = setTimeout(() => this.end(uiText("直连超时。请在同一台电脑或同一局域网打开两侧面板后重试。")), 25000)
   }
   async describe(offer?: string) {
     const pc = this.pc
@@ -88,7 +89,7 @@ export class GraftChannel {
     for (let n = 0; !this.closed && pc.iceGatheringState !== 'complete' && n < 50; n++)
       await new Promise(resolve => setTimeout(resolve, 100))
     const sdp = pc.localDescription?.sdp
-    if (this.closed || !sdp?.includes('a=candidate:')) throw Error('浏览器没有提供可用的直连地址。请检查 WebRTC 设置。')
+    if (this.closed || !sdp?.includes('a=candidate:')) throw Error(uiText("浏览器没有提供可用的直连地址。请检查 WebRTC 设置。"))
     return sdp
   }
   async complete(answer: string) {

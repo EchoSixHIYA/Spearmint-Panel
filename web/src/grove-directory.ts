@@ -42,21 +42,10 @@ export function memberPanelOrigin(value: string) {
   return panelOrigin(value.trim())?.origin
 }
 
-export function publicPanelLabel(value: string | undefined) {
-  if (!value) return '暂无面板地址'
-  const url = panelOrigin(value)
-  if (!url) return '暂无面板地址'
-  const host = url.hostname.toLowerCase().replace(/\.$/, '')
-  if (host.startsWith('[')) return /^\[[23][0-9a-f]{3}:/.test(host) ? url.host : '无公网 IP'
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
-    const [a, b, c] = host.split('.').map(Number)
-    const privateAddress = a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0)) || (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
-      (a === 203 && b === 0 && c === 113)
-    return privateAddress ? '无公网 IP' : url.host
-  }
-  return host.includes('.') && !/\.(localhost|local|internal|lan|home\.arpa)$/.test(host) ? url.host : '无公网 IP'
+export function httpsPanelAddress(value: string | undefined) {
+  const url = value ? panelOrigin(value) : undefined
+  if (!url) return undefined
+  return url.port ? url.origin : url.origin + ':443'
 }
 
 export function groveDirectory(grove: DirectoryResponse, roster: DirectoryResponse, admin: boolean, now = Date.now()) {

@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 
@@ -6,7 +7,7 @@ export async function digestFile(file: File, progress: (size: number) => void, a
   const hash = sha256.create()
   const step = 1024 * 1024
   for (let offset = 0; offset < file.size; offset += step) {
-    if (!alive()) throw new Error('文件读取已暂停，可重新选择文件后继续。')
+    if (!alive()) throw new Error(uiText("文件读取已暂停，可重新选择文件后继续。"))
     hash.update(new Uint8Array(await file.slice(offset, offset + step).arrayBuffer()))
     progress(Math.min(offset + step, file.size))
     // Keep input and paint responsive even for multi-hundred-megabyte archives.
@@ -29,7 +30,7 @@ export function deploymentBackoff(signal: AbortSignal, onWaiting: (waiting: bool
       signal.throwIfAborted()
       const now = performance.now()
       deadline ||= now + 120_000
-      if (now >= deadline) throw new Error('目标节点长时间未响应，已保存上传进度，可继续部署。')
+      if (now >= deadline) throw new Error(uiText("目标节点长时间未响应，已保存上传进度，可继续部署。"))
       onWaiting(true)
       const delay = Math.min(deadline - now, Math.min(5000, 600 * 2 ** attempts++) + Math.random() * 250)
       await new Promise<void>((resolve, reject) => {

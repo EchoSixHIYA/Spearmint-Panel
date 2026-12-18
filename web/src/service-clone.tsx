@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useState } from 'react'
 import { api, ApiError, type Session } from './api'
 import { sessionScope } from './membership'
@@ -50,12 +51,12 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
   const targetNode = candidates.find(node => node.id === target)
   const label = (id: string) => listedNodes.find(node => node.id === id)?.name ?? id
   function reason(id: string) {
-    if (!query.split(',').includes(id)) return '未连通'
+    if (!query.split(',').includes(id)) return uiText("未连通")
     const result = capabilities[id]
-    if (result === undefined) return '核对中…'
-    if (!result) return '暂不可用'
-    if (!result.clone) return '需更新面板'
-    if (!result.platform || result.platform !== plan?.clone.platform) return result.platform || '平台不支持'
+    if (result === undefined) return uiText("核对中…")
+    if (!result) return uiText("暂不可用")
+    if (!result.clone) return uiText("需更新面板")
+    if (!result.platform || result.platform !== plan?.clone.platform) return result.platform || uiText("平台不支持")
     return ''
   }
 
@@ -70,7 +71,7 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
         if (signal.aborted) return
         if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
         setError(failure instanceof ApiError && ['INVALID_REQUEST', 'UNSUPPORTED_METHOD'].includes(failure.code ?? '')
-          ? '源节点需要更新 Spearmint 后才能克隆服务。' : workspaceError(failure))
+          ? uiText("源节点需要更新 Spearmint 后才能克隆服务。") : workspaceError(failure))
       })
     return () => controller.abort()
   }, [source, serviceId, session, onUnauthorized, job, revision])
@@ -109,7 +110,7 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
         if (controller.signal.aborted) return
         if (failure instanceof ApiError && failure.status === 401) { onUnauthorized(); return }
         if (failure instanceof ApiError && failure.status === 404) { setError(failure.message); setReceipt(undefined); return }
-        setError('正在重新查询克隆进度…')
+        setError(uiText("正在重新查询克隆进度…"))
       }
       timer = window.setTimeout(() => void read(), 1200)
     }
@@ -137,55 +138,55 @@ export function CloneService({ source, serviceId, name, nodeName, onClose }: {
   }
   const href = receipt?.service_id && withReturn(receipt.target === local.data?.node_id
     ? localServiceHref(receipt.service_id) : remoteServiceHref(receipt.target, receipt.service_id))
-  return <Modal className="service-clone" title={'克隆服务 · ' + name} onClose={() => { if (!busy) onClose() }}>
+  return <Modal className="service-clone" title={uiText("克隆服务 ·") + " " + name} onClose={() => { if (!busy) onClose() }}>
     {error && <Notice tone="amber">{error}</Notice>}
     {job ? <>
       {receipt ? <div className="stack" role="status">
         <div className="clone-route"><Icon name="server" size={17} />{nodeName}<Icon name="arrow-right" size={15} />
           <strong>{label(receipt.target)} · {receipt.name}</strong></div>
-        <strong>{receipt.waiting ? '正在等待节点响应，稍后自动重试' : receipt.phase}</strong>
-        {receipt.size > 0 && <div><progress value={receipt.received} max={receipt.size} aria-label="克隆传输进度" />
+        <strong>{receipt.waiting ? uiText("正在等待节点响应，稍后自动重试") : receipt.phase}</strong>
+        {receipt.size > 0 && <div><progress value={receipt.received} max={receipt.size} aria-label={uiText("克隆传输进度")} />
           <small>{bytes(receipt.received)} / {bytes(receipt.size)}</small></div>}
         {receipt.error && <Notice tone="amber">{receipt.error}</Notice>}
-        {receipt.status === 'running' && <small className="muted">收起后继续执行。再次打开此服务的克隆窗口可查看进度。</small>}
+        {receipt.status === 'running' && <small className="muted">{uiText("收起后继续执行。再次打开此服务的克隆窗口可查看进度。")}</small>}
       </div> : !error && <Loading />}
       <div className="modal-actions">
         {receipt?.status !== 'running' && (receipt || error) && <button type="button" className="btn btn-secondary" onClick={() => {
           remember(); setReceipt(undefined); setTarget(''); setCapabilities({}); setError('')
-        }}>新建克隆</button>}
-        {href ? <a className="btn btn-primary" href={href} onClick={onClose}>查看目标服务<Icon name="arrow-right" size={15} /></a>
-          : <button type="button" className="btn btn-primary" onClick={onClose}>{receipt?.status === 'running' ? '收起' : '关闭'}</button>}
+        }}>{uiText("新建克隆")}</button>}
+        {href ? <a className="btn btn-primary" href={href} onClick={onClose}>{uiText("查看目标服务")}<Icon name="arrow-right" size={15} /></a>
+          : <button type="button" className="btn btn-primary" onClick={onClose}>{receipt?.status === 'running' ? uiText("收起") : uiText("关闭")}</button>}
       </div>
     </> : <>
       {plan ? <form className="stack" onSubmit={event => { event.preventDefault(); void submit() }}>
         <div className="clone-route"><Icon name="server" size={17} /><strong>{nodeName}</strong><Badge tone="green">{plan.clone.platform}</Badge></div>
-        <div className="clone-fields"><label>目标节点<select className="input" value={target} disabled={busy} required
+        <div className="clone-fields"><label>{uiText("目标节点")}<select className="input" value={target} disabled={busy} required
           onChange={event => setTarget(event.target.value)}>
-          <option value="">选择同系统、同架构节点</option>
+          <option value="">{uiText("选择同系统、同架构节点")}</option>
           {candidates.map(node => <option key={node.id} value={node.id} disabled={!!reason(node.id)}>
             {node.name}{reason(node.id) ? ' · ' + reason(node.id) : ''}</option>)}
         </select></label>
-        <label>副本名称<input className="input" required maxLength={80} disabled={busy} value={newName}
+        <label>{uiText("副本名称")}<input className="input" required maxLength={80} disabled={busy} value={newName}
           onChange={event => setName(event.target.value)} /></label></div>
         <div className="clone-summary">
-          {plan.directory && <div><span>复制目录</span><code>{plan.directory}</code></div>}
-          {plan.clone.config_path && <div><span>配置文件</span><code>{plan.clone.config_path}</code></div>}
-          <div><span>开机自启</span><strong>{plan.clone.autostart ? '开启' : '关闭'}</strong></div>
-          <details><summary>启动与就绪检查</summary>
+          {plan.directory && <div><span>{uiText("复制目录")}</span><code>{plan.directory}</code></div>}
+          {plan.clone.config_path && <div><span>{uiText("配置文件")}</span><code>{plan.clone.config_path}</code></div>}
+          <div><span>{uiText("开机自启")}</span><strong>{plan.clone.autostart ? uiText("开启") : uiText("关闭")}</strong></div>
+          <details><summary>{uiText("启动与就绪检查")}</summary>
             {plan.options.prepare && <pre>{plan.options.prepare}</pre>}
-            <pre>{plan.command}</pre><small>就绪检查 · {plan.options.readiness.mode === 'process' ? '进程持续运行' : plan.options.readiness.mode}</small>
+            <pre>{plan.command}</pre><small>{uiText("就绪检查 ·")} {plan.options.readiness.mode === 'process' ? uiText("进程持续运行") : plan.options.readiness.mode}</small>
           </details>
         </div>
         <p className="muted tiny">{plan.kind === 'docker'
-          ? '目标节点拉取并核对相同镜像，用原命令启动独立容器。不会复制数据卷。'
-          : '代码和配置可能包含密钥。' +
-            (plan.options.data_paths.length ? '持久化目录 ' + plan.options.data_paths.join('、') + ' 仅复制已声明的配置文件。' : '请确认目录中没有需要排除的业务数据。')}
-          副本将立即启动，源服务保持原状。</p>
+          ? uiText("目标节点拉取并核对相同镜像，用原命令启动独立容器。不会复制数据卷。")
+          : uiText("代码和配置可能包含密钥。") +
+            (plan.options.data_paths.length ? uiText("持久化目录") + " " + plan.options.data_paths.join('、') + " " + uiText("仅复制已声明的配置文件。") : uiText("请确认目录中没有需要排除的业务数据。"))}
+          {uiText("副本将立即启动，源服务保持原状。")}</p>
         <div className="modal-actions"><button type="button" className="btn btn-secondary" disabled={busy}
-          onClick={() => { setCapabilities({}); reload(value => value + 1) }}>重新检查</button>
+          onClick={() => { setCapabilities({}); reload(value => value + 1) }}>{uiText("重新检查")}</button>
           <button className="btn btn-primary" disabled={!targetNode || !!reason(target) || !newName.trim() || busy}>
-            <Icon name="copy" size={15} />{busy ? '正在提交…' : '克隆并启动'}</button></div>
-      </form> : error ? <div className="modal-actions"><button className="btn btn-secondary" onClick={() => reload(value => value + 1)}>重新检查</button></div> : <Loading />}
+            <Icon name="copy" size={15} />{busy ? uiText("正在提交…") : uiText("克隆并启动")}</button></div>
+      </form> : error ? <div className="modal-actions"><button className="btn btn-secondary" onClick={() => reload(value => value + 1)}>{uiText("重新检查")}</button></div> : <Loading />}
     </>}
   </Modal>
 }

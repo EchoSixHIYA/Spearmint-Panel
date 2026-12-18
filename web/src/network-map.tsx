@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { graftGroups, type NodeView } from './console-data'
@@ -61,10 +62,10 @@ function graftColor(node?: NodeView) {
 export function GraftLegend({ nodes }: { nodes: NodeView[] }) {
   const groups = graftGroups(nodes.map(n => n.peer))
   if (!groups.length) return null
-  return <a className="graft-legend" href="#/federation"><span>本 Grove</span>
+  return <a className="graft-legend" href="#/federation"><span>{uiText("本 Grove")}</span>
     {groups.map(({ realm, name, depth, hue, count }) =>
-      <span key={realm} style={{ '--graft-hue': hue } as CSSProperties} title={name + ' · ' + depth + ' 层嫁接'}>{name} · {count} 台</span>
-    )} 管理嫁接 ↗
+      <span key={realm} style={{ '--graft-hue': hue } as CSSProperties} title={name + ' · ' + depth + " " + uiText("层嫁接")}>{name} · {count} {uiText("台")}</span>
+    )} {uiText("管理嫁接 ↗")}
   </a>
 }
 
@@ -142,15 +143,15 @@ function NetworkPreview({ current, levels, byId, links, paths }: {
     top: Math.min(bounds.top, y), bottom: Math.max(bounds.bottom, y) }), { left: 0, right: 0, top: 0, bottom: 0 })
   const width = extent.right - extent.left + 128, height = extent.bottom - extent.top + 118
 
-  return <div className="mesh-preview" role="group" aria-label={`已报告的网络拓扑，${positions.length} 个节点，${links.length} 条链路`}
+  return <div className="mesh-preview" role="group" aria-label={uiText("已报告的网络拓扑，{0} 个节点，{1} 条链路", positions.length, links.length)}
     style={{ width, height }}>
     <Connections byId={byId} links={links} radial />
     {positions.map(({ id, x, y }) => {
       const node = byId.get(id)
       const name = node?.name ?? shortId(id)
-      const status = node ? nodeConnectionLabel(node) : '路径中继'
+      const status = node ? nodeConnectionLabel(node) : uiText("路径中继")
       const latency = node?.status === 'online' ? node.peer?.rtt_ms : null
-      const label = [name, node?.local && '当前节点', status, latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ')
+      const label = [name, node?.local && uiText("当前节点"), status, latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ')
       const marker = <>
         <span className="mesh-preview-marker" data-mesh-node={id}>
           <Icon name={node ? nodeIcon(node) : 'route'} size={18} />
@@ -178,11 +179,11 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
   const latency = online ? node.peer?.rtt_ms : null
   const props = { style: graftColor(node), className: `mesh-node${node.peer?.graft ? ' is-graft' : ''}${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
     'data-mesh-node': plotted ? node.id : undefined, title: node.peer?.graft ? node.peer.graft.name + ' · ' + node.name : marker ? undefined : node.name,
-    'aria-label': marker ? [node.name, node.local && '当前节点', nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
+    'aria-label': marker ? [node.name, node.local && uiText("当前节点"), nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
   const card = marker ? <>
     <span className="mesh-node-icon"><Icon name={nodeIcon(node)} size={19} /></span>
     <span className="mesh-node-info"><strong>{node.name}</strong>
-      <small><span className="mesh-status-dot" />{node.local ? '当前节点'
+      <small><span className="mesh-status-dot" />{node.local ? uiText("当前节点")
         : latency != null ? `${latency.toFixed(1)} ms` : nodeConnectionLabel(node)}</small>
     </span>
   </> : <>
@@ -190,7 +191,7 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
     <span className="mesh-node-icon" title={nodeTypes[node.nodeType ?? 'generic'].label}><Icon name={nodeIcon(node)} size={21} /></span>
     <span className="mesh-node-info"><strong>{node.name}</strong></span>
     <span className="mesh-node-connection"><small><span className="mesh-status-dot" />{nodeConnectionLabel(node)}</small>
-      <small className="mesh-latency" title="心跳往返时间">{latency != null ? `${latency.toFixed(1)} ms` : node.local ? '本机' : '—'}</small></span>
+      <small className="mesh-latency" title={uiText("心跳往返时间")}>{latency != null ? `${latency.toFixed(1)} ms` : node.local ? uiText("本机") : '—'}</small></span>
     </span>
     <NodeResourceStats sample={sample} online={online} />
   </>
@@ -209,7 +210,7 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
     const rect = event.currentTarget.getBoundingClientRect()
     onNodeMenu(node, { x: rect.left + 20, y: rect.top + 30, trigger: event.target as HTMLElement })
   }}>{item}<button className="mesh-node-menu-button" type="button" data-mesh-menu
-    aria-label={`${node.name}的操作菜单`} aria-haspopup="menu" title="节点操作"
+    aria-label={uiText("{0}的操作菜单", node.name)} aria-haspopup="menu" title={uiText("节点操作")}
     onPointerDown={event => event.stopPropagation()} onClick={event => {
       event.stopPropagation()
       const rect = event.currentTarget.getBoundingClientRect()
@@ -218,9 +219,9 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
 }
 
 function MapRelay({ id, alternative }: { id: string; alternative: boolean }) {
-  return <div className="mesh-node mesh-relay" data-mesh-node={id} title={`${id} · ${alternative ? '备路经过' : '中继经过'}`}>
+  return <div className="mesh-node mesh-relay" data-mesh-node={id} title={`${id} · ${alternative ? uiText("备路经过") : uiText("中继经过")}`}>
     <span className="mesh-node-header"><span className="mesh-node-icon"><Icon name="route" size={21} /></span>
-      <span className="mesh-node-info"><strong>{shortId(id)}</strong></span><span className="mesh-node-connection"><small>状态未知</small><small>—</small></span></span>
+      <span className="mesh-node-info"><strong>{shortId(id)}</strong></span><span className="mesh-node-connection"><small>{uiText("状态未知")}</small><small>—</small></span></span>
     <NodeResourceStats online={false} />
   </div>
 }
@@ -249,7 +250,7 @@ function NodeRings({ current, depths, links, byId, resources, target, onNodeMenu
   const active = hover ?? focus
   const inspected = byId.get(active ?? current) ?? byId.get(current)
   const { cx, cy, width, height, cards, rings } = layout
-  return <div className={portrait ? 'mesh-rings is-portrait' : 'mesh-rings'} role="group" aria-label={`以当前节点为中心，${cards.length} 个节点，${links.length} 条链路`}
+  return <div className={portrait ? 'mesh-rings is-portrait' : 'mesh-rings'} role="group" aria-label={uiText("以当前节点为中心，{0} 个节点，{1} 条链路", cards.length, links.length)}
     style={{ width, height }}>
     {statsSlot && inspected && createPortal(<>
       <strong title={inspected.name}>{inspected.name}</strong>
@@ -289,7 +290,7 @@ export function NetworkMap({ mini = false, compact = false, rings = false, stats
 }) {
   const { nodes, current, paths, depths: rememberedDepths, edges } = useNetworkMemory(!onPick)
   const resources = useNodeResources(nodes, !mini)
-  if (!current) return <div className="mesh-map"><p className="mesh-map-message">正在读取本机节点…</p></div>
+  if (!current) return <div className="mesh-map"><p className="mesh-map-message">{uiText("正在读取本机节点…")}</p></div>
 
   const { depths, alternativeOnly, links } = reportedLinks(nodes, current, paths, rememberedDepths, edges, target, alternative)
   const levels = new Map<number, string[]>()
@@ -300,17 +301,17 @@ export function NetworkMap({ mini = false, compact = false, rings = false, stats
     else levels.set(depth, [id])
   }
   return <div className={`mesh-map${mini ? ' mesh-map-mini' : ''}${compact ? ' mesh-map-compact' : ''}`}>
-    {alternative && <div className="mesh-map-legend"><span><i />活动路径</span><span><i className="is-alternative" />已验证备路</span></div>}
+    {alternative && <div className="mesh-map-legend"><span><i />{uiText("活动路径")}</span><span><i className="is-alternative" />{uiText("已验证备路")}</span></div>}
     <NetworkCanvas mini={mini} compact={compact} current={current.id}
-      label={mini ? '节点关系画布' : compact ? '节点连接拓扑画布' : '网络拓扑画布'}>
+      label={mini ? uiText("节点关系画布") : compact ? uiText("节点连接拓扑画布") : uiText("网络拓扑画布")}>
       {mini ? <NetworkPreview current={current} levels={levels} byId={byId} links={links} paths={paths} />
         : rings && !alternative && !onPick ? <NodeRings current={current.id} depths={depths} links={links} byId={byId}
           resources={resources} target={target} onNodeMenu={onNodeMenu} statsSlot={statsSlot} />
-        : <div className="mesh-graph" role="group" aria-label={`已报告的网络拓扑，${depths.size} 个节点，${links.length} 条链路`}
+        : <div className="mesh-graph" role="group" aria-label={uiText("已报告的网络拓扑，{0} 个节点，{1} 条链路", depths.size, links.length)}
           style={compact ? { '--mesh-level-count': levels.size } as CSSProperties : undefined}>
           <Connections byId={byId} links={links} />
           {[...levels].map(([depth, members]) => <section className="mesh-level" key={depth}>
-            <h4 title="按连接关系排列；实际活动路径与跳数请查看节点的路径诊断">{depth === 0 ? '当前节点' : `第 ${depth} 层`}</h4>
+            <h4 title={uiText("按连接关系排列；实际活动路径与跳数请查看节点的路径诊断")}>{depth === 0 ? uiText("当前节点") : uiText("第 {0} 层", depth)}</h4>
             <div className="mesh-level-nodes">{members.map((id) => {
               const node = byId.get(id)
               return node ? <MapNode key={id} node={node} sample={resources.get(id)} plotted selected={id === target}

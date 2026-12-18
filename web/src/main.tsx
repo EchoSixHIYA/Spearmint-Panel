@@ -1,3 +1,4 @@
+import { uiText, useDisplay } from './i18n'
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ApiError, api, type Session } from './api'
@@ -40,12 +41,12 @@ function webAssetId(url: string, extension: 'js' | 'css') {
 const scriptId = webAssetId(import.meta.url, 'js')
 const stylesheetId = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href]')]
   .map((link) => webAssetId(link.href, 'css')).find(Boolean)
-const webBuild = import.meta.env.DEV ? '开发模式' : scriptId && stylesheetId ? `${scriptId} / ${stylesheetId}` : undefined
+const webBuild = () => import.meta.env.DEV ? uiText("开发模式") : scriptId && stylesheetId ? `${scriptId} / ${stylesheetId}` : undefined
 
 function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof useRoute>; onFactors: () => void; onSave: ReturnType<typeof usePreferences>['save'] }) {
   const { page, id, segments } = route
   const { session, onUnauthorized, admin } = useConsole()
-  if (!admin && adminPages.has(page)) return <Panel><EmptyState title="此页面仅对节点管理员开放" action={<a className="btn btn-primary" href="#/operations">查看我获准访问的服务</a>}>你可以提交已授权的远程操作，并管理自己的登录会话。</EmptyState></Panel>
+  if (!admin && adminPages.has(page)) return <Panel><EmptyState title={uiText("此页面仅对节点管理员开放")} action={<a className="btn btn-primary" href="#/operations">{uiText("查看我获准访问的服务")}</a>}>{uiText("你可以提交已授权的远程操作，并管理自己的登录会话。")}</EmptyState></Panel>
   switch (page) {
     case 'overview': return <OverviewPage />
     case 'governance': return <Governance key={id} split={id === 'split'} merge={id === 'merge'} />
@@ -56,7 +57,7 @@ function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof us
     case 'operations': return <><SectionNavigation page="operations" /><OperationCenter /></>
     case 'alerts': return <><SectionNavigation page="alerts" /><AlertsPage /></>
     case 'audit': return <><SectionNavigation page="audit" /><AuditPage /></>
-    case 'sessions': return <><PageHeading eyebrow="SECURITY / SESSIONS" title="我的会话" description="查看你的登录记录，及时关闭不再使用或无法确认的会话。" /><Sessions session={session} onUnauthorized={onUnauthorized} /></>
+    case 'sessions': return <><PageHeading eyebrow="SECURITY / SESSIONS" title={uiText("我的会话")} description={uiText("查看你的登录记录，及时关闭不再使用或无法确认的会话。")} /><Sessions session={session} onUnauthorized={onUnauthorized} /></>
     case 'identity': case 'access': return <><SectionNavigation page="identity" /><IdentityWorkspace onFactors={onFactors} /></>
     case 'account': return <AccountWorkspace section={id} onFactors={onFactors} onSave={onSave} />
     case 'settings': return <AccountWorkspace section="settings" onFactors={onFactors} onSave={onSave} />
@@ -66,6 +67,7 @@ function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof us
 }
 
 function App() {
+  useDisplay()
   const [setupEntry, setSetupEntry] = useState(takeSetupEntry)
   const [groveReturn, setGroveReturn] = useState(takeGroveReturn)
   const [setupStatus, setSetupStatus] = useState<{ required: boolean; link_expired: boolean; browser_setup?: boolean }>()
@@ -94,7 +96,7 @@ function App() {
       return status.required ? null : api<Session>('/session')
     }).then((current) => { if (active && current !== undefined) setSession(current) }).catch((failure) => {
       if (!active) return
-      if (!(failure instanceof ApiError && failure.status === 401)) setError('面板暂时不可用，请检查连接后重试。')
+      if (!(failure instanceof ApiError && failure.status === 401)) setError(uiText("面板暂时不可用，请检查连接后重试。"))
       setSetupStatus({ required: false, link_expired: false })
       setSession(null)
     })
@@ -109,7 +111,7 @@ function App() {
       if (destination !== null) location.hash = destination
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) expireSession()
-      else setError('暂时无法退出，请检查连接后重试。')
+      else setError(uiText("暂时无法退出，请检查连接后重试。"))
     } finally { setPending(false) }
   }
   function signedIn(current: Session) {
@@ -124,7 +126,7 @@ function App() {
       else setChangingFactors(true)
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) expireSession()
-      else setError('无法读取登录验证设置，请检查连接后重试。')
+      else setError(uiText("无法读取登录验证设置，请检查连接后重试。"))
     }
   }
   if (groveReturn) return <GroveReturn request={groveReturn} onSession={(current) => {
@@ -136,7 +138,7 @@ function App() {
     location.hash = quorumCode ? '#/access' : '#/auth-enroll'
     setSetupEntry({ token: '' }); setSetupStatus({ required: false, link_expired: false }); setSession(current)
   }} />
-  if (session === undefined) return <div className="initial-connection"><Brand /><Loading label="正在连接你的 Grove…" /></div>
+  if (session === undefined) return <div className="initial-connection"><Brand /><Loading label={uiText("正在连接你的 Grove…")} /></div>
   if (session && route.page === 'auth-enroll') return <FirstFactor session={session} onUnauthorized={expireSession}
     reauthenticating={pending} reauthenticationError={error} onReauthenticate={() => void signOut('#/auth-enroll')}
     onExit={(completed) => {
@@ -157,11 +159,11 @@ function App() {
     signedInForRequest={groveRequestSignIn?.request === route.id && groveRequestSignIn.csrf === session.csrf_token}
     onReauthenticate={() => void signOut(null)} reauthenticating={pending} reauthenticationError={error} />
   const page = ['signin', 'auth-recover', 'grove-register', 'grove-forgot'].includes(route.page) ? 'services' : route.page
-  return <ConsoleData key={sessionScope(session)} session={session} onUnauthorized={expireSession} preferences={preferences} webBuild={webBuild}>
-    <ConsoleLayout page={page} onSignOut={() => void signOut()} signingOut={pending}>
+  return <ConsoleData key={sessionScope(session)} session={session} onUnauthorized={expireSession} preferences={preferences} webBuild={webBuild()}>
+    <ConsoleLayout page={page} section={route.id} onSignOut={() => void signOut()} signingOut={pending}>
       {error && <Notice tone="amber">{error}</Notice>}
       {session.grove_management_ready === false && session.role === 'node_admin' &&
-        <Notice tone="amber">Grove 多数投票节点暂未确认本次登录，远程管理暂不可用。</Notice>}
+        <Notice tone="amber">{uiText("Grove 多数投票节点暂未确认本次登录，远程管理暂不可用。")}</Notice>}
       <ConsolePage route={{ ...route, page }} onFactors={() => void openFactors()} onSave={save} />
       {session.role !== 'remote_operator' && <NodeTerminalDialogs key={session.csrf_token} target={page === 'ssh' ? route.id : undefined} />}
     </ConsoleLayout>

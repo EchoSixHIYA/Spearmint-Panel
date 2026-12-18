@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { ApiError, api, type Session, usePoll } from './api'
 import { refreshConsole } from './console-data'
@@ -11,11 +12,11 @@ type Submission = Receipt | { request_id: string; pending: true }
 type PendingAction = { key: string; action: Action; version: number; requestId?: string; accepted?: true }
 
 const unavailableReasons = {
-  observe: '此服务处于观察模式。可在所属节点核对管理条件。',
-  'no-grant': '当前面板没有此服务的操作授权，或授权已过期。',
-  'approval-required': '此服务需要独立签名审批。',
-  'host-unavailable': '所属节点暂时无法执行已授权的操作。请查看其管理模式检查结果。',
-  'registration-changed': '服务登记在检查期间发生了变化。目录同步后可重新核对。',
+  get observe() { return uiText("此服务处于观察模式。可在所属节点核对管理条件。") },
+  get 'no-grant'() { return uiText("当前面板没有此服务的操作授权，或授权已过期。") },
+  get 'approval-required'() { return uiText("此服务需要独立签名审批。") },
+  get 'host-unavailable'() { return uiText("所属节点暂时无法执行已授权的操作。请查看其管理模式检查结果。") },
+  get 'registration-changed'() { return uiText("服务登记在检查期间发生了变化。目录同步后可重新核对。") },
 }
 
 // Preparation, reconnect, and submission each have their own Mesh deadline.
@@ -145,7 +146,7 @@ export function RemoteActions({ path, name, version, stale, receiptOffline, adve
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 'DIRECTORY_CHANGED') {
         clear(request.key)
-        setError('服务目录已变化，本次操作未提交。同步后请重新发起。')
+        setError(uiText("服务目录已变化，本次操作未提交。同步后请重新发起。"))
         setPermissionRefresh((revision) => revision + 1)
         if (publication) onRouteLost(publication)
         refreshConsole()
@@ -157,7 +158,7 @@ export function RemoteActions({ path, name, version, stale, receiptOffline, adve
         refreshConsole()
       }
       if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
-      else setError(deadline.aborted ? '提交响应超时，正在查询原请求的回执。' : failure instanceof Error ? failure.message : '请求失败')
+      else setError(deadline.aborted ? uiText("提交响应超时，正在查询原请求的回执。") : failure instanceof Error ? failure.message : uiText("请求失败"))
     } finally {
       inFlight.current = false
       setSubmitting(undefined)
@@ -186,51 +187,51 @@ export function RemoteActions({ path, name, version, stale, receiptOffline, adve
 
   if (!visibleService && !history?.length && !receiptId && !pending && !error && !confirm && !availabilityError) return null
   const accepted = pending?.accepted === true
-  return <section className="remote-operation" aria-label="远程操作">
-    {visibleService && <h4>远程操作</h4>}
+  return <section className="remote-operation" aria-label={uiText("远程操作")}>
+    {visibleService && <h4>{uiText("远程操作")}</h4>}
     {visibleService && !actions.length && !directoryNeedsSync && <Notice tone={availabilityError ? 'amber' : ''}>
-      {stale ? '目录同步后会重新检查可用操作。'
-        : availabilityError ? <>暂时无法从服务所属节点核对可用操作。{availabilityError}</>
-        : !available ? '正在向服务所属节点检查可用操作…'
-        : unavailableReason ?? (session.grove ? '当前没有可用的远程操作，请核对服务的托管模式和主机执行条件。'
-          : '当前没有可用的远程操作，请核对服务的管理设置。')}
+      {stale ? uiText("目录同步后会重新检查可用操作。")
+        : availabilityError ? <>{uiText("暂时无法从服务所属节点核对可用操作。")}{availabilityError}</>
+        : !available ? uiText("正在向服务所属节点检查可用操作…")
+        : unavailableReason ?? (session.grove ? uiText("当前没有可用的远程操作，请核对服务的托管模式和主机执行条件。")
+          : uiText("当前没有可用的远程操作，请核对服务的管理设置。"))}
       {!stale && !availabilityError && available?.reason === 'approval-required' &&
-        <> <a className="text-link" href="#/operations/approvals">打开独立签名审批<Icon name="arrow-right" size={14} /></a></>}
+        <> <a className="text-link" href="#/operations/approvals">{uiText("打开独立签名审批")}<Icon name="arrow-right" size={14} /></a></>}
       {ownerAccess && !stale && (availabilityError || available) &&
-        <> <a className="text-link" href={ownerAccess}>打开所属节点的访问权限<Icon name="arrow-up-right" size={14} /></a></>}
+        <> <a className="text-link" href={ownerAccess}>{uiText("打开所属节点的访问权限")}<Icon name="arrow-up-right" size={14} /></a></>}
     </Notice>}
     {directoryNeedsSync && <div className="stack-small">
-      <Notice tone="amber">{routeLost ? '检查操作权限时服务目录已变化。同步后可继续。'
+      <Notice tone="amber">{routeLost ? uiText("检查操作权限时服务目录已变化。同步后可继续。")
         : available?.reason === 'registration-changed' ? unavailableReasons['registration-changed']
-        : '所属节点报告的操作权限比当前目录更新。同步目录后可核对新增操作。'}</Notice>
+        : uiText("所属节点报告的操作权限比当前目录更新。同步目录后可核对新增操作。")}</Notice>
       <div><button type="button" className="btn btn-secondary btn-small" onClick={onSyncDirectory}>
-        <Icon name="refresh" size={14} />同步目录并核对操作
+        <Icon name="refresh" size={14} />{uiText("同步目录并核对操作")}
       </button></div>
     </div>}
     {!!actions.length && <div className="button-row">
       {actions.map((action) => <button key={action} className={`btn ${action === 'start' ? 'btn-primary' : 'btn-secondary'}`}
         disabled={!canSubmit} onClick={() => action === 'start' ? begin(action) : setConfirm({ action, scope })}>
-        {submitting === action ? '正在提交…' : actionNames[action]}
+        {submitting === action ? uiText("正在提交…") : actionNames[action]}
       </button>)}
     </div>}
     {confirmedAction && <ServiceActionConfirmation action={confirmedAction} name={name} disabled={!canSubmit}
       onClose={() => setConfirm(undefined)} onConfirm={() => begin(confirmedAction)} />}
     {(error || (!visibleService && availabilityError)) && <Notice tone="amber">{error || availabilityError}</Notice>}
     {pending && !submitting && <div className="stack">
-      <Notice tone="amber" title={`${actionNames[pending.action]}${accepted ? '已受理' : '请求待确认'}`}>
-        {accepted ? '正在等待执行结果。' : '核对执行节点的实际结果后，可结束跟踪。'}
+      <Notice tone="amber" title={`${actionNames[pending.action]}${accepted ? uiText("已受理") : uiText("请求待确认")}`}>
+        {accepted ? uiText("正在等待执行结果。") : uiText("核对执行节点的实际结果后，可结束跟踪。")}
       </Notice>
       {(!accepted || receiptId !== pending.requestId) && <div className="button-row">
         {pending.requestId ? receiptId !== pending.requestId && <button className="btn btn-secondary btn-small"
-          onClick={() => onSelectReceipt(pending.requestId)}>查看待确认回执</button>
+          onClick={() => onSelectReceipt(pending.requestId)}>{uiText("查看待确认回执")}</button>
           : <button className="btn btn-secondary btn-small" disabled={!actions.includes(pending.action)}
-            onClick={() => void submit(pending)}>重试同一请求</button>}
+            onClick={() => void submit(pending)}>{uiText("重试同一请求")}</button>}
         {!accepted && <button className="btn btn-secondary btn-small" onClick={() => {
           clear(pending.key)
           if (pending.requestId && pending.requestId === requestId) onSelectReceipt()
           if (selected === pending.requestId) setSelected(undefined)
           setError('')
-        }}>结束跟踪</button>}
+        }}>{uiText("结束跟踪")}</button>}
       </div>}
     </div>}
     {!!history?.length && <ReceiptHistory history={history} selected={receiptId} onSelect={onSelectReceipt} />}

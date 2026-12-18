@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, timestamp } from './api'
 import { sessionScope } from './membership'
@@ -58,9 +59,9 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
     if (!active.current) return
     if (failure instanceof ApiError && failure.status === 401) { onUnauthorized(); return }
     if (failure instanceof ApiError && failure.code === 'UNSUPPORTED_METHOD') {
-      setError('目标节点尚不支持服务部署，请先通过 Grove 群组更新升级该节点。'); return
+      setError(uiText("目标节点尚不支持服务部署，请先通过 Grove 群组更新升级该节点。")); return
     }
-    setError(failure instanceof ApiError ? failure.message : '暂时无法获取部署回执。任务已保存，可查询后继续。')
+    setError(failure instanceof ApiError ? failure.message : uiText("暂时无法获取部署回执。任务已保存，可查询后继续。"))
   }
   function remember(value?: string, updateState = true) {
     try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key) } catch { /* Optional persistence. */ }
@@ -69,7 +70,7 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
   function changed() { refreshConsole(); onChanged?.(); setRevision(value => value + 1) }
   useEffect(() => {
     let live = true
-    void call<{ deployment: number; code_ownership?: number; docker_authorization?: number }>('capabilities', {}).then(result => { if (live) { setCapable(result.deployment >= 2 && result.code_ownership === 1); setDockerAuthorization(result.docker_authorization === 1); if (result.deployment < 2 || result.code_ownership !== 1) setError('请通过群组更新升级目标节点，以使用独立的一键部署和已有代码登记流程。') } }).catch(failure => { if (live) { setCapable(false); if (failure instanceof ApiError && failure.status === 404) setError('目标节点尚不支持服务部署，请先通过 Grove 群组更新升级该节点。'); else fail(failure) } })
+    void call<{ deployment: number; code_ownership?: number; docker_authorization?: number }>('capabilities', {}).then(result => { if (live) { setCapable(result.deployment >= 2 && result.code_ownership === 1); setDockerAuthorization(result.docker_authorization === 1); if (result.deployment < 2 || result.code_ownership !== 1) setError(uiText("请通过群组更新升级目标节点，以使用独立的一键部署和已有代码登记流程。")) } }).catch(failure => { if (live) { setCapable(false); if (failure instanceof ApiError && failure.status === 404) setError(uiText("目标节点尚不支持服务部署，请先通过 Grove 群组更新升级该节点。")); else fail(failure) } })
     return () => { live = false }
   }, [target, session])
   useEffect(() => {
@@ -113,12 +114,12 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
     if (ended(current) || current.status === 'deploying') return
     const backoff = deploymentBackoff(signal, setWaitingForUpload)
     if (current.size && (current.received_bytes ?? current.offset) < current.size) {
-      if (!input || input.name !== current.filename || input.size !== current.size) throw new Error('请重新选择同一份服务包以继续上传。')
+      if (!input || input.name !== current.filename || input.size !== current.size) throw new Error(uiText("请重新选择同一份服务包以继续上传。"))
       if (!verified) {
         setHashProgress(0)
         const digest = await digestFile(input, setHashProgress, () => !signal.aborted)
         setHashProgress(undefined)
-        if (digest !== current.expected_sha256) throw new Error('所选服务包与原任务不同，请选择同一份文件，或取消原任务重新部署。')
+        if (digest !== current.expected_sha256) throw new Error(uiText("所选服务包与原任务不同，请选择同一份文件，或取消原任务重新部署。"))
       }
       await uploadMissingChunks({ file: input, chunkSize: current.upload_chunk || 262144, initial: current, signal, backoff,
         readStatus: () => call<Job>('status', { job: current.id }, signal),
@@ -197,55 +198,55 @@ export function ServiceDeployment({ target, service, onChanged, onOpen }: { targ
       <HostServiceAuthorization nodeId={target} session={session} onUnauthorized={onUnauthorized} scope="docker"
         onAuthorized={() => { setError(''); setRevision(value => value + 1) }} disabled={busy || !!jobId && !ended(job)} />
     </div>}
-    {capable === undefined && <Loading label="正在读取目标节点的部署能力…" />}
-    {hashProgress !== undefined && <small className="muted" role="status">正在校验服务包 · {bytes(hashProgress)} / {bytes(file?.size || 0)}</small>}
-    {waitingForUpload && <small className="muted" role="status">目标节点暂时繁忙，正在等待自动重试…</small>}
-    {capable && !jobId && recoverable.length > 0 && <div className="button-row"><small className="muted">目标节点有未完成任务：</small>{recoverable.map(item => <button key={item.id} className="btn btn-secondary" onClick={() => { remember(item.id); setJob(undefined) }}>{item.name} · {item.phase}</button>)}</div>}
+    {capable === undefined && <Loading label={uiText("正在读取目标节点的部署能力…")} />}
+    {hashProgress !== undefined && <small className="muted" role="status">{uiText("正在校验服务包 ·")} {bytes(hashProgress)} / {bytes(file?.size || 0)}</small>}
+    {waitingForUpload && <small className="muted" role="status">{uiText("目标节点暂时繁忙，正在等待自动重试…")}</small>}
+    {capable && !jobId && recoverable.length > 0 && <div className="button-row"><small className="muted">{uiText("目标节点有未完成任务：")}</small>{recoverable.map(item => <button key={item.id} className="btn btn-secondary" onClick={() => { remember(item.id); setJob(undefined) }}>{item.name} · {item.phase}</button>)}</div>}
     {capable && !jobId && <form className="stack" onSubmit={event => void start(event)} onChange={() => setDirty(true)}>
-      {!service && <Tabs label="部署方式" current={kind} onChange={value => {
+      {!service && <Tabs label={uiText("部署方式")} current={kind} onChange={value => {
         if (value !== kind) { setKind(value); setFile(undefined) }
-      }} items={[{ id: 'package', label: '程序包', icon: 'package' }, { id: 'docker', label: 'Docker 单容器', icon: 'layers' }]} />}
-      {!service && <label><span>服务名称 <small className="registration-optional">可选</small></span>
-        <input className="input" placeholder="例如 Web 应用" maxLength={80} value={name} onChange={event => setName(event.target.value)} /></label>}
-      {kind !== 'docker' && <label>{service ? '新版服务包（只修改命令时可留空）' : <span>服务压缩包 <small className="registration-optional">可选</small></span>}
+      }} items={[{ id: 'package', label: uiText("程序包"), icon: 'package' }, { id: 'docker', label: uiText("Docker 单容器"), icon: 'layers' }]} />}
+      {!service && <label><span>{uiText("服务名称")} <small className="registration-optional">{uiText("可选")}</small></span>
+        <input className="input" placeholder={uiText("例如 Web 应用")} maxLength={80} value={name} onChange={event => setName(event.target.value)} /></label>}
+      {kind !== 'docker' && <label>{service ? uiText("新版服务包（只修改命令时可留空）") : <span>{uiText("服务压缩包")} <small className="registration-optional">{uiText("可选")}</small></span>}
         <span className="deployment-package-picker">
           <Icon name={file ? 'file-text' : 'package'} size={21} />
           <span className="deployment-package-description">
             {file && <strong>{file.name}</strong>}
-            <small>{file ? bytes(file.size) : '支持 ZIP、TAR 及其压缩格式'}</small>
+            <small>{file ? bytes(file.size) : uiText("支持 ZIP、TAR 及其压缩格式")}</small>
           </span>
-          <span className="btn btn-secondary btn-small" aria-hidden="true">{file ? '更换文件' : '选择文件'}</span>
-          <input type="file" aria-label={service ? '新版服务包' : '服务压缩包'} accept=".zip,.tar,.tar.gz,.tgz,.tar.xz,.tar.bz2"
+          <span className="btn btn-secondary btn-small" aria-hidden="true">{file ? uiText("更换文件") : uiText("选择文件")}</span>
+          <input type="file" aria-label={service ? uiText("新版服务包") : uiText("服务压缩包")} accept=".zip,.tar,.tar.gz,.tgz,.tar.xz,.tar.bz2"
             onChange={event => setFile(event.target.files?.[0])} />
         </span></label>}
-      <label><span className="registration-command-label"><Icon name="terminal" size={15} />{kind === 'docker' ? 'Docker 启动命令' : '启动命令'}</span><textarea aria-label={kind === 'docker' ? 'Docker 启动命令' : '启动命令'} className="input deploy-command" required rows={service ? 5 : 4} maxLength={8192} value={command}
+      <label><span className="registration-command-label"><Icon name="terminal" size={15} />{kind === 'docker' ? uiText("Docker 启动命令") : uiText("启动命令")}</span><textarea aria-label={kind === 'docker' ? uiText("Docker 启动命令") : uiText("启动命令")} className="input deploy-command" required rows={service ? 5 : 4} maxLength={8192} value={command}
         placeholder={kind === 'docker' ? 'docker run -d --name my-app -p 8080:8080 my-image:latest' : 'python hello.py --port 8080'} onChange={event => setCommand(event.target.value)} /></label>
-      <p className="muted tiny">{kind === 'docker' ? '自动拉取镜像并按容器 ID 托管；后台运行和自动删除参数由 Spearmint 统一处理。' : 'Spearmint 自动进入本次部署的代码目录后执行命令，无需填写 cd。支持后续上传新版代码和回滚。'}</p>
-      {kind !== 'docker' && !service && <details className="deployment-location"><summary>指定部署目录（可选）</summary><label>部署目录<input aria-label="部署目录" className="input" value={directory} onChange={event => setDirectory(event.target.value)} placeholder="留空使用 Spearmint 专用目录；也可填写目标节点上的空目录" /></label><p className="muted tiny">默认使用 Spearmint 数据目录下的独立应用目录。自定义位置用于存放代码版本和持久数据。</p></details>}
-      {service?.deployment?.directory && <small className="muted">部署目录：{service.deployment.directory}</small>}
-      {kind === 'docker' && <p className="muted tiny">自动保留已有卷与绑定目录，镜像声明的数据卷和 /data 使用持久卷。请将需要保留的数据放入这些目录。</p>}
+      <p className="muted tiny">{kind === 'docker' ? uiText("自动拉取镜像并按容器 ID 托管；后台运行和自动删除参数由 Spearmint 统一处理。") : uiText("Spearmint 自动进入本次部署的代码目录后执行命令，无需填写 cd。支持后续上传新版代码和回滚。")}</p>
+      {kind !== 'docker' && !service && <details className="deployment-location"><summary>{uiText("指定部署目录（可选）")}</summary><label>{uiText("部署目录")}<input aria-label={uiText("部署目录")} className="input" value={directory} onChange={event => setDirectory(event.target.value)} placeholder={uiText("留空使用 Spearmint 专用目录；也可填写目标节点上的空目录")} /></label><p className="muted tiny">{uiText("默认使用 Spearmint 数据目录下的独立应用目录。自定义位置用于存放代码版本和持久数据。")}</p></details>}
+      {service?.deployment?.directory && <small className="muted">{uiText("部署目录：")}{service.deployment.directory}</small>}
+      {kind === 'docker' && <p className="muted tiny">{uiText("自动保留已有卷与绑定目录，镜像声明的数据卷和 /data 使用持久卷。请将需要保留的数据放入这些目录。")}</p>}
       <DeploymentSettings value={settings} onChange={value => { setSettings(value); setDirty(true) }} docker={kind === 'docker'} />
-      <div className={service ? 'button-row' : 'button-row registration-submit'}><button className="btn btn-primary" disabled={busy || (!!history && !history.can_update)} type="submit"><Icon name="package" size={16} />{service ? '更新并启动' : '部署并启动'}</button>
-        {service && history?.can_rollback && <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => { if (confirm('回滚到上一版并重启此服务？应用数据目录保持原样。')) void start(undefined, true) }}>回滚上一版</button>}</div>
-      {service && <p className="muted tiny">更新会短暂停止服务；启动失败自动恢复上一版，最多保留一份回滚版本。</p>}
+      <div className={service ? 'button-row' : 'button-row registration-submit'}><button className="btn btn-primary" disabled={busy || (!!history && !history.can_update)} type="submit"><Icon name="package" size={16} />{service ? uiText("更新并启动") : uiText("部署并启动")}</button>
+        {service && history?.can_rollback && <button className="btn btn-secondary" type="button" disabled={busy} onClick={() => { if (confirm(uiText("回滚到上一版并重启此服务？应用数据目录保持原样。"))) void start(undefined, true) }}>{uiText("回滚上一版")}</button>}</div>
+      {service && <p className="muted tiny">{uiText("更新会短暂停止服务；启动失败自动恢复上一版，最多保留一份回滚版本。")}</p>}
     </form>}
     {jobId && <div className="stack deployment-progress" role="status">
-      {!job ? <Loading label="正在查询原部署任务…" /> : <>
-        <div className="button-row"><strong>{job.phase}</strong><Badge tone={job.status === 'succeeded' ? 'green' : ended(job) ? 'amber' : 'neutral'}>{job.status === 'succeeded' ? '已完成' : job.status === 'failed' ? '失败' : job.status === 'cancelled' ? '已取消' : '进行中'}</Badge></div>
-        {job.size > 0 && <><progress max={job.size} value={job.received_bytes ?? job.offset} aria-label="服务包上传进度" /><small className="muted">{bytes(job.received_bytes ?? job.offset)} / {bytes(job.size)} · 断线后可继续上传</small></>}
-        {job.readiness_result && <small className="muted">就绪检查 · {job.readiness_result.status === 'ready' ? '通过' : job.readiness_result.detail || '等待应用就绪'}</small>}
-        {job.error && <Notice tone="amber">{job.error}{job.rolled_back && <p>已恢复上一版服务。</p>}</Notice>}
-        {job.log && <details open={job.status === 'failed'}><summary>部署输出</summary><pre className="command-block deployment-output">{job.log}</pre></details>}
-        {job.status === 'uploading' && !busy && <label>继续上传同一份服务包<input type="file" onChange={event => setFile(event.target.files?.[0])} /></label>}
+      {!job ? <Loading label={uiText("正在查询原部署任务…")} /> : <>
+        <div className="button-row"><strong>{job.phase}</strong><Badge tone={job.status === 'succeeded' ? 'green' : ended(job) ? 'amber' : 'neutral'}>{job.status === 'succeeded' ? uiText("已完成") : job.status === 'failed' ? uiText("失败") : job.status === 'cancelled' ? uiText("已取消") : uiText("进行中")}</Badge></div>
+        {job.size > 0 && <><progress max={job.size} value={job.received_bytes ?? job.offset} aria-label={uiText("服务包上传进度")} /><small className="muted">{bytes(job.received_bytes ?? job.offset)} / {bytes(job.size)} {uiText("· 断线后可继续上传")}</small></>}
+        {job.readiness_result && <small className="muted">{uiText("就绪检查 ·")} {job.readiness_result.status === 'ready' ? uiText("通过") : job.readiness_result.detail || uiText("等待应用就绪")}</small>}
+        {job.error && <Notice tone="amber">{job.error}{job.rolled_back && <p>{uiText("已恢复上一版服务。")}</p>}</Notice>}
+        {job.log && <details open={job.status === 'failed'}><summary>{uiText("部署输出")}</summary><pre className="command-block deployment-output">{job.log}</pre></details>}
+        {job.status === 'uploading' && !busy && <label>{uiText("继续上传同一份服务包")}<input type="file" onChange={event => setFile(event.target.files?.[0])} /></label>}
       </>}
       <div className="button-row">
-        {job && ['ready', 'uploading'].includes(job.status) && <><button className="btn btn-primary" disabled={busy} onClick={() => void resume()}>继续部署</button><button className="btn btn-secondary" disabled={busy} onClick={() => void call<Job>('cancel', { job: jobId }).then(next => { setJob(next); setDirty(false) }).catch(fail)}>取消任务</button></>}
-        {href && ended(job) && <a className="btn btn-primary" href={href} onClick={event => { if (onOpen && !event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); onOpen() } }}>打开服务</a>}
-        {!pending && <button className="btn btn-secondary" disabled={busy} onClick={() => { remember(); setJob(undefined); setFile(undefined); setError(''); changed() }}>{service ? '返回更新配置' : '继续部署其他服务'}</button>}
-        {pending && !busy && <button className="btn btn-secondary" onClick={() => void call<Job>('status', { job: jobId }).then(setJob).catch(fail)}>查询原任务</button>}
+        {job && ['ready', 'uploading'].includes(job.status) && <><button className="btn btn-primary" disabled={busy} onClick={() => void resume()}>{uiText("继续部署")}</button><button className="btn btn-secondary" disabled={busy} onClick={() => void call<Job>('cancel', { job: jobId }).then(next => { setJob(next); setDirty(false) }).catch(fail)}>{uiText("取消任务")}</button></>}
+        {href && ended(job) && <a className="btn btn-primary" href={href} onClick={event => { if (onOpen && !event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); onOpen() } }}>{uiText("打开服务")}</a>}
+        {!pending && <button className="btn btn-secondary" disabled={busy} onClick={() => { remember(); setJob(undefined); setFile(undefined); setError(''); changed() }}>{service ? uiText("返回更新配置") : uiText("继续部署其他服务")}</button>}
+        {pending && !busy && <button className="btn btn-secondary" onClick={() => void call<Job>('status', { job: jobId }).then(setJob).catch(fail)}>{uiText("查询原任务")}</button>}
       </div>
-      {pending && <p className="muted tiny">任务保存在目标节点。开始部署后关闭页面，目标节点仍会继续执行。</p>}
+      {pending && <p className="muted tiny">{uiText("任务保存在目标节点。开始部署后关闭页面，目标节点仍会继续执行。")}</p>}
     </div>}
-    {service && history && history.jobs.length > 0 && <details className="deployment-history"><summary>部署与更新记录</summary><div className="table-wrap"><table className="data-table"><thead><tr><th>时间</th><th>动作</th><th>结果</th><th>说明</th></tr></thead><tbody>{history.jobs.map(item => <tr key={item.id}><td>{timestamp(item.updated_at)}</td><td>{item.kind === 'rollback' ? '回滚' : item.filename ? '程序包' : item.kind === 'docker' ? 'Docker' : '启动命令'}</td><td>{item.phase}</td><td>{item.error || '—'}</td></tr>)}</tbody></table></div></details>}
+    {service && history && history.jobs.length > 0 && <details className="deployment-history"><summary>{uiText("部署与更新记录")}</summary><div className="table-wrap"><table className="data-table"><thead><tr><th>{uiText("时间")}</th><th>{uiText("动作")}</th><th>{uiText("结果")}</th><th>{uiText("说明")}</th></tr></thead><tbody>{history.jobs.map(item => <tr key={item.id}><td>{timestamp(item.updated_at)}</td><td>{item.kind === 'rollback' ? uiText("回滚") : item.filename ? uiText("程序包") : item.kind === 'docker' ? 'Docker' : uiText("启动命令")}</td><td>{item.phase}</td><td>{item.error || '—'}</td></tr>)}</tbody></table></div></details>}
   </div>
 }

@@ -1,7 +1,8 @@
+import { currentLocale, uiText } from './i18n'
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string, readonly serviceId?: string) {
-    super(code === 'BUSY' && message === 'Local Peer state work is busy' ? '当前面板请求较多，请稍后重试。'
-      : code === 'BUSY' && message === 'Inbound Peer RPC slots are full' ? '目标节点请求较多，请稍后重试。'
+    super(code === 'BUSY' && message === 'Local Peer state work is busy' ? uiText("当前面板请求较多，请稍后重试。")
+      : code === 'BUSY' && message === 'Inbound Peer RPC slots are full' ? uiText("目标节点请求较多，请稍后重试。")
       : message)
   }
 }
@@ -13,7 +14,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, { ...init, credentials: 'same-origin', cache: 'no-store' })
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
-    throw new ApiError(response.status, typeof payload?.detail === 'string' ? payload.detail : '请求失败', payload?.code,
+    throw new ApiError(response.status, typeof payload?.detail === 'string' ? payload.detail : uiText("请求失败"), payload?.code,
       typeof payload?.service_id === 'string' ? payload.service_id : undefined)
   }
   return response.status === 204 ? (undefined as T) : response.json()
@@ -23,7 +24,7 @@ import { useEffect, useState } from 'react'
 export const READ_TIMEOUT_MS = 25_000
 
 export function timestamp(value: number | null) {
-  return value === null ? '等待采样' : new Date(value * 1000).toLocaleString()
+  return value === null ? uiText("等待采样") : new Date(value * 1000).toLocaleString(currentLocale().language)
 }
 
 type PollOptions = { foregroundOnly?: boolean; busyRetryMs?: number }
@@ -73,8 +74,8 @@ export function usePoll<T>(path: string | null, onUnauthorized: () => void, inte
         else {
           const busy = error instanceof ApiError && error.status === 429 && busyRetryMs !== undefined
           if (busy) delay = Math.max(interval, busyRetryMs)
-          const message = busy ? '请求暂时繁忙，稍后自动重试。'
-            : deadline.aborted ? '读取超时，稍后自动重试。' : error instanceof Error ? error.message : '读取失败'
+          const message = busy ? uiText("请求暂时繁忙，稍后自动重试。")
+            : deadline.aborted ? uiText("读取超时，稍后自动重试。") : error instanceof Error ? error.message : uiText("读取失败")
           const failedResponse = error instanceof ApiError ? error : undefined
           setFailure({ message, code: failedResponse?.code, status: failedResponse?.status, path: path!, headers, scope })
         }

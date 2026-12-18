@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useEffect, useState } from 'react'
 import { ApiError } from './api'
 import { useConsole } from './console-data'
@@ -21,7 +22,7 @@ export function MeshPortPanel({ target, nodeId }: { target: string; nodeId: stri
   function report(failure: unknown) {
     if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
     setError(failure instanceof ApiError && (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 422)
-      ? '该节点版本还不支持修改 Mesh 端口，请先更新目标节点。' : workspaceError(failure))
+      ? uiText("该节点版本还不支持修改 Mesh 端口，请先更新目标节点。") : workspaceError(failure))
   }
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function MeshPortPanel({ target, nodeId }: { target: string; nodeId: stri
         }
         edit(String(state.port))
         setSaved(verify === state.port && state.listening)
-        setError(verify !== undefined && verify !== state.port ? '尚未确认切换，已重新读取目标节点的配置。' : '')
+        setError(verify !== undefined && verify !== state.port ? uiText("尚未确认切换，已重新读取目标节点的配置。") : '')
       } catch (failure) {
         if (signal.aborted) return
         if (verify !== undefined && attempt < 3 && !(failure instanceof ApiError && failure.status < 500)) {
@@ -74,18 +75,18 @@ export function MeshPortPanel({ target, nodeId }: { target: string; nodeId: stri
     setVerify(port)
     reload(n => n + 1)
   }
-  return <Panel className="mesh-port" title="Mesh 监听端口" action={<button className="btn btn-secondary btn-sm"
-    disabled={busy} onClick={() => { setBusy(true); setVerify(undefined); reload(n => n + 1) }}>刷新</button>}>
+  return <Panel className="mesh-port" title={uiText("Mesh 监听端口")} action={<button className="btn btn-secondary btn-sm"
+    disabled={busy} onClick={() => { setBusy(true); setVerify(undefined); reload(n => n + 1) }}>{uiText("刷新")}</button>}>
     {current && <form onSubmit={e => { e.preventDefault(); void save() }}>
-      <Badge tone={current.listening ? 'green' : 'amber'}>{current.listening ? '正在监听' : '尚未监听'} TCP {current.port}</Badge>
-      <input aria-label="新的 Mesh 监听端口" type="number" min={1024} max={65535} step={1} required disabled={busy}
+      <Badge tone={current.listening ? 'green' : 'amber'}>{current.listening ? uiText("正在监听") : uiText("尚未监听")} TCP {current.port}</Badge>
+      <input aria-label={uiText("新的 Mesh 监听端口")} type="number" min={1024} max={65535} step={1} required disabled={busy}
         value={draft} onChange={e => { edit(e.target.value); setError(''); setSaved(false) }} />
-      <button className="btn btn-primary btn-sm" disabled={busy || !valid || port === current.port}>应用端口</button>
-      {saved && !busy && <span role="status">已确认新端口正在监听</span>}
+      <button className="btn btn-primary btn-sm" disabled={busy || !valid || port === current.port}>{uiText("应用端口")}</button>
+      {saved && !busy && <span role="status">{uiText("已确认新端口正在监听")}</span>}
     </form>}
-    {busy && <p role="status" className="muted tiny">{current ? '正在核对目标节点的监听状态…' : '正在读取监听端口…'}</p>}
+    {busy && <p role="status" className="muted tiny">{current ? uiText("正在核对目标节点的监听状态…") : uiText("正在读取监听端口…")}</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    {current && <p className="muted tiny">请先在云端和主机防火墙放行新 TCP 端口。切换时连接可能短暂中断，面板地址不变。
-      {current.advertise_port != null && <strong> 此节点固定对外公布 TCP {current.advertise_port}，请同步更新端口映射。</strong>}</p>}
+    {current && <p className="muted tiny">{uiText("请先在云端和主机防火墙放行新 TCP 端口。切换时连接可能短暂中断，面板地址不变。")}
+      {current.advertise_port != null && <strong> {uiText("此节点固定对外公布 TCP")} {current.advertise_port}{uiText("，请同步更新端口映射。")}</strong>}</p>}
   </Panel>
 }

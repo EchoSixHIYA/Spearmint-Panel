@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Icon } from './ui'
 
@@ -156,21 +157,21 @@ export function NetworkCanvas({ children, mini, compact, current, label }: {
   }
   function control(action: () => void) { touched.current = true; action() }
   return <div className={`mesh-canvas-shell${mini ? ' is-mini' : ''}${compact ? ' is-compact' : ''}`} role="region" aria-label={label}>
-    {controls && <div className="mesh-canvas-controls" role="group" aria-label="画布视图">
-      <button type="button" aria-label="缩小拓扑" title="缩小" disabled={view.scale <= limits.min} onClick={() => control(() => zoom(camera.current.scale / 1.2))}>−</button>
-      <output aria-label="画布缩放比例">{view.scale < .1 ? (view.scale * 100).toFixed(1) : Math.round(view.scale * 100)}%</output>
-      <button type="button" aria-label="放大拓扑" title="放大" disabled={view.scale >= limits.max} onClick={() => control(() => zoom(camera.current.scale * 1.2))}>+</button>
-      <button type="button" aria-label="适配画布" title="适配全部节点（0）" onClick={() => control(() => fit())}><Icon name="maximize" size={14} /></button>
-      <button type="button" aria-label="回到当前节点" title="回到当前节点（Home）" onClick={() => control(() => centered(1, true))}><Icon name="monitor" size={14} /></button>
+    {controls && <div className="mesh-canvas-controls" role="group" aria-label={uiText("画布视图")}>
+      <button type="button" aria-label={uiText("缩小拓扑")} title={uiText("缩小")} disabled={view.scale <= limits.min} onClick={() => control(() => zoom(camera.current.scale / 1.2))}>−</button>
+      <output aria-label={uiText("画布缩放比例")}>{view.scale < .1 ? (view.scale * 100).toFixed(1) : Math.round(view.scale * 100)}%</output>
+      <button type="button" aria-label={uiText("放大拓扑")} title={uiText("放大")} disabled={view.scale >= limits.max} onClick={() => control(() => zoom(camera.current.scale * 1.2))}>+</button>
+      <button type="button" aria-label={uiText("适配画布")} title={uiText("适配全部节点（0）")} onClick={() => control(() => fit())}><Icon name="maximize" size={14} /></button>
+      <button type="button" aria-label={uiText("回到当前节点")} title={uiText("回到当前节点（Home）")} onClick={() => control(() => centered(1, true))}><Icon name="monitor" size={14} /></button>
     </div>}
-    <div ref={viewport} className={`mesh-canvas${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label="拖动和缩放画布" onKeyDown={keyboard}
+    <div ref={viewport} className={`mesh-canvas${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label={uiText("拖动和缩放画布")} onKeyDown={keyboard}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endPointer} onPointerCancel={endPointer}
       onLostPointerCapture={(event) => { if (pointers.current.has(event.pointerId)) endPointer(event) }}
       onDragStart={(event) => event.preventDefault()}
       onClickCapture={(event) => { if ((event.target as HTMLElement).closest('[data-mesh-menu]')) return; if (suppressClick.current && event.detail > 0) { event.preventDefault(); event.stopPropagation() } }}>
       <div ref={stage} className="mesh-canvas-stage" data-density={view.scale < .3 ? 'micro' : view.scale < .59 ? 'small' : 'full'}
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>{children}</div>
-      {overflow && controls && <span className="mesh-canvas-hint">拖动画布 · Ctrl + 滚轮缩放</span>}
+      {overflow && controls && <span className="mesh-canvas-hint">{uiText("拖动画布 · Ctrl + 滚轮缩放")}</span>}
     </div>
   </div>
 }

@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useState } from 'react'
 import { ApiError, api, timestamp, usePoll } from './api'
 import { refreshConsole, useConsole } from './console-data'
@@ -9,7 +10,7 @@ type RemotePage = { reports: Entry[]; next_before: string | null }
 type Inbox = { observer: string; proof_id: string; term: string; kind: string; received_at: number }
 
 const kinds: Record<string, string> = {
-  delegation_conflict: '委托不一致', snapshot_conflict: '同序号声明冲突', chain_conflict: '前驱摘要不一致',
+  get delegation_conflict() { return uiText("委托不一致") }, get snapshot_conflict() { return uiText("同序号声明冲突") }, get chain_conflict() { return uiText("前驱摘要不一致") },
 }
 
 export function PolicyEvidence({ onUnauthorized }: { onUnauthorized: () => void }) {
@@ -38,7 +39,7 @@ export function PolicyEvidence({ onUnauthorized }: { onUnauthorized: () => void 
       await action()
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
-      else setError(failure instanceof Error ? failure.message : '证据暂时不可用')
+      else setError(failure instanceof Error ? failure.message : uiText("证据暂时不可用"))
     } finally {
       setPending(undefined)
     }
@@ -60,7 +61,7 @@ export function PolicyEvidence({ onUnauthorized }: { onUnauthorized: () => void 
     const path = `/security/evidence/${encodeURIComponent(entry.term)}/share`
     return perform(path, async () => {
       await api(path, { method: entry.shared_until ? 'DELETE' : 'POST', headers: writeHeaders })
-      setMessage(entry.shared_until ? '已停止共享。' : '本 Grove 的活动成员可在七天内获取这份报告。')
+      setMessage(entry.shared_until ? uiText("已停止共享。") : uiText("本 Grove 的活动成员可在七天内获取这份报告。"))
       refreshConsole()
     })
   }
@@ -77,57 +78,57 @@ export function PolicyEvidence({ onUnauthorized }: { onUnauthorized: () => void 
     const path = `${sourcePath}/${encodeURIComponent(term)}`
     return perform(path, async () => {
       const receipt = await api<{ stored: boolean }>(path, { method: 'POST', headers: writeHeaders })
-      setMessage(receipt.stored ? '已核验并保存到本机收件箱。' : '本机已保留同一份证据。')
+      setMessage(receipt.stored ? uiText("已核验并保存到本机收件箱。") : uiText("本机已保留同一份证据。"))
       refreshConsole()
     })
   }
 
   if (!data?.conflicts.length && !cursors.length && !error && !inbox?.length && !(data?.can_share && peers.length)) return null
-  return <Panel title="签名策略冲突">
-    <p className="muted">下载原始签名声明，在独立工作站使用受信根公钥核验。</p>
-    {data?.can_share && !!data.conflicts.length && <p className="muted">共享后，本 Grove 的活动成员可以获取这两份历史策略。</p>}
+  return <Panel title={uiText("签名策略冲突")}>
+    <p className="muted">{uiText("下载原始签名声明，在独立工作站使用受信根公钥核验。")}</p>
+    {data?.can_share && !!data.conflicts.length && <p className="muted">{uiText("共享后，本 Grove 的活动成员可以获取这两份历史策略。")}</p>}
     {error && <Notice tone="amber">{error}</Notice>}
     {message && <p role="status">{message}</p>}
     <ul className="service-list">{data?.conflicts.map((entry) => <li key={entry.term}>
-      <strong>本机记录 · 任期 {entry.term}</strong><span>{timestamp(entry.recorded_at)}</span>
-      {entry.shared_until && <span>共享至 {timestamp(entry.shared_until)}</span>}
+      <strong>{uiText("本机记录 · 任期")} {entry.term}</strong><span>{timestamp(entry.recorded_at)}</span>
+      {entry.shared_until && <span>{uiText("共享至")} {timestamp(entry.shared_until)}</span>}
       <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
-        onClick={() => void download(`/security/evidence/${encodeURIComponent(entry.term)}`, `spearmint-policy-conflict-${entry.term}.json`)}>下载证据</button>
+        onClick={() => void download(`/security/evidence/${encodeURIComponent(entry.term)}`, `spearmint-policy-conflict-${entry.term}.json`)}>{uiText("下载证据")}</button>
       {data.can_share && <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
-        onClick={() => void toggle(entry)}>{entry.shared_until ? '停止共享' : '共享到 Grove'}</button>}
+        onClick={() => void toggle(entry)}>{entry.shared_until ? uiText("停止共享") : uiText("共享到 Grove")}</button>}
     </li>)}</ul>
     {(cursors.length > 0 || next != null) && <div className="button-row">
-      {cursors.length > 0 && <button className="btn btn-secondary btn-small" onClick={() => setCursors(cursors.slice(0, -1))}>上一页</button>}
+      {cursors.length > 0 && <button className="btn btn-secondary btn-small" onClick={() => setCursors(cursors.slice(0, -1))}>{uiText("上一页")}</button>}
       {next != null && <button className="btn btn-secondary btn-small"
-        onClick={() => setCursors([...cursors, next])}>更早的记录</button>}
+        onClick={() => setCursors([...cursors, next])}>{uiText("更早的记录")}</button>}
     </div>}
-    {data?.can_share && source && <section aria-label="获取共享证据">
+    {data?.can_share && source && <section aria-label={uiText("获取共享证据")}>
       <div className="button-row">
-        <label className="field-label">记录节点<select value={source} disabled={pending !== undefined}
+        <label className="field-label">{uiText("记录节点")}<select value={source} disabled={pending !== undefined}
           onChange={(event) => { setSelected(event.target.value); setRemote(undefined) }}>
           {peers.map((node) => <option key={node.id} value={node.id}>{node.name}</option>)}
         </select></label>
         <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
-          onClick={() => void loadReports()}>查询共享报告</button>
+          onClick={() => void loadReports()}>{uiText("查询共享报告")}</button>
       </div>
-      {remote && !remote.reports.length && <p className="muted">此节点当前没有共享报告。</p>}
+      {remote && !remote.reports.length && <p className="muted">{uiText("此节点当前没有共享报告。")}</p>}
       {remote && <ul className="service-list">{remote.reports.map((entry) => <li key={entry.term}>
-        <strong>任期 {entry.term}</strong><span>{timestamp(entry.recorded_at)}</span>
+        <strong>{uiText("任期")} {entry.term}</strong><span>{timestamp(entry.recorded_at)}</span>
         <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
-          onClick={() => void receive(entry.term)}>核验并接收</button>
+          onClick={() => void receive(entry.term)}>{uiText("核验并接收")}</button>
       </li>)}</ul>}
       {remote?.next_before && <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
-        onClick={() => void loadReports(remote.next_before!)}>更早的共享报告</button>}
+        onClick={() => void loadReports(remote.next_before!)}>{uiText("更早的共享报告")}</button>}
     </section>}
-    {!!inbox?.length && <section aria-label="证据收件箱">
-      <h4>证据收件箱</h4>
+    {!!inbox?.length && <section aria-label={uiText("证据收件箱")}>
+      <h4>{uiText("证据收件箱")}</h4>
       <ul className="service-list">{inbox.map((entry) => <li key={`${entry.observer}/${entry.proof_id}`}>
-        <strong>{kinds[entry.kind] || entry.kind} · 任期 {entry.term}</strong>
+        <strong>{kinds[entry.kind] || entry.kind} {uiText("· 任期")} {entry.term}</strong>
         <span>{nodes.find((node) => node.id === entry.observer)?.name || entry.observer}</span>
         <span>{timestamp(entry.received_at)}</span>
         <button className="btn btn-secondary btn-small" disabled={pending !== undefined}
           onClick={() => void download(`/security/evidence/inbox/${encodeURIComponent(entry.observer)}/${encodeURIComponent(entry.proof_id)}`,
-            `spearmint-${entry.proof_id}.json`)}>下载证据</button>
+            `spearmint-${entry.proof_id}.json`)}>{uiText("下载证据")}</button>
       </li>)}</ul>
     </section>}
   </Panel>

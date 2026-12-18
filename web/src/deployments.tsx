@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { useConsole } from './console-data'
 import { usePoll } from './api'
 import { GroveUpdatePanel } from './grove-updates'
@@ -20,21 +21,21 @@ function TargetVersion({ id }: { id: string }) {
   const source = result?.package_source_node
   const view = result && updatePresentation(updateProgress(result, batch.expires),
     source ? listedNodes.find(item => item.id === source)?.name ?? shortId(source) : undefined)
-  return <Panel className="maintenance-node" title={<span className="maintenance-target-name"><Icon name="server" size={18} />{node?.name ?? '目标节点'}</span>}
-    action={<a className="text-link" href="#/maintenance">前往群组更新<Icon name="arrow-right" size={14} /></a>}>
-    <dl className="maintenance-node-facts"><div><dt>当前版本</dt><dd>{value}</dd></div>
-      <div><dt>最近更新</dt><dd>{view ? <><span>{batch!.release.tag}</span><Badge tone={view.tone}>{view.label}</Badge></> : '—'}</dd></div></dl>
+  return <Panel className="maintenance-node" title={<span className="maintenance-target-name"><Icon name="server" size={18} />{node?.name ?? uiText("目标节点")}</span>}
+    action={<a className="text-link" href="#/maintenance">{uiText("前往群组更新")}<Icon name="arrow-right" size={14} /></a>}>
+    <dl className="maintenance-node-facts"><div><dt>{uiText("当前版本")}</dt><dd>{value}</dd></div>
+      <div><dt>{uiText("最近更新")}</dt><dd>{view ? <><span>{batch!.release.tag}</span><Badge tone={view.tone}>{view.label}</Badge></> : '—'}</dd></div></dl>
     {view?.detail && <p className="maintenance-feedback muted">{view.detail}</p>}
-    {(isLocal ? local.error : version.error) && <p className="maintenance-feedback muted">版本暂时无法刷新，连接恢复后自动重试。</p>}
+    {(isLocal ? local.error : version.error) && <p className="maintenance-feedback muted">{uiText("版本暂时无法刷新，连接恢复后自动重试。")}</p>}
   </Panel>
 }
 
 export function DeploymentsPage({ targetId }: { targetId?: string }) {
   const { grove } = useConsole()
   return <div className="maintenance-page">
-    {targetId && <a className="back-link" href="#/maintenance"><Icon name="arrow-left" size={15} />返回平台维护</a>}
-    <PageHeading eyebrow="MANAGEMENT / PLATFORM" title={targetId ? '节点版本与更新' : '平台维护'}
-      description={targetId ? '查看此节点的版本和最近更新结果。' : '更新 Spearmint，查看节点更新结果。'} />
+    {targetId && <a className="back-link" href="#/maintenance"><Icon name="arrow-left" size={15} />{uiText("返回平台维护")}</a>}
+    <PageHeading eyebrow="MANAGEMENT / PLATFORM" title={targetId ? uiText("节点版本与更新") : uiText("平台维护")}
+      description={targetId ? uiText("查看此节点的版本和最近更新结果。") : uiText("更新 Spearmint，查看节点更新结果。")} />
     {targetId ? <TargetVersion key={`${grove.data?.realm?.id}/${targetId}`} id={targetId} /> : <GroveUpdatePanel key={grove.data?.realm?.id ?? 'unconfigured'} />}
     {!targetId && <GroveRetirement key={'retire-' + grove.data?.realm?.id} />}
   </div>

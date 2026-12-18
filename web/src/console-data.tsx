@@ -1,3 +1,4 @@
+import { uiText } from './i18n'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { type Session, usePoll } from './api'
 import { sessionScope } from './membership'
@@ -169,7 +170,7 @@ function usePeerEvidence(peers: Pick<ReturnType<typeof usePoll<Peer[]>>, 'data' 
 }
 
 export type Preferences = { grove: string; localName: string; compact: boolean; nodeNotes: Record<string, string>; nodeProfiles?: Record<string, NodeAppearance> }
-export const defaultPreferences: Preferences = { grove: '我的 Grove', localName: '本机节点', compact: false, nodeNotes: {} }
+export const defaultPreferences: Preferences = { grove: '', localName: '', compact: false, nodeNotes: {} }
 
 export function usePreferences() {
   const [preferences, setPreferences] = useState<Preferences>(() => {
@@ -238,13 +239,13 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
   const metrics = usePoll<Metrics>(admin ? '/metrics' : null, onUnauthorized)
   const audit = usePoll<AuditEntry[]>(admin ? '/audit?limit=100' : null, onUnauthorized)
   const meshFailure = peers.data?.find((peer) => !peer.node_id && peer.status === 'error')
-  const peerError = peers.error || (meshFailure ? meshFailure.detail || 'Mesh 状态暂时不可用。' : '')
+  const peerError = peers.error || (meshFailure ? meshFailure.detail || uiText("Mesh 状态暂时不可用。") : '')
   const meshError = local.error || peerError
   const meshCurrent = !meshError && !!local.data && !!peers.data
   const meshLoading = !meshError && (!local.data || !peers.data)
   const inventory = new Map<string, NodeView>()
   if (local.data) inventory.set(local.data.node_id, { id: local.data.node_id,
-    name: nodeNotes[local.data.node_id] || (realmId ? shortId(local.data.node_id) : preferences.localName), local: true,
+    name: nodeNotes[local.data.node_id] || (realmId ? shortId(local.data.node_id) : preferences.localName || uiText("本机节点")), local: true,
     status: local.error ? 'unknown' : 'online', observations: [] })
   for (const peer of peers.data || []) if (peer.node_id) inventory.set(peer.node_id, { id: peer.node_id,
     name: nodeNotes[peer.node_id] || shortId(peer.node_id), local: false, status: meshCurrent ? peer.status : 'unknown',
@@ -268,7 +269,7 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
     node.nodeType = isNodeType(profile?.node_type) ? profile.node_type : 'generic'
     node.icon = isNodeIcon(profile?.icon) ? profile.icon : 'auto'
   }
-  const localName = local.data ? inventory.get(local.data.node_id)?.name ?? preferences.localName : preferences.localName
+  const localName = (local.data && inventory.get(local.data.node_id)?.name) || preferences.localName || uiText("本机节点")
   const projected: NodeView[] = (servicePeers || []).flatMap(peer => {
     if (!peer.graft || !peer.node_id) return []
     const profile = peer.graft.profile
@@ -295,15 +296,15 @@ function useConsoleData(session: Session, onUnauthorized: () => void, preference
   const alerts: ConsoleAlert[] = [
     ...nodes.filter((n) => !n.local && n.peer?.enabled && (connectionGroup(n.status) === 'unreachable' || n.status === 'quarantined')).map((n): ConsoleAlert => ({
       id: n.id,
-      title: n.status === 'quarantined' ? `当前节点已隔离 ${n.name}` : `当前节点尚未连通 ${n.name}`,
-      detail: [reachabilityLabel(n), n.peer?.detail || '检查节点连接与已配置的网络路径。'].filter(Boolean).join('。'),
+      title: n.status === 'quarantined' ? uiText("当前节点已隔离 {0}", n.name) : uiText("当前节点尚未连通 {0}", n.name),
+      detail: [reachabilityLabel(n), n.peer?.detail || uiText("检查节点连接与已配置的网络路径。")].filter(Boolean).join('。'),
       href: `#/nodes/${n.id}`, kind: 'node', tone: 'amber',
     })),
     ...(!services.error ? localServiceAlerts(services.data ?? [], localName) : []),
     ...resourceAlerts,
     ...remoteAlerts,
     ...[['node', local.error], ['peers', peerError], ['services', services.error], ['metrics', metrics.error]]
-      .flatMap(([kind, error]): ConsoleAlert[] => error ? [{ id: `connection/${kind}`, title: '部分状态暂时无法更新',
+      .flatMap(([kind, error]): ConsoleAlert[] => error ? [{ id: `connection/${kind}`, title: uiText("部分状态暂时无法更新"),
         detail: error, href: '#/overview', kind: 'connection', tone: 'amber' }] : []),
   ]
   const remoteNodes = listedNodes.filter((node) => !node.local)
@@ -330,38 +331,38 @@ export function useConsole() {
 export function refreshConsole() { window.dispatchEvent(new Event('spearmint:refresh')) }
 
 const events: Record<string, string> = {
-  'grove.update.started': '发起 Grove 更新',
-  'grove.update.accepted': '接收 Grove 更新',
-  'grove.update.succeeded': 'Grove 节点已更新',
-  'grove.update.failed': 'Grove 节点更新失败',
-  'node.initialized': '节点已初始化', 'session.login': '账户登录成功', 'session.logout': '账户已退出',
-  'session.revoked': '登录会话已撤销', 'service.registered': '服务已登记', 'service.unregistered': '服务已移除',
-  'service.details.updated': '服务信息已更新',
-  'administrator.password_reset': '管理员密码已重置', 'administrator.factor_recovery': '已执行本机账户恢复',
-  'peer.added': '新节点已登记', 'peer.enabled': '节点互联已启用', 'peer.disabled': '节点互联已停用',
-  'mesh.quarantine.applied': '已隔离节点', 'mesh.quarantine.released': '已解除本机隔离',
-  'mesh.evidence.shared': '已共享冲突证据', 'mesh.evidence.unshared': '已停止共享证据',
-  'mesh.evidence.received': '已核验并接收证据',
-  'state.restored': '已从备份恢复节点',
-  'grove.member_joined': '已批准 Grove 成员',
-  'grove.member_departed': 'Grove 成员已退出',
-  'grove.node_note_changed': '已更新节点备注',
-  'grove.node_profile_changed': '已更新节点资料',
-  'mesh.listener_port_changed': '已更改 Mesh 监听端口',
-  'grove.member_approved': '已批准 Grove 成员',
-  'grove.member_directory_requested': '收到 Grove 成员的 HTTPS 身份目录请求',
-  'grove.member_directory_requested_mesh': '收到 Grove 成员的 Mesh 身份目录请求',
-  'seed.ssh.running': '已发起 SSH 播种', 'seed.ssh.started': 'SSH 播种已启动面板',
-  'seed.ssh.failed': 'SSH 播种未能发起', 'seed.ssh.checksum': 'SSH 播种归档摘要不符',
-  'seed.ssh.uncertain': 'SSH 播种结果待确认',
-  'seed.preflight.passed': 'SSH 播种预检通过', 'seed.preflight.failed': 'SSH 播种预检未通过',
-  'seed.destination.started': '已记录部署目标的 Node ID',
+  get 'grove.update.started'() { return uiText("发起 Grove 更新") },
+  get 'grove.update.accepted'() { return uiText("接收 Grove 更新") },
+  get 'grove.update.succeeded'() { return uiText("Grove 节点已更新") },
+  get 'grove.update.failed'() { return uiText("Grove 节点更新失败") },
+  get 'node.initialized'() { return uiText("节点已初始化") }, get 'session.login'() { return uiText("账户登录成功") }, get 'session.logout'() { return uiText("账户已退出") },
+  get 'session.revoked'() { return uiText("登录会话已撤销") }, get 'service.registered'() { return uiText("服务已登记") }, get 'service.unregistered'() { return uiText("服务已移除") },
+  get 'service.details.updated'() { return uiText("服务信息已更新") },
+  get 'administrator.password_reset'() { return uiText("管理员密码已重置") }, get 'administrator.factor_recovery'() { return uiText("已执行本机账户恢复") },
+  get 'peer.added'() { return uiText("新节点已登记") }, get 'peer.enabled'() { return uiText("节点互联已启用") }, get 'peer.disabled'() { return uiText("节点互联已停用") },
+  get 'mesh.quarantine.applied'() { return uiText("已隔离节点") }, get 'mesh.quarantine.released'() { return uiText("已解除本机隔离") },
+  get 'mesh.evidence.shared'() { return uiText("已共享冲突证据") }, get 'mesh.evidence.unshared'() { return uiText("已停止共享证据") },
+  get 'mesh.evidence.received'() { return uiText("已核验并接收证据") },
+  get 'state.restored'() { return uiText("已从备份恢复节点") },
+  get 'grove.member_joined'() { return uiText("已批准 Grove 成员") },
+  get 'grove.member_departed'() { return uiText("Grove 成员已退出") },
+  get 'grove.node_note_changed'() { return uiText("已更新节点备注") },
+  get 'grove.node_profile_changed'() { return uiText("已更新节点资料") },
+  get 'mesh.listener_port_changed'() { return uiText("已更改 Mesh 监听端口") },
+  get 'grove.member_approved'() { return uiText("已批准 Grove 成员") },
+  get 'grove.member_directory_requested'() { return uiText("收到 Grove 成员的 HTTPS 身份目录请求") },
+  get 'grove.member_directory_requested_mesh'() { return uiText("收到 Grove 成员的 Mesh 身份目录请求") },
+  get 'seed.ssh.running'() { return uiText("已发起 SSH 播种") }, get 'seed.ssh.started'() { return uiText("SSH 播种已启动面板") },
+  get 'seed.ssh.failed'() { return uiText("SSH 播种未能发起") }, get 'seed.ssh.checksum'() { return uiText("SSH 播种归档摘要不符") },
+  get 'seed.ssh.uncertain'() { return uiText("SSH 播种结果待确认") },
+  get 'seed.preflight.passed'() { return uiText("SSH 播种预检通过") }, get 'seed.preflight.failed'() { return uiText("SSH 播种预检未通过") },
+  get 'seed.destination.started'() { return uiText("已记录部署目标的 Node ID") },
 }
 export function eventLabel(event: string) {
   if (events[event]) return events[event]
   const seed = /^(seed\.ssh\.(?:started|failed|uncertain)|seed\.preflight\.(?:passed|failed)|seed\.destination\.started)\./.exec(event)
   if (seed) return events[seed[1]]
   const operation = /^operation\.(start|stop|restart)\.(.+)$/.exec(event)
-  if (operation) return `${{ start: '启动', stop: '停止', restart: '重启' }[operation[1]]}操作 · ${{ queued: '已排队', running: '执行中', succeeded: '已完成', failed: '失败', uncertain: '结果待确认' }[operation[2]] || operation[2]}`
+  if (operation) return uiText("{0}操作 · {1}", { start: uiText("启动"), stop: uiText("停止"), restart: uiText("重启") }[operation[1]], { queued: uiText("已排队"), running: uiText("执行中"), succeeded: uiText("已完成"), failed: uiText("失败"), uncertain: uiText("结果待确认") }[operation[2]] || operation[2])
   return event.replaceAll('.', ' · ')
 }

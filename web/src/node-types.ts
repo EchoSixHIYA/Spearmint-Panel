@@ -1,12 +1,13 @@
+import { uiText } from './i18n'
 export const nodeTypes = {
-  generic: { label: '通用节点', icon: 'server' }, pc: { label: 'PC', icon: 'monitor' },
-  laptop: { label: '笔记本', icon: 'laptop' }, workstation: { label: '工作站', icon: 'workstation' },
-  server: { label: '服务器', icon: 'server' }, nas: { label: 'NAS', icon: 'hard-drive' },
-  edge: { label: '边缘设备', icon: 'cpu' }, vm: { label: '虚拟机', icon: 'layers' },
+  generic: { get label() { return uiText("通用节点") }, icon: 'server' }, pc: { label: 'PC', icon: 'monitor' },
+  laptop: { get label() { return uiText("笔记本") }, icon: 'laptop' }, workstation: { get label() { return uiText("工作站") }, icon: 'workstation' },
+  server: { get label() { return uiText("服务器") }, icon: 'server' }, nas: { label: 'NAS', icon: 'hard-drive' },
+  edge: { get label() { return uiText("边缘设备") }, icon: 'cpu' }, vm: { get label() { return uiText("虚拟机") }, icon: 'layers' },
 } as const
 export const nodeIcons = {
-  auto: '跟随类型', monitor: '显示器', laptop: '笔记本', workstation: '工作站', server: '服务器',
-  'hard-drive': '存储设备', cpu: '芯片', layers: '虚拟机', cloud: '云节点', smartphone: '移动设备',
+  get auto() { return uiText("跟随类型") }, get monitor() { return uiText("显示器") }, get laptop() { return uiText("笔记本") }, get workstation() { return uiText("工作站") }, get server() { return uiText("服务器") },
+  get 'hard-drive'() { return uiText("存储设备") }, get cpu() { return uiText("芯片") }, get layers() { return uiText("虚拟机") }, get cloud() { return uiText("云节点") }, get smartphone() { return uiText("移动设备") },
 } as const
 export type NodeType = keyof typeof nodeTypes
 export type NodeIcon = keyof typeof nodeIcons
