@@ -89,7 +89,10 @@ export type GraftLink = {
   enabled: boolean; online: boolean; management: boolean; nodes: Peer[]; reason?: string
 }
 export type Peer = {
-  graft?: { id: string; name: string; realm: string; depth: number; management: boolean; profile: NodeProfile; hue?: number }
+  graft?: {
+    id: string; name: string; realm: string; depth: number; management: boolean; profile: NodeProfile
+    hue?: number; dial_from?: Record<string, DialDirection>
+  }
   node_id?: string; status: string; host?: string; display_host?: string; source_ip?: string | null; enabled?: boolean; mesh_id?: string; direct?: boolean; hops?: number
   path?: string[]; next_hop?: string; tls?: string; rtt_ms?: number | null; connected_at?: number; connected_ip?: string
   initiator_node_id?: string; dial_direction?: DialDirection

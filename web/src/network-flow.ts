@@ -35,6 +35,9 @@ export function graftPaint(from: NodeView | undefined, to: NodeView | undefined,
 // The route is ordered from the panel outwards. Dial evidence is relative to
 // the reporting endpoint and can point the other way along any individual hop.
 function reportedBy(observer: NodeView, target: NodeView): DialDirection | undefined {
+  // Only use evidence for this exact graft hop, never the direction of
+  // the panel's RPC or a separate local Mesh connection to the same node.
+  if (observer.peer?.graft || target.peer?.graft) return target.peer?.graft?.dial_from?.[observer.id]
   if (observer.local) {
     const peer = target.peer
     if (!peer || peer.status !== 'online') return
@@ -50,7 +53,7 @@ function reportedBy(observer: NodeView, target: NodeView): DialDirection | undef
 
 export function wireFlow(from?: NodeView, to?: NodeView): Flow | undefined {
   if (!from || !to || from.status !== 'online' || to.status !== 'online'
-    || from.peer?.graft || to.peer?.graft || from.id === to.id) return
+    || from.id === to.id) return
   const a = reportedBy(from, to), b = reportedBy(to, from)
   if (a === 'both' || b === 'both') return 'both'
   const forward = a === 'outbound' || b === 'inbound'

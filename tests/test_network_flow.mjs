@@ -41,7 +41,24 @@ test('only fresh per-hop neighbor evidence can decorate a remote segment', () =>
 const horizontal = x => [{ x: 0, y: 0 }, { x, y: 0 }]
 const coords = d => [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map(m => [+m[1], +m[2]])
 
-test('solid graft wires use each realm colour, preserving both ends across multiple grafts', () => {
+test('graft directions follow the reported hop through gateways, relays and multiple realms', () => {
+  const b = node('b', { graft: { hue: 208, dial_from: { a: 'inbound' } } })
+  const c = node('c', { graft: { hue: 208, dial_from: { b: 'outbound' } } })
+  const d = node('d', { graft: { hue: 0, dial_from: { c: 'both' } } })
+  assert.equal(wireFlow(a, b), 'reverse')
+  assert.equal(wireFlow(b, a), 'forward')
+  assert.equal(wireFlow(b, c), 'forward')
+  assert.equal(wireFlow(c, b), 'reverse')
+  assert.equal(wireFlow(c, d), 'both')
+  assert.equal(wireFlow(a, c), undefined)
+  assert.equal(wireFlow(node('e'), d), undefined)
+  assert.equal(wireFlow(c, { ...d, status: 'unreachable' }), undefined)
+  b.peer.graft.dial_from = { e: 'outbound' }
+  assert.equal(wireFlow(a, b), undefined)
+  assert.equal(wireFlow(node('e'), b), 'forward')
+})
+
+test('graft wires use each realm colour, preserving both ends across multiple grafts', () => {
   const blue = node('b', { graft: { hue: 208 } }), red = node('c', { graft: { hue: 0 } })
   assert.equal(graftPaint(a, node('d'), horizontal(100)), undefined)
   assert.deepEqual(graftPaint(blue, node('e', { graft: { hue: 208 } }), horizontal(100)),

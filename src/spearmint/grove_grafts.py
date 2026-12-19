@@ -9,7 +9,7 @@ from time import time
 from urllib.parse import urlsplit
 
 from . import grove, grove_authorization, grove_metadata
-from .graft_routes import Routes, SERVICE, WORKSPACE, check, managed, scope, token, trail, validate_request
+from .graft_routes import Routes, SERVICE, WORKSPACE, check, managed, mesh_directions, scope, token, trail, validate_request
 from .peer import graft_transport as wire
 from .peer.grove_endpoints import trusted_members
 from .peer.grove_service_admin import (
@@ -293,6 +293,7 @@ class Grafts(Routes):
             online = self.local == node or status.get('status') == 'online'
             path = [self.local] if self.local == node else status.get('path') or [self.local, node]
             result.append({'node_id': node, 'profile': profiles.get(node, {}), 'path': path if online else [],
+                           'path_directions': mesh_directions(statuses, path) if online else [],
                            'rtt_ms': status.get('rtt_ms')})
         return {'nodes': result}
 
@@ -459,7 +460,7 @@ class Grafts(Routes):
             if binding and all(c.get('management') == 2 for c in binding[:2]):
                 request['visited'] = [binding[0]['realm']]
             result, session = await self.forward(link, request)
-            return {'nodes': result.get('nodes'), 'name': result.get('name'), 'connection': session.connection_id, 'rtt_ms': session.rtt_ms}
+            return self.bridge_snapshot(link, result, session)
         validate_request(params)
         session = self.transport.channels.get(link)
         check(session and params.get('connection') == session.connection_id)
@@ -524,11 +525,24 @@ class Grafts(Routes):
         candidates = [(v, i) for v in views for i in v.pop('nodes')]
         for v in views:
             v['nodes'] = []
+        dials = {}
         # One deterministic route per node, with direct links preferred to longer alternatives.
         for row, item in sorted(candidates, key=lambda pair: (self.order(pair[1]), pair[0]['id'])):
             node, path, via = item['node_id'], item['path'], item['via']
             if node in targets:
                 continue
+            # Index selected path segments by both endpoints, even when a relay's
+            # own preferred path differs from the one used to reach a child.
+            for start, end, direction in zip(path, path[1:], item['path_directions']):
+                if direction and end not in local:
+                    reports = dials.setdefault(end, {})
+                    previous = reports.get(start, direction)
+                    if 'both' in (direction, previous):
+                        reports[start] = 'both'
+                    elif direction == previous:
+                        reports[start] = direction
+                    else:
+                        reports[start] = None
             connection = via[0][1] if len(via) == 1 else token(via)
             targets[node] = {'link': row['id'], 'gateway': row['gateway'], 'connection': connection,
                              'realm': realm, 'management': row['management'], 'via': via[1:], 'first': via[0][1]}
@@ -537,6 +551,11 @@ class Grafts(Routes):
                 'connection_id': connection, 'rtt_ms': item['rtt_ms'],
                 'graft': {'id': row['id'], 'name': item['name'], 'realm': item['realm'], 'depth': len(via),
                           'management': row['management'], 'profile': item['profile']}})
+        for view in views:
+            for peer in view['nodes']:
+                reports = dials.get(peer['node_id'], {})
+                if reports:
+                    peer['graft']['dial_from'] = {k: v for k, v in reports.items() if v}
         if epoch != self.epoch:
             raise PeerError('BUSY', '嫁接状态已改变，正在刷新。')
         self.targets = targets

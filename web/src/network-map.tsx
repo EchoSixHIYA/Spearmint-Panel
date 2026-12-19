@@ -86,6 +86,8 @@ function Wire({ from, to, path, points, pending, kind, shared }: {
   const paint = graftPaint(from, to, points)
   const first = points[0], last = points.at(-1)!
   const flow = pending || kind === 'alternative' ? undefined : wireFlow(from, to)
+  const stroke = paint?.gradient ? 'url(#' + paintId + ')' : paint?.start
+  const wireClass = paint ? 'mesh-wire mesh-graft-wire' : 'mesh-wire'
   const marks = useMemo(() => flow ? flowMarks(points, flow) : [], [points, flow])
   return <>
     <path d={path} className="mesh-wire-halo" />
@@ -95,12 +97,10 @@ function Wire({ from, to, path, points, pending, kind, shared }: {
         <stop offset="1" stopColor={paint.end} />
       </linearGradient>
     </defs>}
-    {paint ? <path d={path} className="mesh-wire mesh-graft-wire"
-      style={{ stroke: paint.gradient ? 'url(#' + paintId + ')' : paint.start }} />
-      : marks.length ? <g className="mesh-flow" data-flow={flow}>
-      {marks.map((d, phase) => <path key={phase} className="mesh-wire" d={d}
-        style={{ '--mesh-phase': phase / phases - 1 } as CSSProperties} />)}
-    </g> : <path d={path} className="mesh-wire" />}
+    {marks.length ? <g className="mesh-flow" data-flow={flow}>
+      {marks.map((d, phase) => <path key={phase} className={wireClass} d={d}
+        style={{ stroke, '--mesh-phase': phase / phases - 1 } as CSSProperties} />)}
+    </g> : <path d={path} className={wireClass} style={{ stroke }} />}
     {shared && !paint && <path d={path} className="mesh-wire-shared" />}
     <circle cx={first.x} cy={first.y} r="3.5" style={{ fill: paint?.start }} />
     <circle cx={last.x} cy={last.y} r="3.5" style={{ fill: paint?.end }} />

@@ -10,7 +10,7 @@ from test_service_groups import Driver
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from grove_fixture import GroveFixture
 from spearmint import grove_grafts as grafts, grove_retirement
@@ -59,6 +59,76 @@ class Local:
 
     async def call(self, *args, **kwargs):
         raise PeerError('OFFLINE', 'No other local paths in fixture')
+
+
+class GraftProtocolTest(unittest.IsolatedAsyncioTestCase):
+    async def test_opposite_authenticated_handshakes_only_count_until_disconnect(self):
+        for local, remote in [('a', 'b'), ('b', 'a')]:
+            transport = wire.Transport(None, local, None)
+            transport.bindings['link'] = ({}, {'node': remote, 'cert': wire.wire_b64(b'cert')})
+            writer = Mock()
+            certificate = writer.get_extra_info.return_value.getpeercert
+            certificate.return_value = b'cert'
+            first = Mock(closed=False, writer=writer)
+            transport.channels['link'] = first
+            transport.directions['link'] = 'outbound'
+            certificate.return_value = b'wrong'
+            with self.assertRaises(ValueError):
+                await transport.serve('link', None, writer, inbound=True)
+            self.assertEqual(transport.directions['link'], 'outbound')
+            certificate.return_value = b'cert'
+            seen = []
+
+            async def run():
+                seen.append(transport.directions['link'])
+
+            with patch.object(wire, 'Session', return_value=Mock(writer=writer, run=AsyncMock(side_effect=run))):
+                await transport.serve('link', None, writer, inbound=True)
+                if 'link' in transport.channels:
+                    seen.append(transport.directions['link'])
+                    transport.detach('link', first)
+                self.assertEqual(seen, ['both'])
+                self.assertNotIn('link', transport.directions)
+                await transport.serve('link', None, writer, inbound=True)
+                self.assertEqual(seen[-1], 'inbound')
+
+    def test_snapshot_observations_are_per_hop_and_expire(self):
+        def report(observer, direction):
+            return {'method': 'direct', 'observer_node_id': observer, 'remaining_seconds': 5,
+                    'dial_direction': direction}
+        a, b, c = ['spm1-' + x * 64 for x in 'abc']
+        statuses = [
+            {'node_id': b, 'status': 'online', 'initiator_node_id': b, 'observations': [report(c, 'inbound')]},
+            {'node_id': c, 'status': 'online', 'path': [a, b, c], 'observations': [report(b, 'outbound')]},
+        ]
+        owner = SimpleNamespace(local=a, remote=SimpleNamespace(statuses=lambda: statuses))
+        def snapshot():
+            return grafts.Grafts.snapshot(owner, SimpleNamespace(origins=[a, b, c]), {})
+        self.assertEqual(snapshot()['nodes'][2]['path_directions'], ['inbound', 'outbound'])
+        statuses[1]['observations'][0]['dial_direction'] = 'inbound'
+        self.assertEqual(snapshot()['nodes'][2]['path_directions'], ['inbound', None])
+        statuses[1]['observations'][0]['remaining_seconds'] = 0
+        self.assertEqual(snapshot()['nodes'][2]['path_directions'], ['inbound', 'outbound'])
+        statuses[0]['observations'][0]['method'] = 'local'
+        self.assertEqual(snapshot()['nodes'][2]['path_directions'], ['inbound', None])
+        statuses[1]['status'] = 'unreachable'
+        self.assertEqual(snapshot()['nodes'][2]['path_directions'], [])
+
+    def test_legacy_and_invalid_directions_cannot_shift_across_a_bridge(self):
+        a, b, c = ['spm1-' + x * 64 for x in 'abc']
+        nodes = [{'node_id': b, 'profile': {}, 'path': [b]},
+                 {'node_id': c, 'profile': {}, 'path': [b, c]}]
+        result = {'nodes': nodes, 'connection': 'e' * 32}
+        other = {'node': b, 'realm': 'grv1-b', 'name': 'B'}
+        def directions():
+            return grafts.Routes.project(result, other, [a], None, 'f' * 32)[1]['path_directions']
+        self.assertEqual(directions(), [None, None])
+        result['bridge_direction'] = 'outbound'
+        for bad in (['both', 'inbound'], 'inbound', [{}], ['bad']):
+            nodes[1]['path_directions'] = bad
+            self.assertEqual(directions(), ['outbound', None])
+        nodes[1]['path_directions'] = ['both']
+        self.assertEqual(directions(), ['outbound', 'both'])
 
 
 class GraftTest(unittest.IsolatedAsyncioTestCase):
@@ -204,6 +274,11 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(link, a.transport.channels)
             rows = await a.overview(self.a_actor)
             self.assertTrue(rows[0]['online'], rows)
+            self.assertEqual(next(n for n in rows[0]['nodes'] if n['node_id'] == b.local)['graft']['dial_from'],
+                             {a.local: 'outbound'})
+            reverse = (await b.overview(self.b_actor))[0]['nodes']
+            self.assertEqual(next(n for n in reverse if n['node_id'] == a.local)['graft']['dial_from'],
+                             {b.local: 'inbound'})
             self.assertIn(b.local, a.targets)
             self.assertEqual((await a.directory(b.local, self.a_actor))['services'], [])
             service = register(b.state, 'docker', 'Only in B', '1' * 64, {'stop_timeout': 5}, managed=True)
@@ -227,6 +302,7 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
                 await a.transport.channels[link].call('grove.voters.v1', {})
             await b.manage(self.b_actor, {'action': 'switch', 'id': link, 'enabled': False})
             await asyncio.wait_for(server, 3)
+            self.assertNotIn(link, b.transport.directions)
             self.assertFalse((await a.overview(self.a_actor))[0]['online'])
             self.assertNotIn(b.local, a.targets)
             self.assertIn(service.id, self.b.driver.running)
@@ -279,7 +355,8 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
                 return await self.c.grafts.incoming(route, params, onward)
 
             gate.statuses = lambda: [{'node_id': member.local_id, 'status': 'online',
-                                      'path': [gate.local_id, member.local_id]}]
+                                      'dial_direction': 'inbound', 'path': [gate.local_id, member.local_id]}]
+            member.grafts.transport.directions[route] = 'outbound'
             member.grafts.transport.channels[route] = SimpleNamespace(
                 connection_id=onward, closed=False, call=send, rtt_ms=2)
             self.c.grafts.transport.channels[route] = SimpleNamespace(connection_id=onward, closed=False)
@@ -287,6 +364,7 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
                 'visited': [self.b_fixture.realm['id']]}, channel)
             node = next(n for n in snapshot['nodes'] if n['node_id'] == self.c.local_id)
             self.assertEqual(node['via'], [[route, onward]])
+            self.assertEqual(node['path_directions'], ['inbound', 'outbound'])
             self.assertEqual(node['path'], [gate.local_id, member.local_id, self.c.local_id])
             command = {**body, 'via': node['via'], 'target': self.c.local_id}
             self.assertEqual((await gateway.incoming(invite['id'], command, channel))['services'], [])
@@ -351,6 +429,7 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
         views = await a.grafts.overview(self.a_actor)
         node = next(n for n in views[0]['nodes'] if n['node_id'] == c.local_id)
         self.assertEqual(node['path'], [a.local_id, b.local_id, c.local_id])
+        self.assertEqual(node['graft']['dial_from'], {b.local_id: 'outbound'})
         self.assertEqual(node['graft']['depth'], 2)
         self.assertEqual(node['graft']['name'], 'Work')
         self.assertFalse((await a.grafts.directory(c.local_id, self.a_actor))['catalog_controls_only'])

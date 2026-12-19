@@ -96,11 +96,13 @@ class Transport:
         self.state, self.local, self.receive = state, local, receive
         self.bindings = {}
         self.channels = {}
+        self.directions: dict[str, str] = {}
         self.dialing = {}
 
     def detach(self, link, session):
         if self.channels.get(link) is session:
             del self.channels[link]
+            self.directions.pop(link, None)
             session.writer.close()
             if self.disconnected:
                 self.disconnected(link, session.connection_id)
@@ -155,9 +157,15 @@ class Transport:
             authenticated()
         # Deterministic winner when both endpoints can dial simultaneously.
         previous = self.channels.get(link)
+        direction = 'inbound' if inbound else 'outbound'
         if previous:
-            if inbound != (self.local > binding[1]['node']):
-                return
+            # Only authenticated handshakes during one continuous connection count.
+            if not previous.closed:
+                if self.directions.get(link, direction) != direction:
+                    direction = 'both'
+                if inbound != (self.local > binding[1]['node']):
+                    self.directions[link] = direction
+                    return
             self.detach(link, previous)
 
         async def handle(method, params):
@@ -167,6 +175,7 @@ class Transport:
 
         session = Session(reader, writer, handle)
         self.channels[link] = session
+        self.directions[link] = direction
         try:
             await session.run()
         finally:

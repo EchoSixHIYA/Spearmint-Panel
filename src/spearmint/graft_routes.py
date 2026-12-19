@@ -6,6 +6,7 @@ from time import monotonic
 from . import grove
 from .peer import graft_transport as wire
 from .peer.grove_service_admin import require_member
+from .peer.observations import DIRECTIONS
 from .peer.protocol import NODE_ID, RANDOM_ID, PeerError, matches
 
 MAX_DEPTH = 8
@@ -54,6 +55,39 @@ def trail(value):
         isinstance(hop, list) and len(hop) == 2 and all(matches(RANDOM_ID, v) for v in hop) for hop in value))
     check(len(set(h[0] for h in value)) == len(value))
     return value
+
+
+def path_directions(path, values):
+    # One slot per hop, relative to its first endpoint. Never shift partial
+    # evidence onto a different hop when mixing versions.
+    count = max(0, len(path) - 1)
+    if not isinstance(values, list) or len(values) != count:
+        return [None] * count
+    return [v if v in DIRECTIONS else None for v in values]
+
+
+def mesh_directions(statuses, path):
+    def report(start, end):
+        return next((o.get('dial_direction') for o in statuses.get(end, {}).get('observations', ())
+                     if o['observer_node_id'] == start and o['method'] == 'direct'
+                     and o['remaining_seconds'] > 0), None)
+
+    def direction(start, end):
+        if start == path[0]:
+            peer = statuses.get(end, {})
+            if peer.get('status') != 'online':
+                return None
+            if peer.get('dial_direction') in DIRECTIONS:
+                return peer['dial_direction']
+            return {start: 'outbound', end: 'inbound'}.get(peer.get('initiator_node_id'))
+        a, b = report(start, end), report(end, start)
+        if 'both' in (a, b):
+            return 'both'
+        if a == b:  # no report or conflicting claims
+            return None
+        return a or {'inbound': 'outbound', 'outbound': 'inbound'}.get(b)
+
+    return [direction(a, b) for a, b in zip(path, path[1:])]
 
 
 class Routes:
@@ -139,6 +173,12 @@ class Routes:
         check(matches(RANDOM_ID, onward) and onward != link)
         return await self.next_bridge(onward, params['command'], params.get('expected'))
 
+    def bridge_snapshot(self, link, result, session):
+        # The outgoing gateway owns this hop. Ignore claims about it from across the bridge.
+        return {'nodes': result.get('nodes'), 'name': result.get('name'),
+                'connection': session.connection_id, 'rtt_ms': session.rtt_ms,
+                'bridge_direction': self.transport.directions.get(link)}
+
     async def next_bridge(self, onward, command, expected):
         check(isinstance(command, dict) and command.get('op') in ('snapshot', 'work'))
         if command['op'] == 'work':
@@ -148,8 +188,7 @@ class Routes:
         check(binding and all(c.get('management') == 2 for c in binding[:2]))
         result, session = await self.forward(onward, command, expected)
         if command['op'] == 'snapshot':
-            return {'nodes': result.get('nodes'), 'name': result.get('name'),
-                    'connection': session.connection_id, 'rtt_ms': session.rtt_ms}
+            return self.bridge_snapshot(onward, result, session)
         return result
 
     async def relay(self, link, generation, row, command, expected=None):
@@ -179,7 +218,8 @@ class Routes:
                                           'budget': budget // len(rows) - 1})
                 foreign = wire.inspect_code(row['peer_code'], fresh=False)
                 bridge = roots[row['gateway']]
-                return self.project(result, foreign, bridge['path'], bridge.get('rtt_ms'), row['id'])
+                return self.project(result, foreign, bridge['path'], bridge.get('rtt_ms'), row['id'],
+                                    bridge.get('path_directions'))
             except (PeerError, KeyError, ValueError, TypeError, IndexError, TimeoutError):
                 return []
         candidates = await asyncio.gather(*(branch(row) for row in rows))
@@ -194,7 +234,10 @@ class Routes:
         return (not item['path'], len(item['via']), len(item['path']), item['node_id'])
 
     @staticmethod
-    def project(result, other, prefix, latency, link):
+    def project(result, other, prefix, latency, link, prefix_directions=None):
+        directions = path_directions(prefix, prefix_directions)
+        bridge = result.get('bridge_direction')
+        directions.append(bridge if bridge in DIRECTIONS else None)
         nodes = result['nodes']
         check(isinstance(nodes, list) and len(nodes) <= MAX_NODES and matches(RANDOM_ID, result['connection']))
         ids = {i['node_id'] for i in nodes}
@@ -215,6 +258,7 @@ class Routes:
             rtt = [latency, result.get('rtt_ms'), item.get('rtt_ms')]
             samples = [v for v in rtt if type(v) in (float, int) and 0 <= v <= 1_000_000]
             projected.append({'node_id': node, 'path': prefix + path if path else [], 'profile': profile,
+                'path_directions': directions + path_directions(path, item.get('path_directions')) if path else [],
                 'realm': realm, 'name': name, 'via': [[link, result['connection']], *route],
                 'rtt_ms': round(sum(samples), 1) if samples and path else None})
         return projected

@@ -41,7 +41,7 @@
 
   /* Keep the geometry still. Only the brightness travels along confirmed links. */
   [data-density="full"] .mesh-flow .mesh-wire,
-  [data-density="small"] .is-lit .mesh-flow .mesh-wire {
+  [data-density="small"] .mesh-flow .mesh-wire {
     --mesh-period: 2.4s;
     animation: mesh-glow var(--mesh-period) ease-in-out infinite;
     animation-delay: calc(var(--mesh-period) * var(--mesh-phase));
