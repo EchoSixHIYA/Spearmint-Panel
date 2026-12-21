@@ -19,9 +19,9 @@ Each node supports up to 128 relay sessions, including sessions from a single or
 
 The workspace includes overview, services, nodes, and operations. Administration has separate pages for identity and security, updates, interconnections, and retirement. Local and remote services share one workspace for control, logs, metadata editing, and unregistration. Nodes include topology, resources, enrollment, and the xterm.js terminal/file workspace. Personal sessions and display preferences live in the account menu.
 
-To connect two Groves, sign in as an administrator on each panel and open the cross-Grove page. Generate an invitation on one side and accept it on the other. Return the response in the same browser or copy the response code back to the inviting tab. Keep both pages open. Invitations expire after five minutes. Anyone with the code can take part in pairing, so send it only to a trusted recipient. Services remain private until selected.
+On each panel, sign in as an administrator and open Interconnections (Grafting in Botanical mode). Generate an invitation on one side. On the other side, review and accept it, then return the receipt to the initiator for confirmation. At least one Mesh port must be reachable from the other side. Pair only with trusted clusters. Administrators connected through direct and multi-hop links can manage nodes, terminals, files and services. Switching off a link ends management sessions using that path. Deployed services keep running.
 
-The browsers need a direct WebRTC path. Using one computer or the same LAN works best. The panels do not need to reach each other. Update all members before splitting a Grove. Each member checks its Mesh port before switching and retains the ports for its own group.
+Merge Clusters combines two clusters into one. Keep both pages open during pairing so the browsers can communicate directly over WebRTC. Update all members before splitting a Grove. Each member checks its Mesh port before switching and retains the ports for its own group.
 
 | Feature | What it does |
 | --- | --- |

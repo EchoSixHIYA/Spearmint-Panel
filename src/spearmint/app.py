@@ -1052,14 +1052,6 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
 
     clones = CloneJobs(deployment_call)
 
-    @app.post('/api/v1/service-exports/{action}')
-    async def export_service(action: Literal['open', 'read', 'status', 'close'], request: Request,
-                             actor: auth.Actor = Depends(require_admin_write)):
-        if not actor.grove:
-            raise PeerError('DENIED', '跨 Grove 迁移需要使用 Grove 管理员登录。')
-        body = await read_grove_body(request, 4096)
-        return await deployment_call('local', 'clone-' + action, body, actor)
-
     @app.get('/api/v1/grove/grafts')
     async def graft_overview(actor: auth.Actor = Depends(require_admin)):
         return await grafts.overview(actor)
@@ -1082,39 +1074,6 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             if data.get('action') == 'verify':
                 return grove_federation.verify(data, realm, node_id)
         raise PeerError('INVALID_REQUEST', '未知的连接请求。')
-
-    @app.post('/api/v1/grove/federation')
-    def share_services(request: Request, data: dict = Depends(grove_body),
-                       actor: auth.Actor = Depends(require_admin_write)):
-        from . import grove_availability
-        from .state import audit
-        if not actor.grove:
-            raise PeerError('DENIED', '请使用 Grove 管理员登录。')
-        action = data.get('action')
-        ids = data.get('services')
-        if (action not in ('accept', 'share', 'close') or not isinstance(ids, list) or len(ids) > 64
-                or any(not isinstance(i, str) or not re.fullmatch('[a-f0-9]{32}', i) for i in ids)
-                or len(set(ids)) != len(ids) or not isinstance(data.get('origin'), str)):
-            raise PeerError('INVALID_REQUEST', '连接或服务范围无效。')
-        origin = grove.origin(data['origin'])
-        remote = data.get('remote')
-        if remote is not None and (not isinstance(remote, dict)
-                or not isinstance(remote.get('realm'), str) or not re.fullmatch('grv1-[a-f0-9]{32}', remote['realm'])
-                or not isinstance(remote.get('node'), str) or not re.fullmatch('spm1-[a-f0-9]{64}', remote['node'])):
-            raise PeerError('INVALID_REQUEST', '对方节点信息不完整。')
-        if remote is None and origin == request.headers.get('origin'):
-            raise PeerError('INVALID_REQUEST', '请选择其他 Grove 的面板。')
-        if action == 'share' and not set(ids) <= {item.id for item in list_services(store)}:
-            raise PeerError('NOT_FOUND', '共享列表中的服务已取消登记。')
-        with store.connect(write=True) as db:
-            grove_availability.require_current(db)
-            realm = db.execute('SELECT id,name FROM grove_realm').fetchone()
-            if remote and (remote['realm'] == realm['id'] or remote['node'] == node_id):
-                raise PeerError('INVALID_REQUEST', '请选择另一个独立的 Grove。')
-            target = remote['node'] if remote else origin
-            audit(db, actor.operation_actor, actor.address, 'grove.federation_' + action, target,
-                  reason=','.join(ids) if ids else None)
-        return {'name': realm['name'], 'realm': realm['id'], 'node': node_id}
 
     @app.post('/api/v1/service-clones', status_code=202)
     async def start_clone(body: CloneRequest, actor: auth.Actor = Depends(require_admin_write)):

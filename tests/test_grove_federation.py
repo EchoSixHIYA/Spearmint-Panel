@@ -69,7 +69,12 @@ class FederationTests(unittest.TestCase):
             self.assertEqual(remote.status_code, 200, remote.text)
             signing = client.post(url + '/proof', json={**request, 'action': 'sign'}, headers=headers)
             self.assertEqual(signing.status_code, 200, signing.text)
-            accepted = client.post(url, headers=headers, json={'origin': origin, 'action': 'accept',
-                                   'services': [], 'remote': remote.json()})
-            self.assertEqual(accepted.status_code, 200, accepted.text)
-            self.assertEqual(accepted.json()['node'], state.identity()[0])
+            local = federation.verify({**self.request, 'attestation': signing.json()}, self.source, self.local)
+            self.assertEqual(local['node'], state.identity()[0])
+
+            # Browser pairing is kept for merging, with no temporary service sharing or export API.
+            routes = {route.path for route in app.routes}
+            self.assertNotIn(url, routes)
+            self.assertNotIn('/api/v1/service-exports/{action}', routes)
+            self.assertIn('/api/v1/grove/grafts', routes)
+            self.assertIn('/api/v1/service-clones', routes)

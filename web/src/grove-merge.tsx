@@ -1,10 +1,10 @@
 import { currentLocale, uiText } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useConsole } from './console-data'
-import { errorText, Graft, post, type Endpoint } from './graft'
+import { errorText, MergeLink, post, type Endpoint } from './graft'
 import { Badge, Notice, Panel, shortId } from './ui'
 import { usePoll } from './api'
-import { GraftPairing, type Connection } from './graft-pairing'
+import { MergePairing, type Connection } from './graft-pairing'
 
 type Side = { id: string; name: string; nodes: { id: string; voter: boolean; was_voter: boolean; name?: string; origin: string }[] }
 type Job = { phase: 'idle' | 'preparing' | 'committing' | 'done' | 'expired'; name?: string; merge?: boolean }
@@ -19,7 +19,7 @@ function mergeError(error: unknown) {
   return uiText(typeof error === 'string' ? error : errorText(error))
 }
 
-function Merge({ link, other, initiator }: { link: Graft; other: Endpoint; initiator: boolean }) {
+function Merge({ link, other, initiator }: { link: MergeLink; other: Endpoint; initiator: boolean }) {
   const { session } = useConsole()
   const [step, setStep] = useState<Step>('start')
   const [proposal, setProposal] = useState<Result>()
@@ -113,7 +113,7 @@ export function MergePage() {
   const { session, local, grove, onUnauthorized } = useConsole()
   const realm = grove.data?.realm
   const node = local.data?.node_id
-  const [active, setActive] = useState<{ connection: Connection; link: Graft }>()
+  const [active, setActive] = useState<{ connection: Connection; link: MergeLink }>()
   const [notice, setNotice] = useState('')
   const [proof, setProof] = useState('')
   const [attempt, retry] = useState(0)
@@ -139,7 +139,7 @@ export function MergePage() {
   function connected(connection: Connection) {
     holder.current = connection
     setNotice('')
-    setActive({ connection, link: new Graft(connection.port, connection.remote.origin, session) })
+    setActive({ connection, link: new MergeLink(connection.port) })
   }
   async function recover(copy: boolean) {
     try {
@@ -157,7 +157,7 @@ export function MergePage() {
     </> : error ? <Notice tone="amber">{mergeError(error)}</Notice> :
       !realm || !node || !job ? <Notice>{uiText("正在读取集群状态…")}</Notice> :
       job.phase === 'preparing' || job.phase === 'committing' ? <Notice>{uiText("已有切换计划，正在等待其他成员。")}</Notice> :
-      <GraftPairing key={realm.id + node + attempt} merging me={{ realm: realm.id, node, session, merging: true }} connected={connected} ended={close} />}
+      <MergePairing key={realm.id + node + attempt} me={{ realm: realm.id, node, session }} connected={connected} ended={close} />}
     {job?.merge && job.phase === 'done' && <details><summary>{uiText("上次已切换至")} {job.name}</summary>
       <button className="text-link" onClick={() => void recover(true)}>{uiText("复制恢复回执")}</button></details>}
     {job?.merge && job.phase === 'expired' && <Panel title={uiText("预演已过期")}>

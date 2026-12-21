@@ -13,12 +13,12 @@ const idPattern = /^[a-f0-9]{32}$/
 
 type Description = { sdp: string; expires: number; attestation: unknown }
 type Ticket = { id: string; key: CryptoKey; expires: number }
-export type Identity = { realm: string; node: string; session: Session; merging?: boolean }
+export type Identity = { realm: string; node: string; session: Session }
 export type Partner = Endpoint & { origin: string }
 const proofPath = '/grove/federation/proof'
 
-async function binding(kind: string, challenge: string, sdp: string, expires: number, merging = false) {
-  const bytes = encoder.encode(JSON.stringify(merging ? ['grove-merge', expires, sdp] : [expires, sdp]))
+async function binding(kind: string, challenge: string, sdp: string, expires: number) {
+  const bytes = encoder.encode(JSON.stringify(['grove-merge', expires, sdp]))
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return { kind: kind === prefix ? 'invite' : 'answer', challenge,
     digest: Array.from(hash, n => n.toString(16).padStart(2, '0')).join('') }
@@ -52,7 +52,7 @@ async function seal(kind: string, ticket: Ticket, me: Identity, sdp: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const additionalData = encoder.encode(kind + '.' + ticket.id)
   const attestation = await post(me.session, proofPath, {
-    action: 'sign', ...await binding(kind, ticket.id, sdp, ticket.expires, me.merging)
+    action: 'sign', ...await binding(kind, ticket.id, sdp, ticket.expires)
   })
   const plain = JSON.stringify({ sdp, expires: ticket.expires, attestation })
   const bytes = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, ticket.key, encoder.encode(plain))
@@ -76,7 +76,7 @@ async function unseal(kind: string, { id, key }: Pick<Ticket, 'id' | 'key'>, val
   } catch { throw Error(kind === prefix ? uiText("邀请码无效或不完整。") : uiText("回传码与本次邀请不匹配。")) }
   if (Date.now() >= data.expires) throw Error(uiText("邀请已过期，请重新生成。"))
   const partner = await post<Partner>(me.session, proofPath, {
-    action: 'verify', attestation: data.attestation, ...await binding(kind, id, data.sdp, data.expires, me.merging)
+    action: 'verify', attestation: data.attestation, ...await binding(kind, id, data.sdp, data.expires)
   })
   panelOrigin(partner.origin)
   if (me.realm === partner.realm || me.node === partner.node) throw Error(uiText("请连接另一个独立的 Grove。"))
