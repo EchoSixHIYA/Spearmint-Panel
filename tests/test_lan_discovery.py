@@ -1,4 +1,5 @@
 """LAN endpoint, routing and Wake-on-LAN regressions. No live Grove or UDP needed."""
+import asyncio
 from dataclasses import replace
 from ipaddress import ip_network
 from pathlib import Path
@@ -7,13 +8,14 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace as Obj
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from spearmint import mesh_binding
 from spearmint.peer import lan, pairing, wake
 from spearmint.peer.manager import GroveLan
 from spearmint.peer.path_selection import Candidate, Selector
 from spearmint.peer.protocol import PeerError
+from spearmint.peer.services import PeerServices
 from test_grove_voters import VoterFixture
 from test_mesh_mobility import transport
 
@@ -22,9 +24,31 @@ LOCAL = '192.168.44.10'
 REMOTE = '192.168.44.13'
 NET = ip_network('192.168.44.0/24')
 MAC = '021122334455'
+LAN2 = '192.168.44.14'
+WIFI = '022222222222'
+WIRED = '023333333333'
+BACKUP = '024444444444'
 
 
 class Interfaces(unittest.TestCase):
+    def test_mesh_wifi_advertises_wired_first_only_on_the_authenticated_lan(self):
+        link = Obj(lan=True, local_ip=LOCAL, address=REMOTE)
+        other = '10.0.0.5'
+        interfaces = {LOCAL: NET, LAN2: NET, other: ip_network('10.0.0.0/24')}
+        def nic(ip, mac):
+            return [Obj(family=socket.AF_INET, address=ip), Obj(family=wake.psutil.AF_LINK, address=mac)]
+        snapshot = {'wireless': nic(LOCAL, WIFI), 'ethernet': nic(LAN2, WIRED), 'other': nic(other, MAC)}
+        with (patch.object(wake, 'active_addresses', return_value=interfaces),
+              patch.object(wake.psutil, 'net_if_addrs', return_value=snapshot),
+              patch.object(wake, 'priority', side_effect=lambda name: (name == 'ethernet', True))):
+            self.assertEqual(wake.profile(link), {'macs': [WIRED, WIFI]})
+            link.address = '10.0.0.12'
+            with self.assertRaises(ValueError):
+                wake.profile(link)
+            link.address, link.lan = REMOTE, False
+            with self.assertRaises(ValueError):
+                wake.profile(link)
+
     def test_same_subnet_uses_system_route_and_keeps_other_subnets(self):
         observer = lan.LanDiscovery()
         addresses = {LOCAL: NET, '192.168.44.14': NET, '10.0.0.2': ip_network('10.0.0.0/24')}
@@ -120,13 +144,15 @@ class Interfaces(unittest.TestCase):
         self.assertEqual(selector.select([local], 39).reason, 'failure')
 
     def test_magic_packet_and_adapter_guard(self):
-        record = {'network': str(NET), 'mac': MAC, 'adapter': '022222222222', 'seen': 55}
-        with (patch.object(wake, 'local_mac', return_value=record['adapter']),
+        record = {'routes': [{'network': str(NET), 'mac': MAC, 'adapter': WIFI, 'seen': 55}]}
+        with (patch.object(wake, 'local_mac', return_value=WIFI),
+              patch('spearmint.peer.lan_egress._linux_interface'),
               patch.object(wake.socket, 'socket') as factory):
-            self.assertIsNone(wake.destination(record, {LOCAL: NET}, 56 + wake.RETENTION))
-            self.assertIsNone(wake.destination(dict(record, adapter=MAC), {LOCAL: NET}, 56))
-            self.assertIsNone(wake.destination(record, {}, 56))
-            wake.send_magic(*wake.destination(record, {LOCAL: NET}, 56))
+            self.assertFalse(list(wake.destinations(record, {LOCAL: NET}, 56 + wake.RETENTION)))
+            wrong = {'routes': [dict(record['routes'][0], adapter=MAC)]}
+            self.assertFalse(list(wake.destinations(wrong, {LOCAL: NET}, 56)))
+            self.assertFalse(list(wake.destinations(record, {}, 56)))
+            wake.send_magic(*next(wake.destinations(record, {LOCAL: NET}, 56)))
             sock = factory.return_value.__enter__.return_value
             sock.bind.assert_called_once_with((LOCAL, 0))
             sock.sendto.assert_called_once_with(b'\xff' * 6 + bytes.fromhex(MAC) * 16, ('192.168.44.255', 9))
@@ -190,7 +216,7 @@ class LanMember(unittest.TestCase):
         with (patch.object(wake, 'active_addresses', return_value={LOCAL: NET}),
               patch.object(wake, 'local_mac', return_value='022222222222'),
               patch.object(wake, 'send_magic') as send):
-            wake.remember(self.state, self.trust, link, {'mac': MAC})
+            wake.remember(self.state, self.trust, link, {'macs': [MAC]})
             manager = transport(self.state)
             self.assertTrue(wake.request(self.state, manager, actor, query)['available'])
             with self.assertRaises(PeerError):
@@ -203,3 +229,60 @@ class LanMember(unittest.TestCase):
             self.assertFalse(wake.request(self.state, manager, actor, query)['available'])
             send.assert_called_once()
             actor.require.assert_called()
+
+    def test_wake_multi_exit_dhcp_standby_and_independent_expiry(self):
+        actor = Obj(operation_actor='test', address='local', require=Mock())
+        link = Obj(lan=True, pair=self.pair, local_ip=LOCAL, address=REMOTE)
+        query = dict(node_id=self.node, send=True)
+        moved = '192.168.44.88'
+        interfaces = {LAN2: NET, LOCAL: NET}
+        macs = {LAN2: WIRED, moved: WIRED, LOCAL: WIFI}
+        with (patch.object(wake, 'active_addresses', return_value=interfaces),
+              patch.object(wake, 'local_mac', side_effect=lambda ip, _: macs[ip]),
+              patch.object(wake, 'priority', return_value=(False, True)),
+              patch.object(wake, 'send_magic', side_effect=[OSError(), None, None, None]) as send):
+            wake.remember(self.state, self.trust, link, {'macs': [MAC, BACKUP, MAC]})
+            path = self.state.directory / wake.FILE
+            first = wake.read(path)[self.node]
+            preferred = first['routes'][0]
+            self.assertEqual((preferred['mac'], preferred['adapter']), (MAC, WIRED))
+            for invalid in ({'macs': []}, {'macs': [MAC] * 5}, {'macs': [MAC], 'network': '10.0.0.0/8'}):
+                wake.remember(self.state, self.trust, link, invalid)
+            with self.assertRaises(ValueError):
+                wake.remember(self.state, self.trust, link, {'macs': [MAC, 'ffffffffffff']})
+            self.assertEqual(wake.read(path)[self.node], first)
+            del interfaces[LAN2]
+            with patch('spearmint.peer.wake.time') as clock:
+                clock.time.return_value = preferred['seen'] + 100000
+                wake.remember(self.state, self.trust, link, {'macs': [BACKUP]})
+                interfaces[moved] = NET
+                record = wake.read(path)[self.node]
+                self.assertEqual(len(list(wake.destinations(record, interfaces, clock.time()))), 4)
+                routes = list(wake.destinations(record, interfaces, preferred['seen'] + wake.RETENTION))
+                self.assertEqual(routes, [(LOCAL, str(NET.broadcast_address), bytes.fromhex(BACKUP))])
+                # Re-open the cache after the wired NIC returns with a different DHCP lease.
+                clock.monotonic.return_value = 500
+                self.assertTrue(wake.request(self.state, transport(self.state), actor, query)['sent'])
+                self.assertEqual([(c.args[0], c.args[2].hex()) for c in send.call_args_list],
+                                 [(LOCAL, BACKUP), (moved, MAC), (LOCAL, MAC), (moved, BACKUP)])
+                with self.assertRaisesRegex(PeerError, 'wait'):
+                    wake.request(self.state, self.manager, actor, query)
+
+    def test_wake_exchange_survives_endpoint_error_and_session_guards(self):
+        session = Obj(closed=False, call=AsyncMock(side_effect=[PeerError('BUSY', 'busy'), {'macs': [MAC, BACKUP]}]))
+        link = Obj(lan=True, pair=self.pair, local_ip=LOCAL, address=REMOTE, session=session, generation='one')
+        self.manager.neighbors[self.node] = link
+        service = Obj(state=self.state, manager=self.manager, grove_endpoints=self.manager.grove_endpoints,
+                      wake_checked={}, endpoint_cursor=0, connection_for=lambda node: None, work=asyncio.to_thread)
+        with (patch.object(wake, 'active_addresses', return_value={LOCAL: NET}),
+              patch.object(wake, 'local_mac', return_value=WIFI)):
+            asyncio.run(PeerServices.exchange_grove_endpoints(service))
+            self.assertEqual(len(wake.read(self.state.directory / wake.FILE)[self.node]['routes']), 2)
+            async def ask(params):
+                return await self.manager.handle(self.pair, session, wake.METHOD, params)
+            self.assertEqual(asyncio.run(ask({})), {'macs': [WIFI]})
+            with self.assertRaises(PeerError):
+                asyncio.run(ask({'multiple': 1}))
+            link.lan = False
+            with self.assertRaises(PeerError):
+                asyncio.run(ask({}))

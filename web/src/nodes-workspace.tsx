@@ -24,42 +24,71 @@ function WakeDialog({ node, close }: { node: NodeView; close: () => void }) {
   const [senders] = useState(() => networkNodes.filter(n => n.id !== node.id && !n.peer?.graft && (n.local || n.status === 'online'))
     .sort((a, b) => Number(b.local) - Number(a.local)))
   const [sender, setSender] = useState<NodeView>()
+  const candidates = useRef<NodeView[]>([])
+  const active = useRef<AbortController | null>(null)
+  const searching = useRef<Promise<void> | null>(null)
   const [stage, setStage] = useState<'checking' | 'ready' | 'missing' | 'sending' | 'sent' | 'error'>('checking')
   const [message, setMessage] = useState('')
   const online = networkNodes.some(n => n.id === node.id && n.status === 'online')
   useEffect(() => {
     const controller = new AbortController()
-    let found = false, index = 0
+    active.current = controller
+    const available: NodeView[] = []
+    candidates.current = available
+    let index = 0
     async function find() {
-      while (!found && index < senders.length && !controller.signal.aborted) {
+      while (available.length < 3 && index < senders.length && !controller.signal.aborted) {
         const next = senders[index++]
         try {
           const result = await workspace<{ available: boolean }>(next.local ? 'local' : next.id, session, 'wake',
             { node_id: node.id, send: false }, controller.signal)
-          if (result.available && !found && !controller.signal.aborted) {
-            found = true
-            setSender(next)
-            setStage('ready')
+          if (result.available && available.length < 3 && !controller.signal.aborted) {
+            available.push(next)
+            if (available.length === 1) {
+              setSender(next)
+              setStage('ready')
+            }
           }
         } catch (error) {
           if (error instanceof ApiError && error.status === 401) { onUnauthorized(); return }
-          if (!controller.signal.aborted) setMessage(workspaceError(error))
+          if (!controller.signal.aborted && !available.length) setMessage(workspaceError(error))
         }
       }
     }
-    if (!online) void Promise.all([find(), find(), find()]).then(() => {
-      if (!controller.signal.aborted && !found) setStage('missing')
-    })
+    if (!online) {
+      setStage('checking')
+      searching.current = Promise.all([find(), find(), find()]).then(() => {
+        if (!controller.signal.aborted && !available.length) setStage('missing')
+      })
+    }
     return () => controller.abort()
   }, [node.id, session.csrf_token, online, senders])
   async function send() {
-    if (!sender || stage !== 'ready') return
+    const signal = active.current?.signal
+    if (!sender || stage !== 'ready' || !signal || signal.aborted) return
     setStage('sending')
+    setMessage('')
     try {
-      const result = await workspace<{ sent: boolean }>(sender.local ? 'local' : sender.id, session, 'wake', { node_id: node.id, send: true })
-      setStage(result.sent ? 'sent' : 'missing')
-      setMessage('')
+      let failure: ApiError | undefined
+      for (const next of candidates.current) {
+        if (signal.aborted) return
+        setSender(next)
+        try {
+          const result = await workspace<{ sent?: boolean }>(next.local ? 'local' : next.id, session, 'wake',
+            { node_id: node.id, send: true }, signal)
+          if (result.sent) { setStage('sent'); return }
+        } catch (error) {
+          if (!(error instanceof ApiError) || !['WAKE_FAILED', 'OFFLINE', 'NO_ROUTE'].includes(error.code || '')) throw error
+          failure = error
+        }
+        // A fast failure can beat the availability replies from the other senders.
+        if (candidates.current.at(-1) === next && !signal.aborted) await searching.current
+      }
+      if (signal.aborted) return
+      if (failure) throw failure
+      setStage('missing')
     } catch (error) {
+      if (signal.aborted) return
       if (error instanceof ApiError && error.status === 401) onUnauthorized()
       setStage('error')
       setMessage(error instanceof ApiError && error.code === 'WAKE_WAIT' ? uiText("请间隔 10 秒后再试。")
@@ -73,7 +102,7 @@ function WakeDialog({ node, close }: { node: NodeView; close: () => void }) {
         : stage === 'missing' ? <><p>{uiText("没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。")}</p>{message && <small>{message}</small>}</>
         : stage === 'error' ? <p>{message}</p>
         : stage === 'sent' ? <p>{uiText("已通过 {0} 发送唤醒包，正在等待目标上线。", sender?.name ?? '')}</p>
-        : <><p>{uiText("由 {0} 在目标所在的局域网发送唤醒包。", sender?.name ?? '')}</p>
+        : <><p>{uiText("优先由 {0} 代发，发送失败时自动尝试同一局域网的其他节点。", sender?.name ?? '')}</p>
           <p className="muted">{uiText("目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。")}</p>
           <button className="btn btn-primary" disabled={stage !== 'ready'} onClick={() => void send()}>
             <Icon name="sprout" size={16} />{uiText("发送唤醒包")}</button></>}

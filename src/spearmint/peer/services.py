@@ -1721,28 +1721,39 @@ class PeerServices:
         count = min(4, len(contacts))
         self.endpoint_cursor = start + count
 
+        async def exchange_wake(pair: Pair, session: Session) -> None:
+            from . import wake
+            node = pair.node_id
+            link = self.manager.neighbors.get(node)
+            if (not trust.mobile or not link or link.session is not session or not link.lan
+                    or node not in self.manager.automatic_members or link.pair != pair):
+                return
+            # Changes on the standby NIC need not change the winning Mesh connection.
+            key = (link.generation, frozenset(self.manager.lan.interfaces.items()), trust.realm_id)
+            previous, retry = self.wake_checked.get(node, (None, 0))
+            if previous == key and time.monotonic() < retry:
+                return
+            self.wake_checked[node] = (key, time.monotonic() + 30)
+            try:
+                info = await session.call(wake.METHOD, {})
+                if (self.manager.neighbors.get(node) is link and self.grove_endpoints.members == trust
+                        and node in self.manager.automatic_members and self.manager.admitted.get(node) == pair):
+                    await self.work(wake.remember, self.state, trust, link, info)
+                    self.wake_checked[node] = (key, time.monotonic() + 60)
+            except (PeerError, OSError, StateError, ValueError) as exc:
+                logger.debug('Cannot refresh wake adapters for %s: %s', node, exc)
+
         async def exchange(pair: Pair, session: Session) -> None:
             try:
                 response = await session.call(GROVE_ENDPOINT_METHOD, {})
                 if (self.manager.pairs.get(pair.node_id) == pair and self.grove_endpoints.members == trust
                         and session in (self.manager.connection_for(pair.node_id), self.connection_for(pair.node_id))):
                     self.grove_endpoints.accept(response, self.manager.pairs)
-                    link = self.manager.neighbors.get(pair.node_id)
-                    if (trust.mobile and link and link.session is session and link.lan
-                            and pair.node_id in self.manager.automatic_members):
-                        from . import wake
-                        previous, retry = self.wake_checked.get(pair.node_id, (None, 0))
-                        if link.generation != previous or time.monotonic() >= retry:
-                            self.wake_checked[pair.node_id] = (link.generation, time.monotonic() + 300)
-                            info = await session.call(wake.METHOD, {})
-                            if (self.manager.neighbors.get(pair.node_id) is link
-                                    and self.grove_endpoints.members == trust):
-                                try:
-                                    await self.work(wake.remember, self.state, trust, link, info)
-                                except (OSError, StateError, ValueError) as exc:
-                                    logger.debug('Cannot cache wake adapter: %s', exc)
             except PeerError as error:
                 logger.debug('Cannot exchange Grove Mesh endpoints with %s: %s', pair.node_id, error)
+            # A failed endpoint advertisement must not suppress LAN wake discovery.
+            if self.grove_endpoints.members == trust:
+                await exchange_wake(pair, session)
 
         await asyncio.gather(*(exchange(*contacts[(start + offset) % len(contacts)]) for offset in range(count)))
         if trust.mobile and self.grove_endpoints.members == trust:

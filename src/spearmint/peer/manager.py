@@ -28,7 +28,7 @@ from .grove_endpoints import GroveEndpoints, mesh_transport_members
 from .mesh_policy import METHOD as POLICY_METHOD, member_allowed, member_set
 from .pairing import Pair, configured, members
 from .quarantine import entries as quarantine_entries
-from .protocol import DEADLINE, RELAY_CAPABILITY, PeerError, ProtocolError, encode, receive
+from .protocol import DEADLINE, RELAY_CAPABILITY, WAKE_PROFILE_METHOD, PeerError, ProtocolError, encode, receive
 from .routing import CAPABILITY as ROUTING_CAPABILITY, MULTIPATH_CAPABILITY
 from .observations import DIAL_CAPABILITY, METHOD as OBSERVE_METHOD
 from .neighbors import LIMIT as NEIGHBORS, Neighbors
@@ -705,15 +705,21 @@ class PeerManager:
     async def handle(self, pair: Pair, session: Session, method: str, params: dict) -> dict:
         if self.connection_for(pair.node_id) is not session:
             raise PeerError("OFFLINE", "Peer session was replaced")
-        if method == 'mesh.wake_profile.v1':
+        if method == WAKE_PROFILE_METHOD:
             from .wake import profile
             link = self.neighbors[pair.node_id]
-            if params or not link.lan or pair.node_id not in self.automatic_members:
+            trust = self.grove_endpoints.members if self.grove_endpoints else None
+            if (params or not link.lan or pair.node_id not in self.automatic_members
+                    or not trust or not trust.mobile or pair.node_id not in trust.origins
+                    or self.admitted.get(pair.node_id) != pair):
                 raise PeerError('DENIED', 'Wake profiles require a local Grove link')
             try:
-                return await asyncio.to_thread(profile, link)
+                result = await asyncio.to_thread(profile, link)
             except (OSError, ValueError) as exc:
                 raise PeerError('UNAVAILABLE', 'LAN adapter unavailable') from exc
+            if self.neighbors.get(pair.node_id) is not link or self.grove_endpoints.members != trust:
+                raise PeerError('OFFLINE', 'Peer session changed')
+            return result
         return await self.handler(pair, method, params)
 
     def reserve(self, on_release: Callable[[], None]) -> Callable[[], None]:

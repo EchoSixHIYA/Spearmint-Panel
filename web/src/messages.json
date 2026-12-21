@@ -2905,7 +2905,7 @@
   "正在查找同一局域网内的在线节点…": ["正在查找同一局域网内的在线节点…", "正在查找同一局域网内的在线植株…", "Looking for online nodes on the same LAN…", "Looking for online plants on the same LAN…"],
   "没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。": ["没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。", "没有找到可发送唤醒包的植株。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。", "No sender found. Update both devices and connect them directly on the same LAN once. Keep one of them online.", "No sender found. Update both devices and connect them directly on the same LAN once. Keep one of them online."],
   "已通过 {0} 发送唤醒包，正在等待目标上线。": ["已通过 {0} 发送唤醒包，正在等待目标上线。", "已通过 {0} 发送唤醒包，正在等待目标上线。", "Wake packet sent via {0}. Waiting for the target to come online.", "Wake packet sent via {0}. Waiting for the target to come online."],
-  "由 {0} 在目标所在的局域网发送唤醒包。": ["由 {0} 在目标所在的局域网发送唤醒包。", "由 {0} 在目标所在的局域网发送唤醒包。", "Send a wake packet from {0} on the target’s LAN.", "Send a wake packet from {0} on the target’s LAN."],
+  "优先由 {0} 代发，发送失败时自动尝试同一局域网的其他节点。": ["优先由 {0} 代发，发送失败时自动尝试同一局域网的其他节点。", "优先由 {0} 代发，发送失败时自动尝试同一局域网的其他植株。", "Try {0} first. If it cannot send, try another node on the same LAN.", "Try {0} first. If it cannot send, try another plant on the same LAN."],
   "目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。": ["目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。", "目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。", "The target needs power and Wake-on-LAN enabled in its firmware and network adapter.", "The target needs power and Wake-on-LAN enabled in its firmware and network adapter."],
   "发送唤醒包": ["发送唤醒包", "发送唤醒包", "Send wake packet", "Send wake packet"]
 }

@@ -19,7 +19,7 @@ PANEL = (
     'factor.key', 'grove-issuer.key', 'mesh-enrollment-ca.key', 'mesh-enrollment-ca.pem',
     'mesh-enrollment.json', 'grove-directory-seeds.json', 'grove-quorum-join.json',
     'panel-listener.json', 'panel-local.crt', 'panel-local.key',
-    'seed-admission.json', 'first-run.json', 'start-setup.html', 'peer-runtime.json', 'lan-wake.json',
+    'seed-admission.json', 'first-run.json', 'start-setup.html', 'peer-runtime.json', 'lan-wake.json', 'lan-wake-v2.json',
 )
 CACHES = {
     'grove-service-sessions': re.compile(r'[0-9a-f]{64}\.json'),

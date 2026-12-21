@@ -10,7 +10,7 @@ from .directory import CATALOG_HEALTH_METHOD, GROVE_CATALOG_METHOD
 from .path_selection import Latency
 from .protocol import (
     CATALOG, CONFIG_REQUEST, DEADLINE, FRAME, IN_FLIGHT, RELAY_CONTROL, RELAY_FRAMES, RELAY_STREAM, ROUTE_FRAMES,
-    WORKSPACE_CONFIG_METHOD,
+    WAKE_PROFILE_METHOD, WORKSPACE_CONFIG_METHOD,
     PeerError, ProtocolError, encode, receive,
 )
 
@@ -41,7 +41,7 @@ RPC_RTT_ALLOWANCE = 2.0
 TRANSFER_WINDOW_BYTES = 64 * 1024
 TRANSFER_EXTENSION = 7.0
 MAINTENANCE_METHODS = frozenset({'peer.ping', 'catalog.sync', CATALOG_HEALTH_METHOD,
-                                 'mesh.pex', 'mesh.observe', 'mesh.grove_endpoints', 'mesh.wake_profile.v1'})
+                                 'mesh.pex', 'mesh.observe', 'mesh.grove_endpoints', WAKE_PROFILE_METHOD})
 
 
 async def close_stream(writer: asyncio.StreamWriter) -> None:
