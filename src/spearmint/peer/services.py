@@ -194,6 +194,7 @@ class PeerServices:
         self.manager.adaptive = route_mode == 'adaptive'
         self.manager.control_handler = self.mesh_control
         self.manager.neighbor_lost = self.relay.link_lost
+        self.manager.relay_busy = self.relay.link_busy
         self.manager.neighbor_ready = self.grove_neighbor_ready
         self.manager.routing_status = self.routing_status
         self.operations = PeerOperations(state, local_id, name, controller)

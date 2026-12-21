@@ -499,6 +499,18 @@ class Relay:
         if circuit and circuit.session is session:
             self.drop(circuit, "ROUTE_LOST")
 
+    def link_busy(self, link: Neighbor) -> bool:
+        """An idle standby is not traffic. Never migrate during a transfer."""
+        now = time.monotonic()
+        for circuit in self.circuits.values():
+            if not any(leg.link is link for leg in circuit.legs):
+                continue
+            if (not circuit.ready.is_set() or now - circuit.last_wire < 1
+                    or any(leg.acked + 1 < leg.sent or leg.consumed + 1 < leg.arrived for leg in circuit.legs)
+                    or circuit.session and session_busy(circuit.session)):
+                return True
+        return False
+
     def link_lost(self, link: Neighbor) -> None:
         for circuit in list(self.circuits.values()):
             if any(leg.link is link for leg in circuit.legs):

@@ -19,6 +19,7 @@ from cryptography import x509
 
 from ..state import State, StateError
 from ..mesh_binding import manual_listener, on_link
+from . import lan_egress
 from .lan import LanDiscovery
 from ..platforms import boot_id, process_start, replace_file
 from .credentials import fingerprint, node_id, tls_context
@@ -142,6 +143,8 @@ class PeerManager:
         self.grove_endpoints: GroveEndpoints | None = None
         self.automatic_members: set[str] = set()
         self.lan = LanDiscovery()
+        self.egress = lan_egress.Egress()
+        self.moving: set[str] = set()
         self.manual_address = False
         self.extra_listeners = frozenset()
         self.listening = False
@@ -156,6 +159,7 @@ class PeerManager:
         self.adaptive = False
         self.scheduler: Neighbors | None = None
         self.neighbor_lost: Callable[[Neighbor], None] | None = None
+        self.relay_busy: Callable[[Neighbor], bool] | None = None
         self.neighbor_ready: Callable[[Neighbor], None] | None = None
         self.listener_error: str | None = None
         self.handshakes = 0
@@ -186,6 +190,9 @@ class PeerManager:
                       "connected_at": neighbor.connected_at, "initiator_node_id": neighbor.initiator,
                       "connected_ip": neighbor.address, "lan_direct": neighbor.lan, "dial_direction": neighbor.dial_direction,
                       **neighbor.session.link_metrics()}
+            if path := self.egress.paths.get(pair.node_id):
+                status['lan_egress'] = path.status(time.monotonic())
+                status['local_ip'] = neighbor.local_ip
         elif self.listener_error and pair.node_id in self.admitted:
             status = {"status": "error", "detail": self.listener_error}
         else:
@@ -357,6 +364,15 @@ class PeerManager:
         extra: dict[Endpoint, asyncio.Task] = {}
         upgrades: dict[str, asyncio.Task] = {}
         next_upgrade: dict[str, float] = {}
+
+        def adopted(node):
+            # The upgrade worker now owns a long-lived authenticated session.
+            # Track it for shutdown without blocking the next NIC change.
+            task = upgrades.pop(node, None)
+            if task:
+                inbound.add(task)
+                task.add_done_callback(inbound.discard)
+
         settings = None
         contexts = None
         validated: dict[str, tuple[Pair, float]] = {}
@@ -432,6 +448,9 @@ class PeerManager:
                 previous = self.admitted
                 self.admitted = admitted
                 replaced = {key for key in previous if previous[key] != admitted.get(key)}
+                for key in list(self.egress.paths):
+                    if key in replaced or key not in admitted or key not in self.automatic_members or self.manual_address:
+                        self.egress.configure(key, None, self.lan)
                 for key, link in self.neighbors.items():
                     if not self.neighbor_address_current(link):
                         replaced.add(key)
@@ -484,11 +503,18 @@ class PeerManager:
                         # Authenticate the replacement before retiring the public link.
                         link = self.neighbors.get(key)
                         now = asyncio.get_running_loop().time()
+                        if dialer and link and link.lan:
+                            move = self.compare_egress(pair, link, contexts[1], now)
+                            if (move and key not in upgrades and now >= next_upgrade.get(key, 0)
+                                    and self.handshakes < HANDSHAKES and self.outbound_handshakes < DIRECTION_HANDSHAKES):
+                                next_upgrade[key] = now + 15 + randbelow(10)
+                                upgrades[key] = asyncio.create_task(self.dial(pair, contexts[1], upgrade=True,
+                                                                              move=move, adopted=adopted))
                         if (dialer and link and not link.lan and key not in upgrades and not session_busy(link.session)
                                 and self.lan.endpoint(key) and now >= next_upgrade.get(key, 0)
                                 and self.handshakes < HANDSHAKES and self.outbound_handshakes < DIRECTION_HANDSHAKES):
                             next_upgrade[key] = now + 30
-                            upgrades[key] = asyncio.create_task(self.dial(pair, contexts[1], upgrade=True))
+                            upgrades[key] = asyncio.create_task(self.dial(pair, contexts[1], upgrade=True, adopted=adopted))
                         self.states.setdefault(key, {"status": "connecting" if dialer else "listening"})
                         if dialer and key not in dialers:
                             dialers[key] = asyncio.create_task(self.dial(pair, contexts[1]))
@@ -513,7 +539,8 @@ class PeerManager:
             self._discard_listener()
             self.lan.close()
             self.extra_listeners = frozenset()
-            await self.stop_tasks([*extra.values(), *upgrades.values(), *dialers.values(), *([listener] if listener else [])])
+            await self.stop_tasks([*self.egress.tasks.values(), *extra.values(), *upgrades.values(),
+                                   *dialers.values(), *([listener] if listener else [])])
             await self.stop_tasks(list(inbound))
 
     @staticmethod
@@ -546,7 +573,7 @@ class PeerManager:
             raise PeerError("OFFLINE", "Peer is offline")
         return await connection.call(method, params)
 
-    def hello_capabilities(self, pair: Pair) -> list[str]:
+    def hello_capabilities(self, pair: Pair, purpose=lan_egress.CAPABILITY) -> list[str]:
         capabilities = list(RPC_CAPABILITIES)
         if pair.legacy:
             capabilities.extend(LEGACY_OPERATION_CAPABILITIES)
@@ -561,10 +588,13 @@ class PeerManager:
                 capabilities.append(RELAY_CAPABILITY)
                 if self.adaptive:
                     capabilities.extend((MULTIPATH_CAPABILITY, OBSERVE_METHOD, DIAL_CAPABILITY))
+        if len(capabilities) >= 16:
+            capabilities.remove('service.logs')  # Already implied by mesh.v2.
+        capabilities.append(purpose)
         return capabilities
 
     async def authenticate(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
-                           expected: Pair | None, dialed_endpoint: Endpoint | None
+                           expected: Pair | None, dialed_endpoint: Endpoint | None, *, purpose=lan_egress.CAPABILITY
                            ) -> tuple[Pair, str, str, frozenset[str], GroveAddress | None]:
         tls = writer.get_extra_info("ssl_object")
         leaf = x509.load_der_x509_certificate(tls.getpeercert(binary_form=True))
@@ -581,7 +611,7 @@ class PeerManager:
         if peer_id in self.automatic_members and not self.automatic_address_allowed(pair, address, dialed_endpoint, grove_address):
             raise ProtocolError("Peer address is outside the current Grove advertisement")
         own_session = token_hex(16)
-        capabilities = self.hello_capabilities(pair)
+        capabilities = self.hello_capabilities(pair, purpose)
         async with asyncio.timeout(DEADLINE):
             writer.write(encode({
                 "type": "hello", "protocol_version": 1, "mesh_id": pair.mesh_id, "node_id": self.local_id,
@@ -603,8 +633,11 @@ class PeerManager:
 
     async def use_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
                              expected: Pair | None, release: Callable[[], None],
-                             *, started_at: float | None = None, dialed_endpoint: Endpoint | None = None) -> None:
-        pair, generation, address, capabilities, grove_address = await self.authenticate(reader, writer, expected, dialed_endpoint)
+                             *, started_at: float | None = None, dialed_endpoint: Endpoint | None = None,
+                             move=False) -> None:
+        purpose = lan_egress.MOVE if move else lan_egress.CAPABILITY
+        pair, generation, address, capabilities, grove_address = await self.authenticate(
+            reader, writer, expected, dialed_endpoint, purpose=purpose)
         node = pair.node_id
         initiator = self.local_id if expected is not None else node
         rank = (initiator != min(self.local_id, node), generation)
@@ -613,7 +646,25 @@ class PeerManager:
         sockname = writer.get_extra_info('sockname') if writer else None
         local_ip = sockname[0] if sockname else None
         lan = bool(local_ip and on_link(address, self.lan.interfaces, local_ip))
-        if previous and (pair.legacy or (not previous.lan, previous.rank) <= (not lan, rank)):
+        if lan_egress.PROBE in capabilities:
+            # Never install a sample as a session, even if the old link died.
+            if not expected and lan and same_link and previous.lan and node in self.automatic_members:
+                writer.write(b'P')
+                await asyncio.wait_for(writer.drain(), DEADLINE)
+            release()
+            return
+        if move or lan_egress.MOVE in capabilities:
+            if (move != (expected is not None) or not same_link or not lan or not previous.lan
+                    or node not in self.automatic_members or lan_egress.CAPABILITY not in previous.capabilities
+                    or move and lan_egress.CAPABILITY not in capabilities
+                    or not await self.agree_move(previous, reader, writer)):
+                return
+            if lan_egress.MOVE in capabilities:
+                capabilities = (capabilities - {lan_egress.MOVE}) | {lan_egress.CAPABILITY}
+            if path := self.egress.paths.get(node):
+                path.hold_until = asyncio.get_running_loop().time() + lan_egress.HOLD
+                path.selected, path.wins = local_ip, 0
+        elif previous and (pair.legacy or (not previous.lan, previous.rank) <= (not lan, rank)):
             if same_link:
                 previous.dialers.add(initiator)
             return
@@ -850,7 +901,96 @@ class PeerManager:
                 candidates = (fixed,) + tuple(item for item in candidates if item != fixed)
         return candidates
 
-    async def dial(self, pair: Pair, tls, *, upgrade=False) -> None:
+    def egress_for(self, pair, address):
+        if (not self.use_system_egress or self.manual_address or pair.legacy
+                or pair.node_id not in self.automatic_members):
+            return None
+        return self.egress.configure(pair.node_id, address, self.lan)
+
+    def movable(self, link):
+        if (self.neighbors.get(link.pair.node_id) is not link or link.session.closed
+                or session_busy(link.session) or self.manual_address
+                or asyncio.get_running_loop().time() - link.session.last_workload < 1
+                or self.relay_busy and self.relay_busy(link)):
+            return False
+        if self.scheduler:
+            protected = self.scheduler.protections().get(link.pair.node_id, set())
+            if protected & {'split_rehearsal', 'recovering'} or 'relay_circuit' in protected and not self.relay_busy:
+                return False
+        return True
+
+    async def agree_move(self, old, reader, writer):
+        # Both ends authenticate the new path first and compare the exact old
+        # generation. A failed dial or duplicate must leave the old link intact.
+        node = old.pair.node_id
+        if node in self.moving or not self.movable(old):
+            return False
+        self.moving.add(node)
+        try:
+            async with asyncio.timeout(DEADLINE):
+                token = old.generation.encode('ascii')
+                writer.write(token)
+                await writer.drain()
+                if await reader.readexactly(len(token)) != token or not self.movable(old):
+                    return False
+                writer.write(b'Y')
+                await writer.drain()
+                return await reader.readexactly(1) == b'Y' and self.neighbors.get(node) is old
+        finally:
+            self.moving.discard(node)
+
+    def compare_egress(self, pair, link, tls, now):
+        targets = [ep for ep in self.dial_targets(pair) if ep[0] == link.address]
+        path = self.egress_for(pair, link.address if targets else None)
+        if not path or link.local_ip not in path.sources:
+            return None
+        modern = lan_egress.CAPABILITY in link.capabilities
+        # A blocked ICMP path can use infrequent authenticated samples. Reserve
+        # normal handshake capacity and never couple a probe to a business RPC.
+        blocked = all(not any(ms is not None for ms in row) and len(row) >= 2 for row in path.history.values())
+        fallback = modern and (path.using_tls or blocked)
+        interval = 30 if path.using_tls or blocked and not modern else lan_egress.INTERVAL
+        if now - path.sampled >= interval:
+            probe = None
+            if fallback:
+                if session_busy(link.session) or self.handshakes:
+                    return None
+                endpoint = link.dialed_endpoint if link.dialed_endpoint in targets else targets[0]
+                probe = lambda source: self.measure_mesh(link, endpoint, tls, source)
+            self.egress.schedule(pair.node_id, path, link.local_ip, probe)
+        source = path.move_to(link.local_ip, now)
+        if modern and source and self.movable(link):
+            return link.dialed_endpoint if link.dialed_endpoint in targets else targets[0], source
+        return None
+
+    async def measure_mesh(self, link, endpoint, tls, source):
+        if (self.handshakes or self.neighbors.get(link.pair.node_id) is not link or self.manual_address
+                or endpoint not in self.dial_targets(link.pair)
+                or not on_link(endpoint[0], self.lan.interfaces, source)):
+            raise asyncio.CancelledError
+        self.outbound_handshakes += 1
+
+        def released():
+            self.outbound_handshakes -= 1
+
+        release = self.reserve(released)
+        writer = None
+        try:
+            start = time.monotonic()
+            async with asyncio.timeout(DEADLINE):
+                reader, writer = await lan_egress.open_bound(source, *endpoint, server_hostname=link.pair.host,
+                                                            ssl=tls, ssl_shutdown_timeout=1)
+                await self.authenticate(reader, writer, link.pair, endpoint, purpose=lan_egress.PROBE)
+                if await reader.readexactly(1) == b'P':
+                    return (time.monotonic() - start) * 1000
+        except LINK_ERRORS:
+            return None
+        finally:
+            release()
+            if writer:
+                await close_stream(writer)
+
+    async def dial(self, pair: Pair, tls, *, upgrade=False, move=None, adopted=None) -> None:
         delay = 1
         attempt = 0
         worker = asyncio.current_task()
@@ -861,7 +1001,14 @@ class PeerManager:
             pair = self.admitted[pair.node_id]
             rehearsal = self.split_dial(pair.node_id)
             lan = self.lan.endpoint(pair.node_id)
-            if (pair.ingress_only and not rehearsal) or upgrade:
+            if move:
+                existing = self.neighbors.get(pair.node_id)
+                if (not existing or lan_egress.CAPABILITY not in existing.capabilities
+                        or move[0] not in self.dial_targets(pair) or not self.movable(existing)
+                        or not on_link(move[0][0], self.lan.interfaces, move[1])):
+                    return
+                candidates = (move[0],)
+            elif (pair.ingress_only and not rehearsal) or upgrade:
                 if not lan or lan not in self.dial_targets(pair) or upgrade and attempt:
                     return
                 candidates = (lan,)
@@ -875,6 +1022,19 @@ class PeerManager:
                 await asyncio.sleep(.5)
                 continue
             address, port = candidates[attempt % len(candidates)]
+            path = self.egress_for(pair, address)
+            loop = asyncio.get_running_loop()
+            if path and not move and loop.time() - path.sampled >= lan_egress.FRESH:
+                task = self.egress.schedule(pair.node_id, path, None)
+                if task:
+                    # No handshake slot is held while comparing local interfaces.
+                    await asyncio.wait([task], timeout=lan_egress.TIMEOUT + .05)
+                    if (self.admitted.get(pair.node_id) != pair or (address, port) not in self.dial_targets(pair)
+                            or self.egress.paths.get(pair.node_id) is not path
+                            or (not upgrade and pair.node_id in self.neighbors)
+                            or self.handshakes >= HANDSHAKES or self.outbound_handshakes >= DIRECTION_HANDSHAKES):
+                        continue
+            source = move[1] if move else path.source(loop.time()) if path else None
             attempt += 1
             writer = None
             self.outbound_handshakes += 1
@@ -889,19 +1049,26 @@ class PeerManager:
                 nonlocal established
                 established = True
                 release()
+                if adopted:
+                    adopted(pair.node_id)
 
             try:
                 started_at = asyncio.get_running_loop().time()
                 timeout = 2 * DEADLINE if rehearsal else DEADLINE
-                reader, writer = await asyncio.wait_for(asyncio.open_connection(
-                    address, port, server_hostname=pair.host, ssl=tls, ssl_handshake_timeout=timeout,
-                    ssl_shutdown_timeout=1, local_addr=None if self.use_system_egress else (pair.bind_ip, 0),
-                ), timeout + 1)
+                options = dict(server_hostname=pair.host, ssl=tls, ssl_handshake_timeout=timeout, ssl_shutdown_timeout=1)
+                if source:
+                    opening = lan_egress.open_bound(source, address, port, **options)
+                else:
+                    opening = asyncio.open_connection(address, port, **options,
+                                                      local_addr=None if self.use_system_egress else (pair.bind_ip, 0))
+                reader, writer = await asyncio.wait_for(opening, timeout + 1)
                 await self.use_connection(reader, writer, pair, authenticated, started_at=started_at,
-                                          dialed_endpoint=(address, port))
+                                          dialed_endpoint=(address, port), move=bool(move))
             except LINK_ERRORS as exc:
                 if worker.cancelling():
                     raise asyncio.CancelledError from None
+                if path and not established:
+                    path.failure(source or self.lan.preferred.get(self.lan.interfaces.get(path.sources[0])), loop.time())
                 if pair.node_id not in self.neighbors:
                     self.states[pair.node_id] = {"status": "reconnecting", "detail": error_message(exc)}
                 logger.info("Outgoing Peer %s: %s", pair.node_id, error_message(exc))
