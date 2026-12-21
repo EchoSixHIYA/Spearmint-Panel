@@ -22,7 +22,6 @@
     transform-origin: 0 0;
     animation: mint-unfurl .8s cubic-bezier(.2,.75,.25,1) backwards;
   }
-  .mint-dew { animation: grove-fade .5s .65s backwards; }
   .mint-signal {
     stroke-dasharray: 7 93;
     animation: mint-signal 5.6s ease-in-out infinite;
