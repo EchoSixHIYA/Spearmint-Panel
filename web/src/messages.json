@@ -2494,6 +2494,7 @@
   "调整资格": ["调整资格", "调整资格", "Change voting eligibility", "Change voting eligibility"],
   "账号": ["账号", "账号", "Account", "Account"],
   "账号 {0} 的密码": ["账号 {0} 的密码", "账号 {0} 的密码", "Password for {0}", "Password for {0}"],
+  "当前可验证登录的 Grove 投票节点不足，请检查连接后重试。": ["当前可验证登录的投票节点不足，请检查集群连接后重试。", "当前可验证登录的母株不足，请检查花园连接后重试。", "Not enough voting nodes can verify your sign-in. Check the cluster connection and try again.", "Not enough Mother Plants can verify your sign-in. Check the Grove connection and try again."],
   "账号、密码或动态验证码不正确。启用了动态验证码的账号需要填写当前验证码。": ["账号、密码或动态验证码不正确。启用了动态验证码的账号需要填写当前验证码。", "账号、密码或动态验证码不正确。启用了动态验证码的账号需要填写当前验证码。", "Incorrect username, password or one-time code. Enter the current code if enabled.", "Incorrect username, password or one-time code. Enter the current code if enabled."],
   "账号、密码或登记令牌无效。": ["账号、密码或登记令牌无效。", "账号、密码或登记令牌无效。", "Invalid username, password or registration token.", "Invalid username, password or registration token."],
   "账号与成员、投票、群组更新、嫁接关系、分裂、退役与凋萎": ["账号与成员、投票、群组更新、互联关系、拆分、退役与解散", "账号与成员、投票、全园更新、嫁接关系、分株、移除植株与花园凋萎", "Accounts and membership, voting, cluster updates, interconnections, splitting, retirement and dissolution", "Accounts and members, voting, grove updates, grafts, division, uprooting and withering"],

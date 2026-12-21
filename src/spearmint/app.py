@@ -713,10 +713,14 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     @app.post('/api/v1/auth/grove/member-login')
     async def grove_member_login(body: GroveCredentials, request: Request, response: Response):
         require_origin(request)
-        session = await run_in_threadpool(grove_login.login, store, body.username, body.password, body.code, address_of(request))
+        credentials = (body.username, body.password, body.code, address_of(request))
+        session, pending = await run_in_threadpool(grove_password_session.begin, store, *credentials)
+        if pending:
+            session = await grove_password_session.complete(store, remote, pending, *credentials)
         if session is None:
             raise HTTPException(401, 'Invalid Grove account or authentication factor')
-        management_ready = await grove_password_session.authorize(store, remote, session[0], body.username, body.password, body.code)
+        management_ready = pending is not None or await grove_password_session.authorize(
+            store, remote, session[0], body.username, body.password, body.code)
         return {**set_session(store, request, response, session), 'grove_management_ready': management_ready}
 
     def grove_session_account(actor):

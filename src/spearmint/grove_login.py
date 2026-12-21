@@ -300,23 +300,32 @@ def login(state: State, username: str, password: str, code: str | None, address:
         if (membership.epoch != verifier['epoch'] or membership.role != verifier['effective_role']
                 or membership.name != verifier['username']):
             raise PeerError('CONFLICT', 'Grove 成员信息正在同步，请稍后重试。')
-        linked = db.execute('SELECT * FROM grove_account WHERE user_id=?', (verifier['user_id'],)).fetchone()
-        if linked and verifier['epoch'] < linked['identity_epoch']:
-            raise PeerError('DENIED', 'Grove credential version is older than the current identity')
-        account_id = linked['account_id'] if linked else 'acctg-' + sha256((realm['id'] + '\0' + verifier['user_id']).encode()).hexdigest()[:32]
-        if linked is None:
-            db.execute('''INSERT INTO panel_account(id, username, password_hash, role, operation_actor)
-                          VALUES (?,?,?,?,?)''', (account_id, '@' + verifier['user_id'], 'grove-only', verifier['effective_role'], account_id))
-        account = db.execute('SELECT * FROM panel_account WHERE id=?', (account_id,)).fetchone()
-        if linked and (linked['valid_until'] == -1 or linked['identity_epoch'] != verifier['epoch'] or account['role'] != verifier['effective_role']
-                       or not account['enabled'] or bool(account['require_mfa']) != has_factor):
-            factors.revoke_account_sessions(db, account_id)
-        db.execute('UPDATE panel_account SET enabled=1,role=?,require_mfa=? WHERE id=?',
-                   (verifier['effective_role'], int(has_factor), account_id))
-        db.execute('''INSERT INTO grove_account VALUES (?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
-                      display_name=excluded.display_name,identity_epoch=excluded.identity_epoch,valid_until=0''',
-                   (account_id, verifier['user_id'], username, verifier['epoch'], 0))
-        db.execute('DELETE FROM login_attempt WHERE address=? AND account_key=?', (address, auth.digest(username)))
-        account = auth.account_for(db, account['username'])
-        audit(db, account['operation_actor'], address, 'grove.login', verifier['user_id'])
-        return auth.issue_session(db, account, address, now, mfa_at=now if has_factor else None, method='grove-member', grove_replica=True)
+        return issue_member_session(db, membership, address, now, has_factor)
+
+
+def issue_member_session(db, member, address, now, has_factor, *, token=None, created_at=None):
+    # A quorum-authenticated session is checked against the directory (-1),
+    # just like a device session. A local password session needs its replica (0).
+    mode = -1 if token is not None else 0
+    user_id = member.member_id
+    linked = db.execute('SELECT * FROM grove_account WHERE user_id=?', (user_id,)).fetchone()
+    if linked and member.epoch < linked['identity_epoch']:
+        raise PeerError('DENIED', 'Grove credential version is older than the current identity')
+    account_id = linked['account_id'] if linked else 'acctg-' + sha256((member.realm_id + '\0' + user_id).encode()).hexdigest()[:32]
+    if linked is None:
+        db.execute('''INSERT INTO panel_account(id, username, password_hash, role, operation_actor)
+                      VALUES (?,?,?,?,?)''', (account_id, '@' + user_id, 'grove-only', member.role, account_id))
+    account = db.execute('SELECT * FROM panel_account WHERE id=?', (account_id,)).fetchone()
+    if linked and (linked['valid_until'] != mode or linked['identity_epoch'] != member.epoch or account['role'] != member.role
+                   or not account['enabled'] or bool(account['require_mfa']) != has_factor):
+        factors.revoke_account_sessions(db, account_id)
+    db.execute('UPDATE panel_account SET enabled=1,role=?,require_mfa=? WHERE id=?',
+               (member.role, int(has_factor), account_id))
+    db.execute('''INSERT INTO grove_account VALUES (?,?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
+                  display_name=excluded.display_name,identity_epoch=excluded.identity_epoch,valid_until=excluded.valid_until''',
+               (account_id, user_id, member.name, member.epoch, mode))
+    db.execute('DELETE FROM login_attempt WHERE address=? AND account_key=?', (address, auth.digest(member.name)))
+    account = auth.account_for(db, account['username'])
+    audit(db, account['operation_actor'], address, 'grove.login', user_id)
+    return auth.issue_session(db, account, address, now, mfa_at=now if has_factor else None, method='grove-member',
+                              grove_replica=True, token=token, created_at=created_at)

@@ -133,6 +133,7 @@ export function takeGroveReturn() {
 
 export function groveError(failure: unknown) {
   if (failure instanceof ApiError) {
+    if (failure.code === 'GROVE_LOGIN_UNAVAILABLE') return uiText("当前可验证登录的 Grove 投票节点不足，请检查连接后重试。")
     if (failure.code === 'GROVE_QUORUM_REQUIRED' || failure.code === 'GROVE_SYNCHRONIZING') return failure.message
     if (failure.code === 'GROVE_PAIRING_REQUIRED') return uiText("请先让此节点与 Grove 的投票成员完成 Mesh 配对。")
     if (failure.code === 'GROVE_ADMISSION_PENDING') return uiText("在线配对成员暂未提供此节点的有效多数审批。请核对目标 Node ID 和面板地址，批准后重试。")
