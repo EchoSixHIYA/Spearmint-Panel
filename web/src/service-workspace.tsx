@@ -185,7 +185,7 @@ export function ServiceList({ initialNode, embedded = false }: { initialNode?: s
     {defaultTarget && <button type="button" className="btn btn-secondary" onClick={() => setEditor({ target: defaultTarget.id })}>{uiText("新建服务组")}</button>}</div>}
     <div className="workspace-summary"><strong>{partialCatalog ? uiText("已显示服务 · {0}", rows.length) : uiText("已登记服务 · {0}", rows.length)}</strong><span>{rows.filter(row => !row.stale && row.observation?.status === 'running').length} {uiText("个运行中")}</span>
       <span role="status">{services.error || error || partialCatalog ? uiText("部分节点的服务目录暂不可用") : ''}</span></div>
-    {upgradeCatalog && <Notice tone="amber">{uiText("部分节点需要更新后才能使用本次登录的服务操作权限。")}<a href="#/maintenance">{uiText("查看群组更新")}</a></Notice>}
+    {upgradeCatalog && <Notice tone="amber">{uiText("部分节点需要更新后才能使用本次登录的服务操作权限。")}<a href="#/updates">{uiText("查看群组更新")}</a></Notice>}
     {readOnlyCatalog && <Notice tone="amber">{uiText("目标节点尚未同步当前 Grove 登录权限。")}</Notice>}
     <Panel><div className="workspace-filters"><label className="search-box"><Icon name="search" size={16} /><input aria-label={uiText("搜索服务")} value={search} onChange={e => update('q', e.target.value)} placeholder={uiText("搜索服务、节点或程序名称…")} /></label>
       <select className="input" aria-label={uiText("按节点筛选")} value={node} disabled={embedded} onChange={e => update('node', e.target.value)}><option value="">{uiText("全部节点")}</option>{listedNodes.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>

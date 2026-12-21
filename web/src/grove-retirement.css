@@ -1,8 +1,16 @@
-.retire { margin-top: 18px; border: 1px solid #eadbd5; border-radius: 14px; background: var(--surface, white); overflow: hidden; }
-.retire-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; background: transparent; padding: 16px 20px; cursor: pointer; color: #a2443c; font: inherit; }
-.retire-content { display: grid; gap: 14px; padding: 0 20px 20px; }
+.retire { border: 1px solid #eadbd5; border-radius: 14px; background: var(--surface, white); }
+.retire-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: clamp(14px, 2vw, 22px); }
+.retire-scope { min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
+.retire-scope legend { margin-bottom: 8px; font-weight: 600; padding: 0; }
+.retire-scope label { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 9px; border: 1px solid #d8e4d8; cursor: pointer; }
+.retire-scope input { margin: 0; accent-color: currentColor; }
+.retire-scope label:has(:checked) { color: #226348; background: #eff7f0; border-color: #89b89b; }
+.retire-scope .retire-all:has(:checked) { color: #a2443c; background: #fff4f2; border-color: #e4aaa3; }
+.retire-bar .retire-block { display: flex; align-items: center; align-self: center; gap: 8px; }
+.retire-bar select.input { max-width: 100%; text-overflow: ellipsis; }
 .retire-content p { margin: 0; line-height: 1.6; }
 .retire-bar { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.retire-content > .retire-bar label { flex: 0 1 440px; }
 .retire-bar label { flex: 1 1 190px; min-width: 0; display: grid; gap: 6px; }
 .retire-bar .input { width: 100%; min-width: 0; }
 .retire-bar[role=status] { align-items: center; }

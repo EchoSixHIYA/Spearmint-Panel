@@ -4,7 +4,7 @@ import { StandardTerms } from './display-options'
 import { useConsole } from './console-data'
 import { GroveAccessIndicator } from './grove-auth'
 import { Badge, Brand, Icon, Modal, shortId } from './ui'
-import { grovePanelRoute, remoteServiceHref } from './grove-navigation'
+import { grovePanelRoute, remoteServiceHref, showMobileNodes } from './grove-navigation'
 import { httpsPanelAddress } from './grove-directory'
 import { useRemoteCatalog } from './remote-catalog'
 import { serviceSearchText } from './services'
@@ -13,12 +13,21 @@ import { nodeIcon } from './node-types'
 
 export const navigation = [
   { get group() { return uiText("工作台") }, items: [{ id: 'overview', get title() { return uiText("集群总览") }, icon: 'layout-dashboard' }, { id: 'services', get title() { return term('nav.services') }, icon: 'layers', admin: true }, { id: 'nodes', get title() { return uiText("节点管理") }, icon: 'server', admin: true }, { id: 'operations', get title() { return uiText("操作中心") }, icon: 'activity' }] },
-  { get group() { return uiText("系统管理") }, items: [{ id: 'identity', get title() { return uiText("身份与安全") }, icon: 'shield' }, { id: 'maintenance', get title() { return uiText("平台维护") }, icon: 'package', admin: true }, { id: 'federation', get title() { return term('nav.graft') }, icon: 'git-merge', admin: true }] },
-  { get group() { return uiText("待实现") }, items: [{ id: 'pollen', get title() { return term('nav.mobile') }, icon: 'wind', admin: true, planned: true }] },
+  { get group() { return uiText("系统管理") }, items: [
+    { id: 'identity', get title() { return uiText("身份与安全") }, icon: 'shield' },
+    { id: 'updates', get title() { return term('nav.updates') }, icon: 'download', admin: true },
+    { id: 'federation', get title() { return term('nav.graft') }, icon: 'git-merge', admin: true },
+    { id: 'retirement', get title() { return term('nav.retirement') }, icon: 'alert-triangle', admin: true },
+  ] },
+  { get group() { return uiText("待实现") }, items: [{ id: 'pollen', get title() { return term('nav.mobile') }, icon: 'wind', admin: true, planned: true, hidden: !showMobileNodes }] },
 ]
-export const adminPages = new Set([...navigation.flatMap((group) => group.items).filter((item) => 'admin' in item && item.admin).map((item) => item.id), 'topology', 'ssh', 'seeds', 'deployments', 'exposures', 'audit', 'governance'])
-const area: Record<string, string> = { topology: 'nodes', governance: 'nodes', ssh: 'nodes', seeds: 'nodes', alerts: 'operations', audit: 'identity', access: 'identity', deployments: 'maintenance', exposures: 'services' }
-export function pageName(page: string) { return ({ governance: uiText("投票与分裂"), ssh: uiText("节点"), seeds: uiText("节点"), sessions: uiText("我的会话"), settings: uiText("显示偏好"), account: uiText("我的账户"), audit: uiText("安全审计"), topology: uiText("节点"), deployments: uiText("平台维护"), exposures: uiText("公网映射") } as Record<string, string>)[page] || navigation.flatMap((group) => group.items).find((item) => item.id === page)?.title || uiText("服务") }
+function visiblePage(item: (typeof navigation)[number]['items'][number], admin: boolean) {
+  return !('hidden' in item && item.hidden) && (admin || !('admin' in item && item.admin))
+}
+
+export const adminPages = new Set([...navigation.flatMap((group) => group.items).filter((item) => 'admin' in item && item.admin).map((item) => item.id), 'topology', 'ssh', 'seeds', 'maintenance', 'deployments', 'exposures', 'audit', 'governance'])
+const area: Record<string, string> = { topology: 'nodes', governance: 'nodes', ssh: 'nodes', seeds: 'nodes', alerts: 'operations', audit: 'identity', access: 'identity', exposures: 'services' }
+export function pageName(page: string) { return ({ governance: uiText("投票与分裂"), ssh: uiText("节点"), seeds: uiText("节点"), sessions: uiText("我的会话"), settings: uiText("显示偏好"), account: uiText("我的账户"), audit: uiText("安全审计"), topology: uiText("节点"), exposures: uiText("公网映射") } as Record<string, string>)[page] || navigation.flatMap((group) => group.items).find((item) => item.id === page)?.title || uiText("服务") }
 export function useRoute() {
   function read() { return location.hash.split('?')[0].replace(/^#\/?/, '').split('/').map((part) => { try { return decodeURIComponent(part) } catch { return part } }) }
   const [path, setPath] = useState(read)
@@ -31,7 +40,8 @@ export function useRoute() {
     window.addEventListener('hashchange', change)
     return () => window.removeEventListener('hashchange', change)
   }, [])
-  return { page: path[0] || 'services', id: path[1], segments: path.slice(2) }
+  const page = path[0] === 'maintenance' || path[0] === 'deployments' ? 'updates' : path[0]
+  return { page: page || 'services', id: path[1], segments: path.slice(2) }
 }
 
 export function ConsoleLayout({ page, section, children, onSignOut, signingOut }: {
@@ -77,7 +87,7 @@ export function ConsoleLayout({ page, section, children, onSignOut, signingOut }
           <small>{httpsPanelAddress(location.origin) ?? location.origin}</small></span>
         <Icon name="chevron-down" size={14} />
       </button>
-      <nav>{navigation.map((group) => { const items = group.items.filter((item) => !('admin' in item && item.admin) || admin); return items.length ? <div key={group.group} className="nav-group"><div className="nav-label">{group.group}</div>{items.map((item) => <a key={item.id} className={`nav-item ${(area[page] || page) === item.id ? 'active' : ''}`} href={`#/${item.id}`} aria-current={(area[page] || page) === item.id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon name={item.icon} size={17} /><span>{item.title}</span>{item.id === 'operations' && alerts.length > 0 && <span className="nav-count">{alerts.length}</span>}{'planned' in item && Boolean(item.planned) && <span className="nav-planned">{uiText("未完成")}</span>}</a>)}</div> : null })}</nav>
+      <nav>{navigation.map((group) => { const items = group.items.filter(item => visiblePage(item, admin)); return items.length ? <div key={group.group} className="nav-group"><div className="nav-label">{group.group}</div>{items.map((item) => <a key={item.id} className={`nav-item ${(area[page] || page) === item.id ? 'active' : ''}`} href={`#/${item.id}`} aria-current={(area[page] || page) === item.id ? 'page' : undefined} onClick={() => setMenu(false)}><Icon name={item.icon} size={17} /><span>{item.title}</span>{item.id === 'operations' && alerts.length > 0 && <span className="nav-count">{alerts.length}</span>}{'planned' in item && Boolean(item.planned) && <span className="nav-planned">{uiText("未完成")}</span>}</a>)}</div> : null })}</nav>
       <div className="sidebar-footer"><div className="sidebar-health"><span className={`pulse-dot ${local.error ? 'disconnected' : ''}`} /><span>{local.error ? uiText("面板连接待恢复") : local.data ? uiText("已连接当前节点") : uiText("正在连接节点")}</span></div>
         <div className="sidebar-version" title={build?.commit || undefined}><Icon name="info" size={12} />
           {build?.version ? uiText("后端 v{0}", build.version) : local.data || local.error ? uiText("后端版本未知") : uiText("正在读取后端版本")}
@@ -138,7 +148,7 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   const { entries, data, error } = useRemoteCatalog()
   const [query, setQuery] = useState('')
   const normalized = query.trim().toLowerCase()
-  const pages = navigation.flatMap((group) => group.items).filter((item) => !('admin' in item && item.admin) || admin)
+  const pages = navigation.flatMap((group) => group.items).filter(item => visiblePage(item, admin))
   const results = [
     ...pages.map((page) => ({ title: page.title, detail: uiText("控制台页面"), terms: page.id, href: `#/${page.id}`, icon: page.icon })),
     ...(admin ? listedNodes.map((node) => ({ title: node.name, detail: node.local ? uiText("本机节点") : node.id,

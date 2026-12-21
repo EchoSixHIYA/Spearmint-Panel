@@ -8,7 +8,7 @@ import { GroveCard } from './grove-auth'
 import { SeedsPage } from './console-pages'
 import { savedSeedSource } from './seed-wizard'
 import { VoterDialog } from './grove-voters'
-import { groveServiceRegistrationHref, nodeResourcesTarget, seedProgressTarget } from './grove-navigation'
+import { groveServiceRegistrationHref, nodeResourcesTarget, seedProgressTarget, showMobileNodes } from './grove-navigation'
 import { returnRoute, withReturn } from './workspace-api'
 import { Badge, Icon, Loading, Modal, shortId } from './ui'
 import './nodes-workspace.css'
@@ -33,8 +33,8 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
     { label: uiText("打开终端与文件"), icon: 'terminal', route: `#/ssh/${node.id}`, section: true },
     ...(!external ? [{ label: uiText("从此节点播种"), icon: 'sprout', route: `#/seeds?source=${node.id}` }] : []),
     ...(!node.local ? [{ label: uiText("路径诊断"), icon: 'route', route: `#/topology/${node.id}` }] : []),
-    ...(!external ? [{ label: uiText("版本与更新"), icon: 'package', route: `#/maintenance/${node.id}` },
-    { label: uiText("移动节点"), icon: 'wind', route: '#/pollen', planned: true, section: true }] : []),
+    ...(!external ? [{ label: uiText("版本与更新"), icon: 'package', route: `#/updates/${node.id}` }] : []),
+    ...(!external && showMobileNodes ? [{ label: uiText("移动节点"), icon: 'wind', route: '#/pollen', planned: true, section: true }] : []),
     { label: uiText("嫁接"), icon: 'git-merge', route: '#/federation' },
   ]
   useLayoutEffect(() => {

@@ -112,7 +112,7 @@ function outcome(side: Side, label: Label) {
   const { issues, voters, critical, unready, disconnected } = side
   if (unready.length) return uiText("请先恢复连接或完成同步。")
   if (issues.includes('login')) return side.unknown.length
-    ? uiText("请先在「平台维护」更新以下节点，再重新核对管理员登录能力。")
+    ? uiText("请先前往「更新」升级以下节点，再重新核对管理员登录能力。")
     : uiText("本组缺少能验证当前管理员登录的投票节点，请调整分组。")
   if (issues.includes('duplicate_origin')) return uiText("投票节点的面板地址重复，请选择不同地址的节点。")
   if (issues.includes('size')) return voters.length < side.minimum
@@ -143,7 +143,7 @@ function Planning({ plan, choice, label, choose, disabled, voterDraft, editVoter
           {choice.selected ? uiText("当前使用手动名单。") : uiText("已自动规划投票名单。")}</p>}</div></div>
     {outdated && <Notice tone="amber">{uiText("当前面板未执行组内连接预演。请更新发起面板后重新核对。")}</Notice>}
     {!plan.passed && !!plan.rehearsal?.unsupported.length && <Notice tone="amber">
-      {plan.rehearsal.unsupported.map(label).join('、')} {uiText("暂不支持自动预演。请在「平台维护」更新后重新核对。")}
+      {plan.rehearsal.unsupported.map(label).join('、')} {uiText("暂不支持自动预演。请前往「更新」升级后重新核对。")}
     </Notice>}
     {!plan.passed && !!plan.rehearsal?.unconfirmed.length && <Notice tone="amber">
       {plan.rehearsal.unconfirmed.map(label).join('、')} {uiText("未确认预演请求。")}{!voterDraft && uiText("稍后会自动重试。")}

@@ -66,7 +66,7 @@ export function SeedConnectionProgress({ origin, nodeId, syncOnJoin = false }: {
         target="_blank" rel="noopener noreferrer">{uiText("打开目标面板")}<Icon name="arrow-up-right" size={15} /></a>}
       {progress.status === 'awaiting-path' && <a className="text-link" href={`#/topology/${memberId}`}>{uiText("查看路径与观测")}<Icon name="arrow-right" size={15} /></a>}
       {'hops' in progress && <a className="text-link" href={`#/topology/${memberId}`}>{uiText("查看活动路径")}<Icon name="arrow-right" size={15} /></a>}
-      {'hops' in progress && <a className="text-link" href={`#/deployments/${memberId}`}>{uiText("核对目标版本")}<Icon name="arrow-right" size={15} /></a>}
+      {'hops' in progress && <a className="text-link" href={`#/updates/${memberId}`}>{uiText("核对目标版本")}<Icon name="arrow-right" size={15} /></a>}
       {progress.status === 'ready' && <a className="text-link" href={`#/services/remote/${memberId}`}>{uiText("查看服务目录")}<Icon name="arrow-right" size={15} /></a>}
     </div>}
     {memberId && canCheck && <SeedDirectoryCheck key={`${memberId}/${origin}`} nodeId={memberId}

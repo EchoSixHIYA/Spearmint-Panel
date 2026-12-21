@@ -11,9 +11,12 @@ export const remoteOperationHistoryRoutes = {
   recent: '#/operations', pending: '#/operations/pending', review: '#/operations/review',
 } as const
 export type RemoteOperationHistoryFilter = keyof typeof remoteOperationHistoryRoutes
+// Preserve the planned page and bookmarked routes without advertising the feature.
+export const showMobileNodes = false
+
 const sharedSections = ['overview', 'nodes', 'topology', 'ssh', 'services', 'services/local', 'services/remote', 'operations',
   'operations/pending', 'operations/review', 'operations/local', 'exposures', 'alerts', 'access', 'audit', 'deployments', 'settings', 'sessions', 'seeds',
-  'identity', 'maintenance', 'account', 'account/sessions', 'account/settings', 'pollen', 'federation']
+  'identity', 'updates', 'retirement', 'maintenance', 'account', 'account/sessions', 'account/settings', 'pollen', 'federation']
 const sharedRoutes = new Set(sharedSections.map((section) => `#/${section}`))
 const seedProgressRoute = new RegExp(`^#/seeds/progress/([^/]+)(?:/(${nodeId}))?$`)
 const nodeDetailRoute = new RegExp(`^#/nodes/(${nodeId})(?:/(resources))?$`)
@@ -21,7 +24,7 @@ const savedRemoteOperationRoute = new RegExp(`^#/operations/remote/(${nodeId})/(
 const seedJoinRoute = new RegExp(`^#/access/join/(${nodeId})$`)
 const topologyTargetRoute = new RegExp(`^#/topology/(${nodeId})$`)
 const terminalTargetRoute = new RegExp(`^#/ssh/(${nodeId})$`)
-const deploymentTargetRoute = new RegExp(`^#/(?:deployments|maintenance)/(${nodeId})$`)
+const deploymentTargetRoute = new RegExp(`^#/(?:updates|deployments|maintenance)/(${nodeId})$`)
 const remoteServiceRoute = new RegExp(`^#/services/remote/(${nodeId})/(${identifier})(?:/(logs)(?:/(${identifier}))?|/(${identifier}))?$`)
 const remoteServiceSyncRoute = new RegExp(`^#/services/remote/(${nodeId})/(${identifier})/sync$`)
 const validIdentifier = new RegExp(`^${identifier}$`)
@@ -140,7 +143,7 @@ export function grovePanelRoute(hash: string, targetId: string, currentId?: stri
   if (joining) return joining === targetId ? hash : '#/access'
   if (hash.startsWith('#/seeds/')) return seedProgressTarget(hash) ? hash : '#/seeds'
   const deployment = deploymentTarget(hash)
-  if (deployment) return deployment !== targetId && memberOrigins?.has(deployment) ? hash : '#/deployments'
+  if (deployment) return deployment !== targetId && memberOrigins?.has(deployment) ? hash : '#/updates'
   const topologyTarget = topologyTargetRoute.exec(hash)
   if (topologyTarget) {
     const node = topologyTarget[1]

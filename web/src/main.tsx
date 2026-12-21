@@ -6,6 +6,7 @@ import { sessionScope } from './membership'
 import { ConsoleData, useConsole, usePreferences } from './console-data'
 import { adminPages, ConsoleLayout, useRoute } from './console-layout'
 import { AlertsPage, AuditPage, FuturePage, OverviewPage } from './console-pages'
+import { RetirementPage } from './grove-retirement'
 import { DeploymentsPage } from './deployments'
 import { Services } from './services'
 import { ServiceWorkspace } from './service-workspace'
@@ -61,7 +62,8 @@ function ConsolePage({ route, onFactors, onSave }: { route: ReturnType<typeof us
     case 'identity': case 'access': return <><SectionNavigation page="identity" /><IdentityWorkspace onFactors={onFactors} /></>
     case 'account': return <AccountWorkspace section={id} onFactors={onFactors} onSave={onSave} />
     case 'settings': return <AccountWorkspace section="settings" onFactors={onFactors} onSave={onSave} />
-    case 'maintenance': case 'deployments': return <DeploymentsPage targetId={id || deploymentTarget(location.hash)} />
+    case 'retirement': return <RetirementPage />
+    case 'updates': return <DeploymentsPage targetId={id || deploymentTarget(location.hash)} />
     default: return <FuturePage page={page} />
   }
 }

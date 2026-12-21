@@ -199,7 +199,7 @@ function MemberDirectoryNotice() {
     {(syncRealmId || canCompare) && <div className="button-row">
       {syncRealmId && <button type="button" className="btn btn-secondary btn-small" disabled={checking}
         onClick={() => void sync()}><Icon name="refresh" size={14} />{checking ? uiText("正在同步成员目录…") : uiText("同步成员目录")}</button>}
-      {canCompare && <a className="text-link" href="#/maintenance">{uiText("查看平台更新")}<Icon name="arrow-right" size={14} /></a>}
+      {canCompare && <a className="text-link" href="#/updates">{uiText("查看群组更新")}<Icon name="arrow-right" size={14} /></a>}
     </div>}
     {message && <p className={message.error ? 'error' : 'muted'} role="status">{message.text}</p>}
   </div>
@@ -320,7 +320,7 @@ export function NodesPage({ nodeId, resources = false, onSave }: { nodeId?: stri
           <a href={`#/topology/${encodeURIComponent(selected.id)}`} className="text-link">{uiText("查看此节点的拓扑")}<Icon name="arrow-right" size={15} /></a>
           {memberOrigin && <NodeResourceLink id={selected.id} origin={memberOrigin} />}
           {memberOrigin && peer?.enabled === true && peer.legacy === false && !['disabled', 'quarantined', 'unknown'].includes(selected.status) &&
-            <a href={`#/deployments/${selected.id}`} className="text-link">{uiText("核对此节点的版本")}<Icon name="arrow-right" size={15} /></a>}
+            <a href={`#/updates/${selected.id}`} className="text-link">{uiText("核对此节点的版本")}<Icon name="arrow-right" size={15} /></a>}
         </div>
       </>}</Panel>
         <Panel title={uiText("节点信息")}><dl className="facts"><div><dt>{uiText("显示名称")}</dt><dd>{selected.name}</dd></div><div><dt>{uiText("节点类型")}</dt><dd>{selected.local ? uiText("本机") : uiText("Mesh 成员")}</dd></div><div><dt>{uiText("运行系统")}</dt><dd>{selected.local ? `${local.data?.platform?.os || uiText("未知")} ${local.data?.platform?.architecture || ''}` : uiText("未通过当前接口发布")}</dd></div><div><dt>{uiText("执行后端")}</dt><dd>{selected.local ? local.data?.platform?.process_backend || uiText("未知") : uiText("由所属节点管理")}</dd></div>{selected.local && <div><dt>{uiText("主机运行时间")}</dt><dd>{duration(metrics.data?.uptime_seconds)}</dd></div>}</dl>

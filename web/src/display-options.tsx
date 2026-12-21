@@ -55,8 +55,10 @@ const help: Record<string, Help[]> = {
     ['克隆服务', '保留源服务，创建独立副本。', 'Creates a copy and keeps the source service.'],
     ['取消登记', '结束管理。请先核对交接方式。', 'Ends management. Check handover options first.'],
   ],
-  maintenance: [
+  updates: [
     ['集群批量更新', '更新本集群内的节点。', 'Updates nodes in this cluster only.'],
+  ],
+  retirement: [
     ['退役节点', '仅移除选定节点的管理面板。', 'Removes the panel on the selected node.'],
     ['解散集群', '卸载本集群全部面板，保留业务和审计记录。', 'Removes every panel in this cluster. Keeps workloads and audit records.'],
   ],

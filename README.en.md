@@ -17,7 +17,7 @@ Each device runs its own panel. Once devices join the same Grove, a Grove admini
 
 Each node supports up to 128 relay sessions, including sessions from a single origin, replacing the previous four-session origin cap. Verified standbys no longer occupy measurement slots; background sampling reserves capacity for primary and failover connections. Selection uses measured end-to-end latency. Existing bidirectional sessions are reused, and idle or duplicate sessions are retired after outstanding requests and replies drain. Intermediate nodes on older versions retain their earlier capacity limits.
 
-The console includes overview, services, nodes, operations, identity, and maintenance. Local and remote services share one workspace for control, logs, metadata editing, and unregistration. Nodes include topology, resources, enrollment, and the xterm.js terminal/file workspace. Personal sessions and display preferences live in the account menu.
+The workspace includes overview, services, nodes, and operations. Administration has separate pages for identity and security, updates, interconnections, and retirement. Local and remote services share one workspace for control, logs, metadata editing, and unregistration. Nodes include topology, resources, enrollment, and the xterm.js terminal/file workspace. Personal sessions and display preferences live in the account menu.
 
 To connect two Groves, sign in as an administrator on each panel and open the cross-Grove page. Generate an invitation on one side and accept it on the other. Return the response in the same browser or copy the response code back to the inviting tab. Keep both pages open. Invitations expire after five minutes. Anyone with the code can take part in pairing, so send it only to a trusted recipient. Services remain private until selected.
 
@@ -165,7 +165,7 @@ The default state directory is `~/.local/state/spearmint/` on Linux and `%LOCALA
 
 ## Retiring a node or closing a Grove
 
-Review the scope in Platform Maintenance. To retire one node, transfer its vote first and start from another member. Closing the Grove retires every member. All members must be online and agree on the removal policy. Hand panel-dependent programs over to the host and verify independent operation. A failed handoff keeps the registration.
+Review the scope under **Administration → Retire & Dissolve** or **Grove Management → Uproot & Wither** in botanical mode. To retire one node, transfer its vote first and start from another member. Closing the Grove retires every member. All members must be online and agree on the removal policy. Hand panel-dependent programs over to the host and verify independent operation. A failed handoff keeps the registration.
 
 Check the targets and enter the exact Grove name, administrator password and one-time code. A voting majority must approve before the 60-second countdown. Any administrator can cancel during that time. Each member shuts down and cleans up locally after committing. A commit receipt alone cannot confirm file removal.
 

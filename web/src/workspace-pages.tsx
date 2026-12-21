@@ -74,7 +74,7 @@ export function NodeInspector({ nodeId, onSave, embedded = false, initialTab }: 
       {selected.local && !admin && <p className="muted">{uiText("在拓扑中选择其他节点查看连接路径。")}</p>}
     </div>}
     {tab === 'resources' && (online ? <NodeSample target={selected.local ? 'local' : selected.id} full /> : <Notice tone="amber">{uiText("目标节点当前不可达，等待连接恢复后读取真实采样。")}</Notice>)}
-    {!external && tab === 'version' && <Panel title={uiText("版本与更新")}><p>{uiText("查看目标节点版本和群组更新结果。")}</p><a className="btn btn-primary" href={`#/maintenance/${selected.id}`}>{uiText("查看版本与更新")}</a></Panel>}
+    {!external && tab === 'version' && <Panel title={uiText("版本与更新")}><p>{uiText("查看目标节点版本和群组更新结果。")}</p><a className="btn btn-primary" href={`#/updates/${selected.id}`}>{uiText("查看版本与更新")}</a></Panel>}
   </>
 }
 

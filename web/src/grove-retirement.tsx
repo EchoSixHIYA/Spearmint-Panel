@@ -1,8 +1,8 @@
-import { uiText } from './i18n'
+import { term, uiText } from './i18n'
 import { useState, type FormEvent } from 'react'
 import { api, ApiError, usePoll } from './api'
 import { useConsole } from './console-data'
-import { Badge, Notice, shortId } from './ui'
+import { Badge, Icon, Loading, Notice, PageHeading, shortId } from './ui'
 import { localServiceHref, remoteServiceHref } from './grove-navigation'
 import { withReturn } from './workspace-api'
 import './grove-retirement.css'
@@ -17,21 +17,39 @@ const outcome: Record<string, string> = {
   get aborted() { return uiText("最终核对未通过，已中止计划。") }, get unconfirmed() { return uiText("部分结果尚未核实，请先检查对应机器。") }
 }
 
-export function GroveRetirement() {
-  const { session, onUnauthorized, listedNodes, local, grove } = useConsole()
-  const [expanded, expand] = useState(false)
+export function RetirementPage() {
+  const { grove, session } = useConsole()
+  const heading = <PageHeading eyebrow="MANAGEMENT / RETIREMENT" title={term('nav.retirement')}
+    description={uiText("选择操作范围，先核对服务交接和投票条件。")} />
+  if (!session.grove || session.role !== 'node_admin') {
+    return <>{heading}<Notice tone="amber">{uiText("请使用 Grove 管理员账号登录。")}</Notice></>
+  }
+  if (!grove.data?.realm) {
+    return <>{heading}{grove.error || grove.data
+      ? <Notice tone="amber">{uiText("暂时无法确认本集群信息，请检查连接。")}</Notice>
+      : <Loading />}</>
+  }
+  return <>{heading}<GroveRetirement key={grove.data.realm.id} /></>
+}
+
+function GroveRetirement() {
+  const { session, onUnauthorized, memberNodes, local } = useConsole()
+  const members = memberNodes ?? []
   const [target, select] = useState('')
   const [plan, review] = useState<Plan>()
   const [busy, pending] = useState(false)
   const [error, warn] = useState('')
   const [accepted, update] = useState<{ data: Status; at: number }>()
-  const allowed = !!grove.data?.realm && session.grove && session.role === 'node_admin'
   const path = '/grove/retirement'
-  const poll = usePoll<Status>(allowed ? path : null, onUnauthorized, expanded ? 1000 : 5000)
+  const poll = usePoll<Status>(path, onUnauthorized, 1000)
   const job = accepted && accepted.at >= (poll.requestedAt ?? 0) ? accepted.data : poll.data
-  if (!allowed) return null
-  const name = (id: string) => listedNodes.find(n => n.id === id)?.name || shortId(id)
+  const name = (id: string) => members.find(n => n.id === id)?.name || shortId(id)
   const active = job?.phase === 'cooling' || job?.phase === 'checking'
+  function changeTarget(value: string) {
+    select(value)
+    review(undefined)
+    warn('')
+  }
   async function send(event?: FormEvent<HTMLFormElement>, cancel = false) {
     event?.preventDefault()
     if (busy) return
@@ -56,10 +74,7 @@ export function GroveRetirement() {
     } finally { pending(false) }
   }
   return <section className="retire">
-    <button type="button" className="retire-toggle" onClick={() => expand(!expanded)} aria-expanded={expanded || active}>
-      <strong>{uiText("节点退役与 Grove 凋萎")}</strong><span>{active ? uiText("任务进行中") : expanded ? uiText("收起") : uiText("展开")}</span>
-    </button>
-    {(expanded || active) && <div className="retire-content">
+    <div className="retire-content">
       {error && <Notice tone="amber">{error}</Notice>}
       {poll.error && <Notice tone="amber">{poll.errorStatus === 410 ? uiText("本面板已退役。") : uiText("面板未响应，当前进度待核实。")}</Notice>}
       {active ? <div className="retire-bar" role="status">
@@ -69,18 +84,26 @@ export function GroveRetirement() {
           : <span>{uiText("正在核对全部节点的最终回执")}</span>}
       </div> : <>
         {job && outcome[job.phase] && <div role="status">{outcome[job.phase]} {job.missing?.map(name).join('、')}</div>}
-        <div className="retire-bar"><label>{uiText("操作范围")}
-          <select className="input" value={target} disabled={busy} onChange={e => {
-            select(e.target.value); review(undefined); warn('')
-          }}>
-            <option value="">{uiText("请选择")}</option>
-            <optgroup label={uiText("退役单个节点")}>{listedNodes.filter(n => n.id !== local.data?.node_id).map(n =>
-              <option key={n.id} value={n.id}>{n.name} · {shortId(n.id)}</option>)}</optgroup>
-            <option value="all">{uiText("解散集群")}</option>
-          </select></label>
+        <fieldset className="retire-scope" disabled={busy}>
+          <legend>{uiText("操作范围")}</legend>
+          <label><input type="radio" name="scope" checked={target !== 'all'} onChange={() => changeTarget('')} />
+            {uiText("退役单个节点")}</label>
+          <label className="retire-all"><input type="radio" name="scope" checked={target === 'all'} onChange={() => changeTarget('all')} />
+            {uiText("解散集群")}</label>
+        </fieldset>
+        <div className="retire-bar">
+          {target === 'all' ? <strong className="retire-block"><Icon name="alert-triangle" size={16} /> {uiText("将卸载本集群所有成员的原生面板。")}</strong>
+            : <label>{uiText("目标节点")}
+              <select className="input" value={target} disabled={busy || !local.data || !memberNodes} onChange={e => changeTarget(e.target.value)}>
+                <option value="">{uiText("请选择")}</option>
+                {members.filter(n => !n.local && n.id !== local.data?.node_id).map(n =>
+                  <option key={n.id} value={n.id}>{n.name} · {shortId(n.id)}</option>)}
+              </select></label>}
           <button type="button" className="btn btn-secondary" disabled={busy || !target || !!poll.error}
-            onClick={() => void send()}>{busy ? uiText("正在核对…") : uiText("检查影响范围")}</button></div>
-        {target && <p className="muted">{target === 'all' ? uiText("将卸载本集群所有成员的原生面板。") : uiText("将卸载所选节点的原生面板。")} {uiText("互联集群不受影响。清除账号、会话、节点密钥和缓存。保留业务代码、配置、容器、数据卷、备份和审计记录。无法确认归属的文件会保留。")} {target !== 'all' && uiText("如需退役本机，请从其他成员面板发起。")}</p>}
+            onClick={() => void send()}>{busy ? uiText("正在核对…") : uiText("检查影响范围")}</button>
+        </div>
+        {target !== 'all' && <p className="muted">{target && uiText("将卸载所选节点的原生面板。")} {uiText("如需退役本机，请从其他成员面板发起。")}</p>}
+        <p className="muted">{uiText("互联集群不受影响。清除账号、会话、节点密钥和缓存。保留业务代码、配置、容器、数据卷、备份和审计记录。无法确认归属的文件会保留。")}</p>
         {plan && <><div className="retire-list">{plan.rows.map(row => <div key={row.node}>
           <strong>{name(row.node)} {row.voting && <Badge>{uiText("投票")}</Badge>}</strong>
           <span>{row.selected ? uiText("退役") : uiText("保留")} · {row.services === null ? uiText("未核实") : row.services + " " + uiText("项服务")}</span>
@@ -91,7 +114,7 @@ export function GroveRetirement() {
           </span>
         </div>)}</div>
         {plan.passed ? <form autoComplete="off" onSubmit={e => void send(e)}>
-          <p>{uiText("核对")} <strong>{plan.rows.filter(row => row.selected).length}</strong> {uiText("台目标。投票多数验证通过后进入 60 秒倒计时，任一 Grove 管理员可在平台维护中撤销。")}</p>
+          <p>{uiText("核对")} <strong>{plan.rows.filter(row => row.selected).length}</strong> {uiText("台目标。投票多数验证通过后进入 60 秒倒计时，任一 Grove 管理员可在此页面撤销。")}</p>
           <div className="retire-bar">
             <strong>{target === 'all' ? uiText("确认解散集群？") : uiText("退役节点")}</strong>
             <label>{uiText("输入集群全名「{0}」", plan.name)}<input className="input" name="confirmation" required maxLength={128}/></label>
@@ -100,6 +123,6 @@ export function GroveRetirement() {
             <button className="btn btn-danger" disabled={busy || !!poll.error}>{target === 'all' ? uiText("开始解散集群倒计时") : uiText("开始退役节点倒计时")}</button></div>
         </form> : <Notice tone="amber">{uiText("请先处理清单中的问题，再重新检查。未向离线节点下发任务。")}</Notice>}</>}
       </>}
-    </div>}
+    </div>
   </section>
 }

@@ -25,6 +25,8 @@
   "系统管理": ["系统管理", "花园管理", "Administration", "Grove Management"],
   "身份与安全": ["身份与安全", "身份与安全", "Identity & Security", "Identity & Security"],
   "平台维护": ["平台维护", "花园养护", "Maintenance", "Grove Care"],
+  "nav.updates": ["更新", "更新", "Updates", "Updates"],
+  "nav.retirement": ["退役与解散", "退役与凋萎", "Retire & Dissolve", "Uproot & Wither"],
   "nav.graft": ["集群互联", "嫁接", "Interconnections", "Grafting"],
   "待实现": ["待实现", "待实现", "Upcoming", "Upcoming"],
   "nav.mobile": ["移动节点", "花粉", "Mobile Nodes", "Pollen"],
