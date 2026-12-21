@@ -1,0 +1,39 @@
+.auth-paint {
+  position: relative;
+  margin-inline: -7%;
+  pointer-events: none;
+}
+.auth-paint::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, #d5ffcc2a .9px, transparent 1px) center / 23px 23px;
+  mask-image: radial-gradient(ellipse at center, #000 15%, transparent 74%);
+}
+.auth-paint svg {
+  position: absolute;
+  inset: 0;
+  width: min(100%, 860px);
+  height: 100%;
+  margin: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mint-blade {
+    transform-origin: 0 0;
+    animation: mint-unfurl .8s cubic-bezier(.2,.75,.25,1) backwards;
+  }
+  .mint-dew { animation: grove-fade .5s .65s backwards; }
+  .mint-signal {
+    stroke-dasharray: 7 93;
+    animation: mint-signal 5.6s ease-in-out infinite;
+  }
+  .auth-paint g:nth-child(even) > .mint-signal { animation-delay: -2.8s; }
+  @keyframes mint-unfurl {
+    from { scale: .64 .73; opacity: 0; }
+  }
+  @keyframes mint-signal {
+    0% { stroke-dashoffset: -92; opacity: 0; }
+    15%, 45% { opacity: .92; }
+    65%, 100% { stroke-dashoffset: 0; opacity: 0; }
+  }
+}

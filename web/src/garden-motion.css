@@ -21,7 +21,7 @@
   .brand-link:is(:hover, :focus-visible) .brand-mark .icon { rotate: -10deg; }
 
   /* Unfurl the existing illustrations from the base of each leaf. */
-  .garden-sprout > path, .auth-paint svg > path {
+  .garden-sprout > path {
     transform-box: fill-box;
     transform-origin: center bottom;
     animation: leaf-open .56s cubic-bezier(.2,.8,.3,1.1) backwards;
@@ -30,7 +30,7 @@
   .garden-sprout > path:nth-child(2) { transform-origin: right bottom; animation-delay: .2s; }
   .garden-sprout > path:nth-child(3) { transform-origin: left bottom; animation-delay: .3s; }
   .garden-sprout > path:nth-child(4) { transform-origin: right bottom; animation-delay: .12s; }
-  .garden-sprout > path:last-child, .auth-paint svg > path:last-child { animation-delay: .42s; }
+  .garden-sprout > path:last-child { animation-delay: .42s; }
 
   .loading-leaf :is(.bud-left, .bud-right) {
     transform-box: fill-box;

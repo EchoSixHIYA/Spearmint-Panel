@@ -1,5 +1,6 @@
 import { uiText } from './i18n'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { MintSprig } from './mint-sprig'
 import { iconPaths } from './icons'
 import { connectionLabels, nodeConnectionGroup, type ConnectionGroup } from './connection-status'
 import { serviceFilters, serviceHealthLabels, type ServiceFilter, type ServiceHealth } from './service-status'
@@ -194,11 +195,8 @@ export function GardenArt() {
 
 export function AuthStory() {
   return <div className="auth-story"><div className="auth-brand"><Icon name="sprout" size={30} />spearmint</div>
-    <div className="auth-paint"><svg viewBox="0 0 420 400" aria-hidden="true"><circle cx="210" cy="190" r="142" stroke="#ffffff44" fill="none" />
-      <circle cx="210" cy="190" r="95" stroke="#ffffff22" fill="none" />
-      <path d="M204 339V120M204 248C101 230 91 154 100 119c70 1 102 44 104 129Zm0-73c61-68 120-78 148-71-6 72-67 91-148 100Zm0 112c-81-9-117-52-107-92 61 3 103 39 107 92Z" fill="#addab5" stroke="#3b836e" strokeWidth="4" />
-      <path d="M204 124c-31-37-31-80 0-111 33 32 32 77 0 111" fill="#c7e6a9" /></svg></div>
-    <div className="auth-story-copy"><div className="eyebrow">EVERYTHING IS CONNECTED</div><h2>Welcome back<br />to your Grove.</h2><p>{uiText("你的基础设施，始终在你身边。")}</p></div>
+    <MintSprig />
+    <div className="auth-story-copy"><div className="eyebrow">{uiText("EVERYTHING IS CONNECTED")}</div><h2>{uiText("Welcome back")}<br />{uiText("to your cluster.")}</h2><p>{uiText("你的基础设施，始终在你身边。")}</p></div>
   </div>
 }
 
