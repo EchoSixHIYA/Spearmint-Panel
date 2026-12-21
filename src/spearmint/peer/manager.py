@@ -91,7 +91,7 @@ def inactive_grove_members(db) -> set[str]:
                                             UNION SELECT node_id FROM grove_member_departure''')}
 
 
-@dataclass(frozen=True)
+@dataclass(eq=False)
 class Neighbor:
     pair: Pair
     session: Session
@@ -310,7 +310,13 @@ class PeerManager:
     async def refresh_lan(self, trust, pairs, extra, server_tls, inbound):
         now = asyncio.get_running_loop().time()
         if now >= self.lan.refresh_at:
-            self.lan.configure(await asyncio.to_thread(self.lan.refresh), now)
+            interfaces, preferred = await asyncio.to_thread(self.lan.refresh)
+            self.lan.configure(interfaces, now, preferred)
+            # A dial may have won the race with a new adapter's first snapshot.
+            # Keep the authenticated connection and its existing route bindings.
+            for link in self.neighbors.values():
+                if not link.lan and link.local_ip and on_link(link.address, self.lan.interfaces, link.local_ip):
+                    link.lan = True
         directory = self.grove_endpoints
         if directory is None:
             return
@@ -322,9 +328,9 @@ class PeerManager:
                 and (self.listener_address, self.listener_port) == (sample.bind_ip, sample.listen_port)):
             listeners = ((sample.bind_ip, sample.listen_port),)
             if not self.manual_address and sample.bind_ip in self.lan.addresses():
-                for ip in self.lan.addresses():
+                for ip in self.lan.sources(sample.bind_ip):
                     endpoint = ip, sample.listen_port
-                    if ip == sample.bind_ip or self.lan.interfaces[ip] == self.lan.interfaces[sample.bind_ip]:
+                    if ip == sample.bind_ip:
                         continue
                     if endpoint not in extra:
                         try:
@@ -334,7 +340,12 @@ class PeerManager:
                         task = asyncio.create_task(self.listen(sock, server_tls, inbound))
                         task.add_done_callback(lambda _, bound=sock: bound.close())
                         extra[endpoint] = task
-                    listeners += (endpoint,)
+                    if self.lan.interfaces[ip] == self.lan.interfaces[sample.bind_ip]:
+                        # Keep the original listener open, but advertise the route
+                        # actually selected for this LAN only after bind succeeds.
+                        listeners = (endpoint, *listeners[1:])
+                    else:
+                        listeners += (endpoint,)
         await self.stop_tasks([extra.pop(key) for key in list(extra) if key not in listeners or extra[key].done()])
         self.extra_listeners = frozenset(extra)
         self.lan.tick(directory, pairs, self.automatic_members, listeners, now)

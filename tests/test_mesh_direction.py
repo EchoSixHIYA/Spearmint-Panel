@@ -1,5 +1,6 @@
 """Dial evidence is display-only and scoped to the authenticated adjacency."""
 from pathlib import Path
+from ipaddress import ip_network
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -26,6 +27,16 @@ def link(owner, remote, *, outgoing, modern=True):
 
 
 class MeshDirection(unittest.IsolatedAsyncioTestCase):
+    async def test_adapter_refresh_reclassifies_an_early_session_without_reconnect(self):
+        owner = manager('a')
+        current = link(owner, 'b', outgoing=True)
+        current.address, current.local_ip = '192.168.11.12', '192.168.11.10'
+        interfaces = {current.local_ip: ip_network('192.168.11.0/24')}
+        with patch.object(owner.lan, 'refresh', return_value=(interfaces, {})):
+            await owner.refresh_lan(None, {}, {}, None, set())
+        self.assertIs(owner.neighbors['b'], current)
+        self.assertTrue(owner.status_for(current.pair)['lan_direct'])
+
     def test_hello_stays_within_existing_protocol_limit(self):
         owner = manager('spm1-' + 'a' * 64)
         owner.control_handler = Mock()

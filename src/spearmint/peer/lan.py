@@ -23,6 +23,28 @@ MAX_PACKET = 1024
 MAX_INTERFACES = 8
 
 
+def preferred_sources(interfaces):
+    """Choose one reachable source per overlapping LAN without transmitting a probe."""
+    groups = {}
+    for ip, net in interfaces.items():
+        if net and net.version == 4 and net.is_private and net.prefixlen < 32:
+            groups.setdefault(net, []).append(ip)
+    preferred = {}
+    for net, addresses in groups.items():
+        if len(addresses) < 2:
+            continue
+        # A UDP connect resolves the kernel's route without sending a datagram.
+        # Do not allow a VPN or a host route to broaden the listener set.
+        target = next((str(host) for host in net.hosts() if str(host) not in interfaces), None)
+        if target:
+            with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect((target, PORT))
+                source = route.getsockname()[0]
+                if source in addresses:
+                    preferred[net] = source
+    return preferred
+
+
 def tag(realm, node):
     return sha256(f'{realm}/{node}'.encode()).hexdigest()[:32]
 
@@ -62,6 +84,7 @@ class Hint:
 class LanDiscovery:
     def __init__(self):
         self.interfaces = {}
+        self.preferred = {}
         self.realm = None
         self.records: dict[str, Hint] = {}
         self.sock = None
@@ -78,12 +101,15 @@ class LanDiscovery:
     def refresh(self):
         """Called off the event loop. Don't flush good links on a transient OS error."""
         try:
-            return active_addresses()
+            addresses = active_addresses()
+            return addresses, preferred_sources(addresses)
         except (OSError, ValueError):
-            return None
+            return None, None
 
-    def configure(self, interfaces, now):
+    def configure(self, interfaces, now, preferred=None):
         self.refresh_at = now + 4
+        if interfaces is not None:
+            self.preferred = preferred or {}
         if interfaces is not None and interfaces != self.interfaces:
             self.close()
             self.interfaces = interfaces
@@ -92,6 +118,16 @@ class LanDiscovery:
     def addresses(self):
         return tuple(ip for ip, net in self.interfaces.items()
                      if net and net.version == 4 and net.is_private and net.prefixlen < 32)[:MAX_INTERFACES]
+
+    def sources(self, primary):
+        addresses = self.addresses()
+        choices = {}
+        for ip in (primary, *addresses):
+            if ip in addresses:
+                net = self.interfaces[ip]
+                preferred = self.preferred.get(net)
+                choices.setdefault(net, preferred if preferred in addresses else ip)
+        return tuple(choices.values())
 
     def open(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
