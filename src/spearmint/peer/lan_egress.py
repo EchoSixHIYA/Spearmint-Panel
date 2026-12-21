@@ -3,6 +3,7 @@ import asyncio
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
+import errno
 from secrets import token_bytes
 import socket
 from statistics import median
@@ -31,7 +32,14 @@ def _linux_interface(sock, source):
     for name, entries in psutil.net_if_addrs().items():
         if any(item.family == socket.AF_INET and item.address == source for item in entries):
             index = socket.if_nametoindex(name)
-            sock.setsockopt(socket.IPPROTO_IP, getattr(socket, 'IP_UNICAST_IF', 50), struct.pack('!I', index))
+            try:
+                sock.setsockopt(socket.IPPROTO_IP, getattr(socket, 'IP_UNICAST_IF', 50), struct.pack('!I', index))
+            except OSError as exc:
+                # Some runtimes (including user-mode ARM emulation) only
+                # implement the socket-level interface selector.
+                if exc.errno != errno.ENOPROTOOPT:
+                    raise
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, name.encode() + b'\0')
             return
     raise OSError('LAN interface no longer present')
 
