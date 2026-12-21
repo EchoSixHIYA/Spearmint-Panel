@@ -78,7 +78,7 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
             return panels[0].grafts, panels[1].grafts, fixture.login(), fixture.login(1)
 
         a, spare, owner, admin = side('a')
-        b, backup, other, _ = side('b')
+        b, backup, other, backup_admin = side('b')
         self.addAsyncCleanup(close)
         invite = await a.manage(owner, {'action': 'invite'})
         link = invite['id']
@@ -142,3 +142,39 @@ class AccessTest(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(lambda: all(not n.transport.channels for n in (a, spare, b, backup)))
         self.assertFalse(a.active())
         self.assertFalse(spare.active())
+
+        # Removing an active relationship at a secondary panel cuts every path
+        # on its side, with no authority to erase the other Grove's records.
+        await a.manage(owner, {'action': 'switch', 'enabled': True, 'id': link})
+        await self.wait_for(lambda: len(a.transport.channels) == 2)
+        record, = a.rows(False)
+        realm = record['realm']
+        with spare.state.connect(read_only=True) as db:
+            pair = configured(db, a.local)
+        with self.assertRaises(PeerError):
+            await spare.mesh(pair, {'op': 'remove', 'id': link, 'realm': realm, 'proof': None})
+        with self.assertRaises(PeerError):
+            await spare.mesh(pair, {'op': 'remove', 'id': link, 'realm': 'other', 'proof': a.authorize(owner)})
+        self.assertFalse(a.apply_removals(realm, {link: {spare.local, b.local}}))
+        self.assertTrue(spare.rows(False))
+        await backup.manage(backup_admin, {'action': 'remove', 'id': link})
+        await self.wait_for(lambda: all(not n.transport.channels for n in (a, spare, b, backup)))
+        for panel in (b, backup):
+            self.assertFalse(panel.rows(False))
+            self.assertFalse(panel.active())
+            with panel.state.connect(read_only=True) as db:
+                self.assertFalse(db.execute('SELECT 1 FROM grove_graft_access WHERE parent=?', (link,)).fetchone())
+        self.assertTrue(a.active())
+
+        # The offline replica missed the deletion. It must catch up without
+        # a new login and must reject even a valid delayed provision.
+        offline.add(spare.local)
+        result = await a.manage(owner, {'action': 'remove', 'id': link})
+        self.assertGreater(result['unsynced'], 0)
+        self.assertTrue(spare.rows(False))
+        offline.clear()
+        await spare.reconcile_removals()
+        self.assertFalse(spare.rows(False))
+        with self.assertRaises(PeerError):
+            await spare.mesh(pair, {'op': 'provision', 'record': record, 'proof': a.authorize(owner)})
+        self.assertFalse(grove_grafts.Grafts(spare.state, spare.remote).rows(False))

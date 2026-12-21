@@ -83,14 +83,18 @@ export function Federation() {
   const [error, warn] = useState('')
   const [message, tell] = useState('')
   const [editing, edit] = useState('')
+  const [removing, remove] = useState('')
+  const [removed, hide] = useState<string[]>([])
   const [pending, mark] = useState<Record<string, boolean>>({})
-  const links = grafts.data || []
+  const links = (grafts.data || []).filter(link => !removed.includes(link.id))
   const current = links.find(link => link.id === editing)
+  const target = links.find(link => link.id === removing)
+  const gatewayName = (link: GraftLink) => listedNodes.find(n => n.id === link.gateway)?.name || link.gateway.slice(-8)
   const endpoint = '/grove/grafts'
   function reset() {
     setStep(undefined); setOutput(''); setInput(''); setPreview(undefined); warn('')
   }
-  useEffect(() => { reset(); mark({}); tell(''); edit('') }, [grove.data?.realm?.id])
+  useEffect(() => { reset(); mark({}); tell(''); edit(''); remove(''); hide([]) }, [grove.data?.realm?.id])
   useEffect(() => {
     if (grafts.data) mark(before => Object.fromEntries(Object.entries(before).filter(([id, enabled]) =>
       grafts.data?.find(link => link.id === id)?.enabled !== enabled)))
@@ -104,8 +108,16 @@ export function Federation() {
         setPreview(await post<Preview>(session, endpoint, { action, code }))
         return
       }
-      const result = await post<GraftResult>(session, endpoint, { action, code, id: link?.id, enabled: !link?.enabled })
+      const result = await post<GraftResult>(session, endpoint, action === 'remove'
+        ? { action, id: link?.id } : { action, code, id: link?.id, enabled: !link?.enabled })
       reset()
+      if (action === 'remove' && link) {
+        hide(before => [...before, link.id])
+        remove('')
+        tell(result.unsynced ? uiText("已移除，另有 {0} 台本组节点待同步。", result.unsynced) : uiText("已从本组移除这条连接。"))
+        refreshConsole()
+        return
+      }
       if (result.code) {
         setOutput(result.code)
         setStep(action === 'invite' ? 'invite' : 'answer')
@@ -125,13 +137,13 @@ export function Federation() {
     </PageHeading>
     {!session.grove ? <Notice tone="amber">{uiText("请使用 Grove 管理员账号登录。")}</Notice> : <>
       {grafts.error && <Notice tone="amber">{grafts.error}</Notice>}
-      {!step && error && <Notice tone="amber">{error}</Notice>}
+      {!step && !target && error && <Notice tone="amber">{error}</Notice>}
       {message && <Notice>{message}</Notice>}
       <Panel title={uiText("我的嫁接")} action={<a className="text-link" href="#/nodes">{uiText("打开拓扑 ↗")}</a>}>
         {links.map(link => {
           const on = pending[link.id] ?? link.enabled
           const here = link.origin === local.data?.node_id
-          const bridge = listedNodes.find(n => n.id === link.gateway)?.name || link.gateway.slice(-8)
+          const bridge = gatewayName(link)
           const groups = on ? graftGroups(networkNodes.map(n => n.peer).filter(p => p?.graft?.id === link.id)) : []
           const direct = groups.find(g => g.realm === link.realm)
           const downstream = groups.filter(g => g.realm !== link.realm)
@@ -156,6 +168,11 @@ export function Federation() {
             {here && <button type="button" className="btn btn-secondary btn-small" disabled={busy || !on} onClick={() => send('sync', link)}>
               <Icon name="refresh" size={14} />{uiText("重新同步")}
             </button>}
+            <button type="button" className="btn btn-small graft-remove" disabled={busy || link.id in pending}
+              aria-label={uiText("移除与 {0} 的连接", link.name)}
+              onClick={() => { warn(''); tell(''); remove(link.id) }}>
+              <Icon name="trash" size={15} />{uiText("移除")}
+            </button>
             </div>
             <button role="switch" type="button" className="graft-switch" aria-checked={on}
               disabled={busy} aria-label={on ? uiText("断开与 {0} 的连接", link.name) : uiText("恢复与 {0} 的连接", link.name)}
@@ -175,6 +192,27 @@ export function Federation() {
       </div>
       <a className="text-link" href="#/governance/merge">{uiText("合并集群")}</a>
     </>}
+    {target && <Modal title={uiText("移除嫁接关系")} onClose={() => { if (!busy) { remove(''); warn('') } }}>
+      <div className="stack graft-removal">
+        <div className="graft-peer-check">
+          <div className="graft-access-heading"><strong>{target.name}</strong>
+            <Badge tone={target.enabled ? target.online ? 'green' : 'amber' : 'neutral'}>
+              {!target.enabled ? uiText("已切断") : target.online ? uiText("已连通") : uiText("等待连接")}
+            </Badge>
+          </div>
+          <small>{uiText("经")} {gatewayName(target)}{!target.management && " " + uiText("· 旧配对仅支持服务控制")}</small>
+        </div>
+        <p>{uiText("本组将删除这条连接和全部接入点。对方保留自己的记录，恢复连接需要重新配对。")}</p>
+        {target.enabled && <Notice tone="amber">{uiText("经此连接建立的管理会话会断开，已部署的服务继续运行。")}</Notice>}
+        {error && <Notice tone="amber">{error}</Notice>}
+        <div className="graft-access-actions">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { remove(''); warn('') }}>{uiText("取消")}</button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => send('remove', target)}>
+            {busy ? uiText("正在移除…") : uiText("确认移除")}
+          </button>
+        </div>
+      </div>
+    </Modal>}
     {current && <AccessPoints link={current} close={() => edit('')} saved={result => {
       edit(''); refreshConsole()
       tell(result.unsynced ? result.unsynced + " " + uiText("台本组节点暂未同步。上线或升级后，可在桥接节点点「重新同步」。")

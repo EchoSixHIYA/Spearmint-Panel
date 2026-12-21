@@ -1,5 +1,6 @@
 // Static vector paths retained from the user supplied Grove prototype.
 export const iconPaths: Record<string, string> = {
+  "trash": '<path d="M3 6h18M9 6V3h6v3M5 6l1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>',
   "pencil": '<path d="m14.5 5.5 4 4M4 16l12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1z"/>',
   "workstation": '<rect x="3" y="3" width="12" height="11" rx="1.5"/><path d="M7 18h4M9 14v4"/><rect x="17" y="3" width="4" height="18" rx="1"/><path d="M19 6h.01M19 17h.01"/>',
   "maximize": "<path d=\"M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5\"/>",

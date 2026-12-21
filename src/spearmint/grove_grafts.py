@@ -8,7 +8,7 @@ from secrets import token_hex
 from time import monotonic, time
 from urllib.parse import urlsplit
 
-from . import graft_access, grove, grove_authorization, grove_metadata
+from . import graft_access, graft_removal, grove, grove_authorization, grove_metadata
 from .graft_routes import Routes, SERVICE, WORKSPACE, check, managed, mesh_directions, scope, token, trail, validate_request
 from .peer import graft_transport as wire
 from .peer.grove_endpoints import trusted_members
@@ -82,7 +82,7 @@ class Operator(GroveServiceAdmin):
         return f'grove-user-admin:{version}:{revision_hash(self.authorization, self.operation_actor)}:{request_id}'
 
 
-class Grafts(graft_access.Access, Routes):
+class Grafts(graft_removal.Removal, graft_access.Access, Routes):
     def __init__(self, state, remote):
         self.state, self.remote, self.local = state, remote, remote.local_id
         self.init_routes()
@@ -98,6 +98,7 @@ class Grafts(graft_access.Access, Routes):
                 id TEXT PRIMARY KEY, realm TEXT NOT NULL, gateway TEXT NOT NULL, approval TEXT NOT NULL,
                 own_code TEXT NOT NULL, peer_code TEXT, enabled INTEGER NOT NULL, generation INTEGER NOT NULL)''')
             graft_access.initialize(db)
+            graft_removal.initialize(db)
 
     def directory_info(self):
         with self.state.connect(read_only=True) as db:
@@ -136,6 +137,10 @@ class Grafts(graft_access.Access, Routes):
             while True:
                 try:
                     if self.next_access <= monotonic():
+                        try:
+                            await self.reconcile_removals()
+                        except (PeerError, StateError, OSError, sqlite3.Error, ValueError) as exc:
+                            logger.debug('Graft removal reconciliation pending: %s', exc)
                         await self.reconcile_access()
                     async with self.lock:
                         await self.refresh_access()
@@ -198,6 +203,7 @@ class Grafts(graft_access.Access, Routes):
                 code = data.get('code')
                 peer = wire.inspect_code(code)
                 link = peer['link']
+                check(not graft_removal.removed(db, realm, link))
                 check(peer['realm'] != members.realm_id and peer['node'] not in members.origins)
                 if not (peer['host'] or wire.public_host(host)):
                     raise PeerError('OFFLINE', '至少一端需要可达的公网 Mesh 地址，请在公网节点的面板配对。')
@@ -225,6 +231,7 @@ class Grafts(graft_access.Access, Routes):
             members, _, realm = anchor(db, self.local)
             own = wire.inspect_code(data['own_code'], fresh=False)
             other = wire.inspect_code(data['peer_code'], fresh=False)
+            check(not graft_removal.removed(db, realm, own['link']))
             check(data['gateway'] == pair.node_id == own['node'] and realm == data['realm']
                   and members.realm_id == own['realm'] != other['realm'] and other['node'] not in members.origins
                   and own['link'] == other['link'] == data['id'] and data['enabled'] in (0, 1)
@@ -241,7 +248,9 @@ class Grafts(graft_access.Access, Routes):
         return {}
 
     async def publish(self, link, proof=None):
-        record = next(r for r in await asyncio.to_thread(self.rows, False) if r['id'] == link)
+        record = next((r for r in await asyncio.to_thread(self.rows, False) if r['id'] == link), None)
+        if not record:
+            raise PeerError('CONFLICT', '这条连接已移除，请刷新列表。')
         members, _, _ = await self.remote.work(self.directory_info)
 
         async def send(node):
@@ -266,6 +275,8 @@ class Grafts(graft_access.Access, Routes):
     async def manage(self, actor, data):
         proof = await self.remote.work(self.authorize, actor)
         link, action = data.get('id'), data.get('action')
+        if action == 'remove':
+            return await self.remove_graft(link, proof)
         if action == 'inspect':
             peer = wire.inspect_code(data.get('code'))
             return {k: peer[k] for k in ('name', 'node', 'realm', 'reply_to', 'host', 'port')}
@@ -449,6 +460,13 @@ class Grafts(graft_access.Access, Routes):
     async def mesh(self, pair, params):
         op = params.get('op')
         link = params.get('id')
+        if op == 'removal-status':
+            return await self.remote.work(self.removal_status, pair, params)
+        if op == 'remove':
+            check(pair is not None)
+            _, _, aliases = await self.remote.work(self.remove_record, pair, params)
+            await self.forget_routes(link, aliases)
+            return {'removed': link}
         if op == 'provision':
             check(isinstance(params.get('record'), dict) and 'proof' in params)
             try:

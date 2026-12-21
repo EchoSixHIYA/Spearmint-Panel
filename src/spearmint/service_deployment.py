@@ -115,11 +115,15 @@ class ServiceDeployments:
             raise PeerError('DENIED', '请在原嫁接会话中操作此任务。')
 
     def disconnect_graft(self, link, channel):
+        self.disconnect_grafts({link}, channel)
+
+    def disconnect_grafts(self, links, channel=None):
         # Incomplete staged packages are per-channel. Never touch running workloads.
+        sources = {'graft:' + link for link in links}
         with self.lock:
             for path in self.root.glob('*.json'):
                 job = json.loads(path.read_text(encoding='utf-8'))
-                if (job.get('graft_channel') == channel and job.get('source') == 'graft:' + link
+                if ((channel is None or job.get('graft_channel') == channel) and job.get('source') in sources
                         and job.get('status') in {'uploading', 'ready'} and path == self.path(job['id'])):
                     self.save(job, status='cancelled', phase='嫁接已切断')
                     path.with_suffix('.upload').unlink(missing_ok=True)

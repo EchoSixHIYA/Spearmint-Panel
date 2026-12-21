@@ -188,7 +188,7 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(PeerError):
                     grove_retirement.scope(panel.state, db, other.local, panel.local, actor)
         a.transport.channels[link] = SimpleNamespace(connection_id='f' * 32, closed=False)
-        for op in ['switch', 'provision', 'execute', 'stop', 'retirement', 'updates', 'seed']:
+        for op in ['switch', 'remove', 'removal-status', 'provision', 'execute', 'stop', 'retirement', 'updates', 'seed']:
             with self.assertRaises(PeerError):
                 await a.incoming(link, {'op': op}, 'f' * 32)
         for action in ['mesh-port', 'terminal', 'grove.retirement', 'profile.rename', 'deploy.retirement', 'group-run', 'grove.rename', 'setup.voters']:
@@ -242,6 +242,46 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
                 await a.incoming(link, {**params, 'action': action}, channel)
         with self.assertRaises(PeerError):
             await a.incoming(link, {**params, 'via': [['3' * 32, '4' * 32]]}, channel)
+        del a.transport.channels[link]
+        await a.manage(self.a_actor, {'action': 'switch', 'id': link, 'enabled': False})
+        await a.manage(self.a_actor, {'action': 'remove', 'id': link})
+        self.assertEqual(a.rows(False), [])
+        self.assertIn(link, b.active())
+
+    @patch.object(wire, 'public_host', lambda host: '127.0.0.1' if host else None)
+    @patch.object(wire.Transport, 'reconnect', lambda self: None)
+    async def test_remove_only_selected_pairing_and_reject_replay(self):
+        a, b = self.a.grafts, self.b.grafts
+
+        async def pair():
+            invite = await a.manage(self.a_actor, {'action': 'invite'})
+            answer = await b.manage(self.b_actor, {'action': 'accept', 'code': invite['code']})
+            await a.manage(self.a_actor, {'action': 'confirm', 'code': answer['code']})
+            return invite
+
+        old = await pair()
+        link = old['id']
+        for panel, actor in ((a, self.a_actor), (b, self.b_actor)):
+            await panel.manage(actor, {'action': 'switch', 'id': link, 'enabled': False})
+        current = await pair()
+        for invalid in (None, [], '0' * 32):
+            with self.assertRaises(PeerError):
+                await a.manage(self.a_actor, {'action': 'remove', 'id': invalid})
+        for _ in range(2):
+            await a.manage(self.a_actor, {'action': 'remove', 'id': link})
+        self.assertEqual({r['id'] for r in a.rows(False)}, {current['id']})
+        self.assertEqual({r['id'] for r in b.rows(False)}, {link, current['id']})
+        self.assertEqual(set(grafts.Grafts(a.state, a.remote).active()), {current['id']})
+        with a.state.connect(read_only=True) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM audit WHERE event='grove.graft.remove' AND target=?",
+                                        (link,)).fetchone()[0], 1)
+        with self.assertRaises(PeerError):
+            await a.manage(self.a_actor, {'action': 'switch', 'id': link, 'enabled': True})
+        await b.manage(self.b_actor, {'action': 'remove', 'id': link})
+        await b.manage(self.b_actor, {'action': 'remove', 'id': current['id']})
+        with self.assertRaises(PeerError):
+            await b.manage(self.b_actor, {'action': 'accept', 'code': old['code']})
+        self.assertEqual(b.rows(False), [])
 
     async def test_real_pinned_transport_and_cut(self):
         a, b = self.a.grafts, self.b.grafts
@@ -402,6 +442,13 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
 
     @patch.object(wire, 'public_host', lambda host: '127.0.0.1' if host else None)
     async def test_chain_management_and_channel_cleanup(self):
+        await self.chain_cleanup('switch')
+
+    @patch.object(wire, 'public_host', lambda host: '127.0.0.1' if host else None)
+    async def test_chain_cleanup_on_removal(self):
+        await self.chain_cleanup('remove')
+
+    async def chain_cleanup(self, action):
         from hashlib import sha256
         from spearmint import grove_metadata, grove, grove_founding, terminal_service
         from spearmint.peer.service_setup import ServiceSetup
@@ -456,7 +503,7 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
         await b.grafts.request(c.local_id, self.b_actor, 'terminal.open', other)
         files = {**term, 'data': {'operation': 'list', 'path': str(self.base)}}
         await call('terminal.files', files)
-        await a.grafts.manage(self.a_actor, {'action': 'switch', 'id': ab, 'enabled': False})
+        await a.grafts.manage(self.a_actor, {'action': action, 'id': ab, 'enabled': False})
         with self.assertRaises(PeerError):
             await call('terminal.files', files)
         for _ in range(120):

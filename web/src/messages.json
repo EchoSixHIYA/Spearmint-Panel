@@ -2924,5 +2924,14 @@
   "保存接入点": ["保存接入点", "保存接入点", "Save access points", "Save access points"],
   "已保存接入点，正在核对线路。": ["已保存接入点，正在核对线路。", "已保存接入点，正在核对线路。", "Access points saved. Checking connections.", "Access points saved. Checking connections."],
   "已连通 {0} 条线路": ["已连通 {0} 条线路", "已连通 {0} 条线路", "{0} connected paths", "{0} connected paths"],
+  "移除": ["移除", "移除", "Remove", "Remove"],
+  "移除与 {0} 的连接": ["移除与 {0} 的互联", "移除与 {0} 的嫁接", "Remove interconnection with {0}", "Remove graft with {0}"],
+  "移除嫁接关系": ["移除集群互联", "移除嫁接关系", "Remove interconnection", "Remove graft"],
+  "确认移除": ["确认移除", "确认移除", "Confirm removal", "Confirm removal"],
+  "正在移除…": ["正在移除…", "正在移除…", "Removing…", "Removing…"],
+  "本组将删除这条连接和全部接入点。对方保留自己的记录，恢复连接需要重新配对。": ["本集群将删除这条互联及其接入点。对方保留自己的记录，恢复互联需要重新配对。", "本花园将删除这条嫁接及其接入点。对方保留自己的记录，恢复嫁接需要重新配对。", "This cluster will remove the interconnection and its access points. The other cluster keeps its record. Pair again to reconnect.", "This Grove will remove the graft and its access points. The other Grove keeps its record. Pair again to reconnect."],
+  "经此连接建立的管理会话会断开，已部署的服务继续运行。": ["经此互联建立的管理会话会断开，已部署的服务继续运行。", "经此嫁接建立的管理会话会断开，已部署的枝条继续运行。", "Management sessions through this connection will end. Deployed services will keep running.", "Management sessions through this graft will end. Deployed branches will keep running."],
+  "已从本组移除这条连接。": ["已从本集群移除这条互联。", "已从本花园移除这条嫁接。", "Interconnection removed from this cluster.", "Graft removed from this Grove."],
+  "已移除，另有 {0} 台本组节点待同步。": ["已移除，另有 {0} 台本集群节点待同步。", "已移除，另有 {0} 株本花园植株待同步。", "Removed. {0} nodes in this cluster are pending sync.", "Removed. {0} plants in this Grove are pending sync."],
   "发送唤醒包": ["发送唤醒包", "发送唤醒包", "Send wake packet", "Send wake packet"]
 }

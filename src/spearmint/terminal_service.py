@@ -245,10 +245,15 @@ class TerminalService:
         raise PeerError('INVALID_REQUEST', 'Unknown terminal action')
 
     def disconnect_graft(self, link, channel):
+        self.disconnect_grafts({link}, channel)
+
+    def disconnect_grafts(self, links, channel=None):
         # Invalidate ownership before cleaning up the PTY and partial file uploads.
+        prefixes = tuple('graft:' + link + ':' for link in links)
         with self.lock:
             closing = [key for key, session in self.sessions.items()
-                       if session.owner[0] == 'graft:' + link + ':' + channel]
+                       if isinstance(session.owner[0], str) and session.owner[0].startswith(prefixes)
+                       and (channel is None or session.owner[0].split(':', 2)[-1] == channel)]
             sessions = [self.sessions.pop(key) for key in closing]
         for session in sessions:
             session.close()
