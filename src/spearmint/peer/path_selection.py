@@ -14,6 +14,8 @@ MIN_SAVING_MS = 10.0
 MIN_SAVING_RATIO = 0.15
 REQUIRED_COMPARISONS = 3
 HOP_PENALTY_MS = 5.0
+LAN_SLOW_MS = 500
+LAN_RECOVERY_SAMPLES = 2
 PathKey = tuple[tuple[str, ...], str]
 
 
@@ -32,12 +34,17 @@ class Latency:
     sampled_at: float | None = None
     samples: int = 0
     slow_samples: int = 0
+    recovery_needed: int = 0
 
     def add(self, rtt_ms: float, now: float) -> None:
         if (not finite_number(rtt_ms) or rtt_ms < 0 or not finite_number(now)
                 or self.sampled_at is not None and now < self.sampled_at):
             raise ValueError('Latency requires a finite RTT and an ordered monotonic timestamp')
-        self.slow_samples = self.slow_samples + 1 if rtt_ms >= 500 else 0
+        self.slow_samples = self.slow_samples + 1 if rtt_ms >= LAN_SLOW_MS else 0
+        if self.slow_samples >= MIN_SAMPLES or (self.slow_samples and self.recovery_needed):
+            self.recovery_needed = LAN_RECOVERY_SAMPLES
+        elif not self.slow_samples:
+            self.recovery_needed = max(0, self.recovery_needed - 1)
         self.latest_ms = float(rtt_ms)
         self.ewma_ms = float(rtt_ms) if self.ewma_ms is None else .25 * rtt_ms + .75 * self.ewma_ms
         self.sampled_at = float(now)
@@ -92,11 +99,16 @@ class Candidate:
 
     def preferred_lan(self, now: float) -> bool:
         return (self.lan and self.verified and self.available and self.hops == 1
-                and self.latency.fresh(now) and self.latency.slow_samples < MIN_SAMPLES)
+                and self.latency.fresh(now) and not self.latency.recovery_needed)
+
+    def can_reclaim_lan(self, now: float) -> bool:
+        # Tolerate a spike on the current LAN. Never promote a slow new link
+        # solely because its first pong happens to be from the same subnet.
+        return self.preferred_lan(now) and not self.latency.slow_samples
 
     def recovery_rank(self, now: float) -> tuple[bool, bool, bool, float, int, PathKey]:
         cost = self.measured_cost(now)
-        return not self.verified, not self.preferred_lan(now), cost is None, cost if cost is not None else 0.0, self.hops, self.key
+        return not self.verified, not self.can_reclaim_lan(now), cost is None, cost if cost is not None else 0.0, self.hops, self.key
 
 
 @dataclass(frozen=True)
@@ -145,7 +157,7 @@ class Selector:
         if active.preferred_lan(now):
             self.reset_comparison()
             return Decision(active, False, 'stable')
-        preferred = next((item for item in available.values() if item.preferred_lan(now)), None)
+        preferred = next((item for item in available.values() if item.can_reclaim_lan(now)), None)
         if preferred:
             return self.choose(preferred, now, 'lan_preferred')
         comparable = [(cost, candidate) for candidate in available.values()

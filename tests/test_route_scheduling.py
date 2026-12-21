@@ -77,6 +77,75 @@ class Fixture:
 
 
 class RouteSchedulingTest(unittest.IsolatedAsyncioTestCase):
+    def local_primary(self, f):
+        pair = f.route('target').first
+        pair.pair = f.manager.pairs['target']
+        pair.lan = True
+        pair.session.closed = False
+        pair.session.created_at = f.now - 20
+        f.manager.neighbors['target'] = pair
+        active = f.scheduler.direct('target')
+        f.scheduler.active['target'] = active
+        f.scheduler.selectors['target'] = Selector()
+        f.scheduler.selectors['target'].choose(active.candidate(), f.now - 30, 'initial')
+        f.scheduler.touch('target')
+        f.options['target'] = [f.route('alternate', 'target')]
+        f.routing.refresh = Mock()
+        return active
+
+    async def test_lan_avoids_discovery_and_trial_until_sustained_degradation(self):
+        f = Fixture()
+        active = self.local_primary(f)
+        for delay in [4, 820, 7, 8, 9, 1100, 1900]:
+            f.now += 5
+            active.session.latency.add(delay, f.now)
+            await f.step()
+        self.assertEqual(f.opened, [])
+        f.routing.refresh.assert_not_called()
+        f.now += 5
+        active.session.latency.add(800, f.now)
+        await f.step()
+        f.routing.refresh.assert_called_once_with('target')
+        self.assertEqual(f.opened, [('company', 'alternate', 'target')])
+
+    async def test_lan_starts_discovery_before_expiry_and_reclaims_only_idle_standby(self):
+        f = Fixture()
+        primary = self.local_primary(f)
+        f.now += 10
+        await f.step()
+        standby = f.scheduler.trials['target']
+        standby.session.pending['work'] = object()
+        primary.session.latency.add(7, f.now)
+        await f.step()
+        self.assertIs(f.scheduler.trials['target'], standby)
+        standby.session.pending.clear()
+        await f.step()
+        self.assertNotIn('target', f.scheduler.trials)
+        self.assertIs(f.scheduler.active['target'], primary)
+
+    async def test_failed_recovery_is_bounded_without_delaying_foreground_or_new_link(self):
+        f = Fixture()
+        f.route('target')
+        pair = f.manager.pairs['target']
+        f.routing.find = AsyncMock(side_effect=PeerError('NO_ROUTE', 'offline'))
+        f.scheduler.touch('target')
+        for delay in (2, 4, 8, 15, 15):
+            with self.assertRaises(PeerError):
+                await f.scheduler.connect(pair, background=True)
+            self.assertEqual(f.scheduler.background_retry['target'], (f.now + delay, delay))
+            await f.step()
+            self.assertNotIn('target', f.scheduler.attempts)
+            f.now += delay
+        f.scheduler.defer_recovery('target')
+        calls = f.routing.find.await_count
+        with self.assertRaises(PeerError):
+            await f.scheduler.connect(pair)
+        self.assertGreater(f.routing.find.await_count, calls)
+        primary = self.local_primary(f)
+        f.scheduler.active.clear()
+        self.assertIs(await f.scheduler.connect(pair, background=True), primary.session)
+        self.assertNotIn('target', f.scheduler.background_retry)
+
     def relay(self):
         manager=SimpleNamespace(local_id='company',pairs={'target':SimpleNamespace(enabled=True)},forwarding_enabled=True)
         return Relay(manager,SimpleNamespace(invalidate=lambda _:None),AsyncMock())

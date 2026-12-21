@@ -25,6 +25,34 @@ MAC = '021122334455'
 
 
 class Interfaces(unittest.TestCase):
+    def test_same_subnet_uses_system_route_and_keeps_other_subnets(self):
+        observer = lan.LanDiscovery()
+        addresses = {LOCAL: NET, '192.168.44.14': NET, '10.0.0.2': ip_network('10.0.0.0/24')}
+        with patch.object(lan.socket, 'socket') as factory:
+            sock = factory.return_value.__enter__.return_value
+            sock.getsockname.return_value = ('192.168.44.14', 6001)
+            observer.configure(addresses, 1, lan.preferred_sources(addresses))
+            self.assertEqual(observer.sources(LOCAL), ('192.168.44.14', '10.0.0.2'))
+            sock.sendto.assert_not_called()
+            sock.getsockname.return_value = ('198.18.0.1', 6002)
+            observer.configure(addresses, 5, lan.preferred_sources(addresses))
+            self.assertEqual(observer.sources(LOCAL), (LOCAL, '10.0.0.2'))
+            sock.connect.side_effect = OSError('route unavailable')
+            self.assertEqual(lan.preferred_sources(addresses), {})
+
+    def test_slow_lan_cannot_reclaim_an_established_relay_on_one_good_pong(self):
+        direct = Candidate(('a', 'b'), 'local', verified=True, lan=True)
+        relay = Candidate(('a', 'r', 'b'), 'relay', verified=True)
+        selector = Selector()
+        relay.latency.add(50, 0)
+        selector.select([relay], 0)
+        for t, rtt in enumerate([1100, 900, 1800, 5, 700, 5], 1):
+            direct.latency.add(rtt, t)
+            relay.latency.add(50, t)
+            self.assertEqual(selector.select([relay, direct], t).candidate, relay)
+        direct.latency.add(6, 7)
+        self.assertEqual(selector.select([relay, direct], 7).reason, 'lan_preferred')
+
     def test_virtual_listener_replaced_and_manual_override_respected(self):
         entry = lambda ip: Obj(address=ip, family=socket.AF_INET, netmask='255.255.255.0')
         old = '172.22.80.1'

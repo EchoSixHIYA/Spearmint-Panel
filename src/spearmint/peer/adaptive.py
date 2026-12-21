@@ -14,7 +14,7 @@ from .path_selection import Candidate, MIN_DWELL, MIN_SAMPLES, REQUIRED_COMPARIS
 from .protocol import PeerError
 from .relay import CIRCUITS, PER_ORIGIN, PRIMARY_RESERVE, Circuit, CircuitError, Relay
 from .routing import Route, Routing
-from .session import Session, session_busy
+from .session import HEARTBEAT, Session, session_busy
 
 
 logger = logging.getLogger(__name__)
@@ -74,6 +74,15 @@ class Binding:
             pass
         return 'direct'
 
+    def quiet_lan(self, now: float) -> bool:
+        candidate = self.candidate()
+        if not candidate.lan:
+            return False
+        if not candidate.latency.samples:
+            return now - self.created_at < HEARTBEAT
+        # Start looking for a fallback before the physical timeout (3 heartbeats).
+        return candidate.preferred_lan(now) and now - candidate.latency.sampled_at < 2 * HEARTBEAT
+
 
 @dataclass(frozen=True)
 class IdlePath:
@@ -130,6 +139,7 @@ class AdaptiveRoutes:
         self.pending_targets: set[str] = set()
         self.status_watch_until = 0.0
         self.watch_recoveries: dict[str, tuple[Pair, float]] = {}
+        self.background_retry: dict[str, tuple[float, float]] = {}
         self.refreshed: dict[str, float] = {}
         self.trialled_paths: dict[tuple[tuple[str, ...], str], float] = {}
         self.last_trial: dict[str, float] = {}
@@ -328,6 +338,7 @@ class AdaptiveRoutes:
                 check()
             self.relay.promote(node, None if binding.incoming else binding.circuit)
             self.active[node] = binding
+            self.background_retry.pop(node, None)
             self.watch_recoveries.pop(node, None)
             self.idle_paths.pop(node, None)
             if self.trials.get(node) is binding:
@@ -374,7 +385,7 @@ class AdaptiveRoutes:
             elif not self.live(selected):
                 cause = 'candidate_unavailable'
             elif reason == 'lan_preferred':
-                if selected.candidate().preferred_lan(now):
+                if selected.candidate().can_reclaim_lan(now):
                     return
                 cause = 'samples_expired'
             elif primary.candidate().preferred_lan(now):
@@ -426,7 +437,21 @@ class AdaptiveRoutes:
         connection = self.connection_for(pair.node_id)
         if connection is not None:
             return connection
+        if background and pair.node_id not in self.attempts and self.cooling_down(pair.node_id):
+            raise PeerError('BUSY', 'Background route recovery is backing off')
         return await asyncio.shield(self.start_attempt(pair, background=background))
+
+    def cooling_down(self, node: str) -> bool:
+        retry = self.background_retry.get(node)
+        if not retry or self.clock() >= retry[0]:
+            return False
+        # A newly authenticated session can be used immediately. Unreachable
+        # watched targets otherwise retry every scheduler tick (twice a second).
+        return not self.bindings(node)
+
+    def defer_recovery(self, node: str) -> None:
+        delay = min(REFRESH, self.background_retry.get(node, (0, 1))[1] * 2)
+        self.background_retry[node] = self.clock() + delay, delay
 
     def start_attempt(self, pair: Pair, *, background: bool) -> asyncio.Task:
         task = self.attempts.get(pair.node_id)
@@ -547,13 +572,18 @@ class AdaptiveRoutes:
                 raise last_error or PeerError('NO_ROUTE', 'No candidate Mesh path is available')
         except TimeoutError as error:
             self.path_errors[node] = phase + '_timeout'
+            self.defer_recovery(node)
             raise PeerError('TIMEOUT', 'Mesh connection reached its total deadline') from error
         except PeerError as error:
             self.path_errors[node] = phase + '_' + error.code.lower()
+            self.defer_recovery(node)
             raise
 
     async def open_trial(self, pair: Pair, route: Route) -> None:
         node = pair.node_id
+        primary = self.active.get(node)
+        if primary and primary.quiet_lan(self.clock()):
+            return
         if any(binding.route.path == route.path for binding in self.bindings(node)):
             self.counts['trial_sessions_reused'] += 1
             return
@@ -696,6 +726,10 @@ class AdaptiveRoutes:
                 self.counts['trial_sample_timeouts'] += 1
             unused = node not in watched
             primary = self.active.get(node)
+            if primary and primary.quiet_lan(now) and not session_busy(binding.session) and node not in self.switching:
+                self.retire(node, binding)
+                self.counts['standbys_reclaimed'] += 1
+                continue
             same_path = primary is not None and primary.route.path == binding.route.path
             redundant = (primary is not None and primary.circuit is not None
                          and same_path
@@ -711,7 +745,10 @@ class AdaptiveRoutes:
                 if not redundant:
                     self.failed[self.route_key(binding.route)] = now + STANDBY_ROTATION
                 self.counts['standbys_reclaimed'] += 1
-        options = {node: self.routing.routes(node) for node in watched if node in self.active}
+        # Healthy LAN sessions do not compete with relays. Skip discovery
+        # fanout, trial TLS, standby directory sync and rotation together.
+        options = {node: self.routing.routes(node) for node in watched
+                   if node in self.active and not self.active[node].quiet_lan(now)}
 
         def priority_option(route: Route, active: Binding) -> bool:
             key = self.route_key(route)
@@ -736,11 +773,18 @@ class AdaptiveRoutes:
             if pair is None or not self.admitted(pair) or node in self.attempts:
                 continue
             if active is None:
+                if self.cooling_down(node):
+                    continue
                 recovery = self.watch_recoveries.get(node)
                 if len(self.attempts) < 4 and (recovery is None or node in demand or now >= recovery[1]):
                     self.start_attempt(pair, background=True)
                     if recovery is not None:
                         self.watch_recoveries[node] = pair, now + COOLDOWN
+                continue
+            if node not in options:
+                self.refreshed.pop(node, None)
+                if node in self.selectors:
+                    self.selectors[node].reset_comparison()
                 continue
             if node in self.switching:
                 continue
@@ -830,7 +874,8 @@ class AdaptiveRoutes:
             self.opening[node] = task
             queued_trials += 1
             task.add_done_callback(lambda done, target=node: self.finished(self.opening, target, done))
-        for mapping in (self.selectors, self.last_served, self.last_trial, self.refreshed, self.reasons, self.path_errors):
+        for mapping in (self.selectors, self.last_served, self.last_trial, self.refreshed, self.reasons,
+                        self.path_errors, self.background_retry):
             for node in mapping.keys() - self.manager.pairs.keys():
                 mapping.pop(node)
         for node, (primary, _, recorded_at) in list(self.deferred_switches.items()):
@@ -868,6 +913,7 @@ class AdaptiveRoutes:
             self.standby_attempted.clear()
             self.idle_paths.clear()
             self.watch_recoveries.clear()
+            self.background_retry.clear()
 
     def status(self, node: str) -> dict:
         active = self.active.get(node)
