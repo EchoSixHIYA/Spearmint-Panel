@@ -310,9 +310,9 @@ function RenameGrove({ realm, session, onUnauthorized }: {
     } finally { setPending(false) }
   }
   const changed = draft && draft.previous !== realm.name
-  return <><button className="text-link" type="button" onClick={() => {
+  return <><button className="btn btn-small identity-rename" type="button" onClick={() => {
     setError(''); setDraft({ name: realm.name, previous: realm.name })
-  }}>{uiText("重命名")}</button>
+  }}><Icon name="pencil" size={14} />{uiText("重命名")}</button>
     {draft && <Modal title={uiText("重命名 Grove")} onClose={() => { if (!pending) setDraft(undefined) }}>
       <form className="stack" onSubmit={save}>
         <label className="field-label">{uiText("Grove 名称")}<input className="input" autoFocus required maxLength={40}
@@ -451,7 +451,8 @@ export function GroveCard({ session, data, error, directoryCurrent, onUnauthoriz
     }
   }
   return <Panel className={mode === 'identity' ? 'identity-accounts-panel' : 'grove-node-access'}
-    title={mode === 'nodes' ? uiText("节点接入") : <span className="identity-grove-name"><Icon name="leaf" size={19} />{data?.realm?.name || uiText("Grove 账号")}
+    title={mode === 'nodes' ? uiText("节点接入") : <span className="identity-grove-name"><Icon name="leaf" size={19} />
+      <span className="identity-name" title={data?.realm?.name}>{data?.realm?.name || uiText("Grove 账号")}</span>
       {data?.realm && session.grove && session.role === 'node_admin' && !data.frozen &&
         <RenameGrove key={data.realm.id} realm={data.realm} session={session} onUnauthorized={onUnauthorized} />}</span>}
     action={mode === 'identity' && manageAccounts ? <div className="identity-account-actions">

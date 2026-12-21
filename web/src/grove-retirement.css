@@ -34,18 +34,42 @@
 .retire-choice > p { display: flex; align-items: flex-start; gap: 7px; margin: 10px 0 20px; font-size: 12px; }
 .retire-choice > p .icon { margin-top: 2px; color: var(--accent); }
 .retire-whole .retire-choice > p { color: var(--accent); }
-.retire-select { position: relative; }
+.retire-select { position: relative; container: retire-target / inline-size; }
 .retire-select select.input {
   padding: 10px 36px 10px 40px;
   font-size: 13px;
   text-overflow: ellipsis;
   cursor: pointer;
-  appearance: none;
   height: 44px;
 }
-.retire-select select:disabled { cursor: not-allowed; background: var(--surface-2); }
-.retire-select .icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--accent); }
-.retire-select .icon:last-child { left: auto; right: 12px; }
+.retire-select select:disabled { --picker-bg: var(--surface-2); background: var(--picker-bg); }
+.retire-select > .icon { position: absolute; z-index: 1; left: 13px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--accent); }
+.retire-select select:has(option[value=""]:checked) { color: #60766a; }
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .retire-select option .icon {
+    flex: none;
+    box-sizing: content-box;
+    padding: 6px;
+    border-radius: 8px;
+    background: var(--surface-3);
+    color: var(--green);
+  }
+  .retire-select option:checked .icon { background: var(--surface); }
+  .retire-select .retire-separator { display: none; }
+  .retire-option-name { flex: 1; min-width: 0; font-weight: 600; }
+  .retire-option-id { font: 11px/1.4 Consolas, monospace; color: #63776b; }
+  @container retire-target (max-width: 360px) {
+    .retire-select select option:not([hidden], [value=""]) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) 14px;
+      gap: 1px 10px;
+    }
+    .retire-select option .icon { grid-row: span 2; }
+    .retire-select option::checkmark { grid-area: 1 / 3 / 3; }
+    .retire-option-id { grid-column: 2; }
+  }
+  .retire-select option[value=""] { color: #597165; font-size: 12px; }
+}
 .retire-choice summary {
   display: flex;
   align-items: center;

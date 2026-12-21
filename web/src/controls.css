@@ -1,0 +1,125 @@
+/* Keep link actions free of the system button frame. */
+button.text-link {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 3px 0;
+  border-radius: 5px;
+  text-align: inherit;
+}
+button.text-link:hover { text-decoration: none; }
+button.text-link:enabled:hover { color: var(--green-dark); }
+
+select:where(:not([multiple], [size])) {
+  border: 1px solid var(--edge-strong);
+  border-radius: 9px;
+  padding: 8px 11px;
+  color: var(--ink-2);
+  background-color: var(--surface);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+select:disabled { cursor: not-allowed; }
+select:not(:disabled):hover { border-color: #95bca4; }
+select:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+
+/* Keep native form submission, keyboard navigation and touch pickers as the fallback. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  select:where(:not([multiple], [size])) {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    position: relative;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  select:not([multiple]):not([size]) { padding-inline-end: 38px; }
+  /* Some native selected-value boxes draw their text into the arrow gutter. */
+  select:where(:not([multiple], [size]))::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: 0 0 0 auto;
+    width: 40px;
+    background: linear-gradient(to right, transparent, var(--picker-bg, var(--surface)) 32%);
+  }
+  select::picker-icon {
+    content: "";
+    width: 7px;
+    height: 7px;
+    position: absolute;
+    z-index: 1;
+    top: 50%;
+    inset-inline-end: 14px;
+    margin-top: -5px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    rotate: 45deg;
+    color: var(--green);
+  }
+  select:open::picker-icon { rotate: 225deg; margin-top: -2px; }
+  select:open {
+    outline: 1px solid transparent;
+    border-color: #63a586;
+    box-shadow: 0 0 0 3px #2c88571c;
+  }
+  select:where(:not([multiple], [size]))::picker(select) {
+    appearance: base-select;
+    margin-block: 5px;
+    padding: 5px;
+    border: 1px solid #d7e6da;
+    border-radius: 13px;
+    background: var(--surface);
+    color: var(--ink-2);
+    box-shadow: 0 12px 32px #1233221a, 0 2px 6px #1233220a;
+    font-size: 13px;
+    line-height: 1.45;
+    font-weight: 500;
+    inline-size: anchor-size(width);
+    min-inline-size: min(160px, calc(100vw - 20px));
+    max-inline-size: calc(100vw - 20px);
+    max-block-size: min(352px, 52dvh);
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #b2cdbb transparent;
+  }
+  select:where(:not([multiple], [size])) option:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--ink-2);
+    background: transparent;
+
+    &::checkmark {
+      content: "";
+      order: 1;
+      flex: none;
+      margin-inline: auto 4px;
+      width: 6px;
+      height: 11px;
+      border: solid var(--green);
+      border-width: 0 2px 2px 0;
+      rotate: 45deg;
+      visibility: hidden;
+    }
+    &:checked::checkmark { visibility: visible; }
+    &:checked { background: var(--green-soft); color: var(--green-dark); }
+    &:enabled:hover { background: #f1f7f2; }
+    &:focus-visible { outline: 2px solid #65a987; outline-offset: -2px; }
+    &:disabled { color: var(--muted); cursor: not-allowed; }
+    @media (pointer: coarse) { min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    select::picker(select) { animation: picker-reveal .13s ease-out; }
+    @keyframes picker-reveal { from { opacity: 0; } }
+  }
+}

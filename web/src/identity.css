@@ -1,7 +1,23 @@
 .identity-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 290px; align-items: start; gap: 18px; }
 .identity-workspace > .panel { min-width: 0; }
-.identity-accounts-panel .panel-head { margin-bottom: 14px; }
-.identity-grove-name { display: inline-flex; align-items: center; gap: 9px; }
+.identity-accounts-panel .panel-head { margin-bottom: 14px; flex-wrap: wrap; gap: 10px; }
+.identity-accounts-panel .panel-head h3 { min-width: 0; }
+.identity-grove-name { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; }
+.identity-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.identity-rename.btn {
+  flex: none;
+  gap: 5px;
+  min-height: 29px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border-color: #d3e8db;
+  background: #f0f8f2;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.identity-rename.btn:hover { background: #e2f2e8; border-color: #a3cdb4; color: var(--green-dark); }
+.identity-rename.btn:active { background: #d6ebdc; }
 .identity-grove-name > .icon { color: var(--green); }
 .identity-accounts-panel .identity-account-table th { text-align: center; padding: 10px 15px; }
 .identity-account-table th:first-child, .identity-account-table td:first-child { text-align: left; }

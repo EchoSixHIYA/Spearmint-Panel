@@ -1,4 +1,5 @@
 @import './garden-motion.css';
+@import './controls.css';
 
 /* Live console adapters. The supplied Grove design system lives in grove.css. */
 :root { --muted: #75877a; }

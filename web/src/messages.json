@@ -2758,6 +2758,7 @@
   "重启中": ["重启中", "重启中", "Restarting", "Restarting"],
   "重启后的版本不符，请核对该节点后重试": ["重启后的版本不符，请核对该节点后重试", "重启后的版本不符，请核对该植株后重试", "The restart version does not match, check the node and try again", "The restart version does not match, check the plant and try again"],
   "重启服务": ["重启服务", "重启枝条", "Restart Service", "Restart Branch"],
+  "清除选择": ["清除选择", "清除选择", "Clear selection", "Clear selection"],
   "重命名": ["重命名", "重命名", "Rename", "Rename"],
   "重新发起群组更新，已是目标版本的节点会自动跳过": ["重新发起群组更新，已是目标版本的节点会自动跳过", "重新发起群组更新，已是目标版本的植株会自动跳过", "Relaunch group update, already target version node automatically skips", "Relaunch group update, already target version plant automatically skips"],
   "重新同步服务目录": ["重新同步服务目录", "重新同步枝条目录", "Synchronise Service Directory", "Synchronise Branch Directory"],

@@ -105,11 +105,15 @@ function ScopeCards({ choice, select, inspect, pending, disabled }: {
           <Icon name={selected ? nodeIcon(selected) : 'server'} />
           <select id="retire-member" className="input" value={selected?.id ?? ''} disabled={!!pending || !remote?.length || !local.data}
             onChange={e => select(e.target.value)}>
-            <option value="">{!remote || !local.data ? uiText("正在读取最新状态…") : remote.length
-              ? uiText("选择要退役的节点") : uiText("没有其他可选节点")}</option>
-            {remote?.map(n => <option key={n.id} value={n.id}>{n.name} · {shortId(n.id)}</option>)}
+            <option value="" hidden={!selected}>{!remote || !local.data ? uiText("正在读取最新状态…")
+              : !remote.length ? uiText("没有其他可选节点")
+              : selected ? uiText("清除选择") : uiText("选择要退役的节点")}</option>
+            {remote?.map(n => <option key={n.id} value={n.id}>
+              <Icon name={nodeIcon(n)} size={16} />
+              <span className="retire-option-name">{n.name}</span><span className="retire-separator"> · </span>
+              <span className="retire-option-id">{shortId(n.id)}</span>
+            </option>)}
           </select>
-          <Icon name="chevron-down" size={16} />
         </div>
         <p><Icon name="info" size={15} />{uiText("如需退役本机，请从其他成员面板发起。")}</p>
         <button type="button" className="btn btn-primary" disabled={!ready || !selected}
