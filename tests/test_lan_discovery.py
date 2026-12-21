@@ -56,6 +56,19 @@ class Interfaces(unittest.TestCase):
         self.assertEqual(observer.last_error, 'udp blocked')
         self.assertIsNone(observer.endpoint('peer'))
 
+    def test_announce_uses_exact_source_and_broadcast_even_without_multicast(self):
+        with patch.object(lan.socket, 'socket') as factory:
+            sender = factory.return_value.__enter__.return_value
+            sender.sendto.side_effect = [OSError('multicast filtered'), 5]
+            lan.announce(LOCAL, NET, b'owned')
+            sender.bind.assert_called_once_with((LOCAL, 0))
+            self.assertEqual(sender.sendto.call_args_list[0].args, (b'owned', (lan.GROUP, lan.PORT)))
+            self.assertEqual(sender.sendto.call_args_list[1].args, (b'owned', ('192.168.44.255', lan.PORT)))
+            sender.reset_mock()
+            sender.sendto.side_effect = None
+            lan.announce(LOCAL, ip_network('192.168.44.10/31'), b'owned')
+            sender.sendto.assert_called_once_with(b'owned', (lan.GROUP, lan.PORT))
+
     def test_fresh_lan_resists_spikes_and_returns_from_relay(self):
         local = Candidate(('a', 'b'), '1', verified=True, lan=True)
         relay = Candidate(('a', 'r', 'b'), '2', verified=True)

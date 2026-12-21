@@ -33,7 +33,7 @@ Merge Clusters combines two clusters into one. Keep both pages open during pairi
 
 ## LAN discovery and Wake-on-LAN
 
-Automatic members in the same Grove discover one another on active private IPv4 interfaces using multicast (239.255.77.76, UDP 18767, TTL 1). Signed hints expire quickly. Connections still require mutual TLS and current membership. Healthy direct LAN links take priority. Changes to a DHCP address trigger rediscovery. Existing address exchange and relay routes remain available where multicast is blocked.
+Automatic members in the same Grove discover one another on active private IPv4 interfaces using subnet broadcasts and multicast (239.255.77.76, UDP 18767, TTL 1). Signed hints expire quickly. Connections still require mutual TLS and current membership. Healthy direct LAN links take priority. Changes to a DHCP address trigger rediscovery. Existing address exchange and relay routes remain available where multicast and broadcasts are blocked.
 
 After upgrading both devices, let them connect directly on the target LAN. The two peers exchange adapter MAC addresses over their authenticated direct connection. The sender keeps a private wake record valid for 30 days. MAC addresses play no part in authentication.
 

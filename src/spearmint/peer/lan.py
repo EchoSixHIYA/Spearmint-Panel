@@ -35,6 +35,23 @@ def beacon(realm, mesh, node, endpoint, key, issued):
     return json.dumps(record.wire(), separators=(',', ':')).encode()
 
 
+def announce(address, subnet, packet):
+    """Send from the actual listener NIC even with a competing VPN default route."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+        sender.setblocking(False)
+        sender.bind((address, 0))
+        with suppress(OSError):
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+            sender.sendto(packet, (GROUP, PORT))
+        # Some switches silently drop multicast even after a successful join.
+        # Reuse the signed envelope. Duplicate copies are ignored by issued time.
+        if subnet.prefixlen <= 30:
+            sender.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sender.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 1)
+            sender.sendto(packet, (str(subnet.broadcast_address), PORT))
+
+
 @dataclass(frozen=True)
 class Hint:
     pair: Pair
@@ -80,17 +97,12 @@ class LanDiscovery:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
             sock.bind(('', PORT))
             sock.setblocking(False)
-            joined = False
             for ip in self.addresses():
                 with suppress(OSError):
                     sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
                                     socket.inet_aton(GROUP) + socket.inet_aton(ip))
-                    joined = True
-            if not joined:
-                raise OSError('No multicast interface')
         except BaseException:
             sock.close()
             raise
@@ -162,8 +174,7 @@ class LanDiscovery:
                         continue
                     packet = beacon(realm, mesh, directory.local_id, endpoint, directory.key, wall)
                     with suppress(OSError):
-                        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(endpoint[0]))
-                        self.sock.sendto(packet, (GROUP, PORT))
+                        announce(endpoint[0], self.interfaces[endpoint[0]], packet)
         except OSError as exc:
             self.last_error = str(exc)
             self.retry_at = now + INTERVAL
