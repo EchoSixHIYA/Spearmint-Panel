@@ -153,7 +153,8 @@ class Routes:
             db.execute('BEGIN')
             require_member(db, self.local, pair)
             if params['op'] == 'release':
-                row = db.execute('SELECT gateway FROM grove_graft WHERE id=?', (params['id'],)).fetchone()
+                from .graft_access import resolve
+                row = resolve(db, params['id'])
             else:
                 row = approved(db, self.local, params['id'])
                 check(managed(row) and params.get('generation') == row['generation'])
@@ -208,9 +209,14 @@ class Routes:
             return
         visited = [*visited, realm]
         roots = {item['node_id']: item for item in local['nodes']}
-        rows = [r for r in await self.remote.work(self.rows) if r['enabled'] and r['id'] != link and managed(r)
-                and roots.get(r['gateway'], {}).get('path')
-                and wire.inspect_code(r['peer_code'], fresh=False)['realm'] not in visited][:budget]
+        # Budget logical branches, never multiply the tree by the number of standby paths.
+        groups = {}
+        for row in await self.remote.work(self.rows):
+            if (row['enabled'] and row['id'] != link and managed(row) and row['dialable']
+                    and roots.get(row['gateway'], {}).get('path')
+                    and wire.inspect_code(row['peer_code'], fresh=False)['realm'] not in visited):
+                groups.setdefault(row['parent'], []).append(row)
+        rows = list(groups.values())[:budget]
 
         async def branch(row):
             try:
@@ -222,7 +228,12 @@ class Routes:
                                     bridge.get('path_directions'))
             except (PeerError, KeyError, ValueError, TypeError, IndexError, TimeoutError):
                 return []
-        candidates = await asyncio.gather(*(branch(row) for row in rows))
+        async def reachable(paths):
+            for row in sorted(paths, key=lambda p: p['gateway'] != self.local):
+                if result := await branch(row):
+                    return result
+            return []
+        candidates = await asyncio.gather(*(reachable(paths) for paths in rows))
         seen = set(roots)
         for item in sorted((i for group in candidates for i in group), key=self.order):
             if item['node_id'] not in seen and item['realm'] not in visited and len(seen) < MAX_NODES:

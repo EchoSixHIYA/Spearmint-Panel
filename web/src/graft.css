@@ -41,6 +41,20 @@
 .graft-partner i,.graft-legend span::before { display:inline-block; width:9px; height:9px; background:#72b7fa; border-radius:50%; content:'' }
 .graft-row small,.graft-peer-check small { display:block; color:#647c70; font-size:12px; margin-top:4px }
 .graft-partner { min-width:0; overflow-wrap:anywhere }
+.graft-access { gap:12px }
+.graft-access small { color:#60796b; line-height:1.55 }
+.graft-access-heading,.graft-access-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.graft-access-heading { justify-content:space-between }
+.graft-access-actions { justify-content:flex-end }
+.graft-access-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr)); gap:7px; max-height:31vh; overflow:auto }
+.graft-access-options label { display:flex; align-items:center; gap:8px; padding:10px; border:1px solid var(--edge); border-radius:10px; cursor:pointer }
+.graft-access-options label.chosen { background:#eef8f0; border-color:#9cc5aa }
+.graft-access-options label:has(input:disabled) { cursor:default }
+.graft-access-options input { accent-color:#237556; margin:0 }
+.graft-access-options span { flex:1; font-weight:600; font-size:13px; overflow-wrap:anywhere }
+.graft-access-paths { max-height:24vh; overflow:auto }
+.graft-access-paths > div { display:grid; grid-template-columns:1fr auto 1fr auto; align-items:center; gap:10px; padding:8px 0; font-size:13px; overflow-wrap:anywhere; border-bottom:1px solid var(--edge) }
+.graft-access-paths [aria-hidden] { color:#7c9186 }
 .graft-partner i { flex-shrink:0 }
 .graft-branch i { margin-right:6px }
 .graft-switch { display:flex; align-items:center; padding:3px; background:#8d9e96; border:0; border-radius:24px; width:44px; height:25px; cursor:pointer }

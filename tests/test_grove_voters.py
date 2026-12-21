@@ -24,8 +24,8 @@ from spearmint.state import State
 
 
 class VoterFixture(GroveFixture):
-    def __init__(self, root, *, new_count=1, literal_origins=False):
-        super().__init__(root)
+    def __init__(self, root, *, new_count=1, literal_origins=False, realm_digit='a'):
+        super().__init__(root, realm_digit=realm_digit)
         self.new = State(root / 'new-member')
         self.new.initialize(lambda: self.password_hash)
         node = self.new.identity()[0]

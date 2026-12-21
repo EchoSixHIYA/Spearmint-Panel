@@ -5,10 +5,10 @@ import logging
 import sqlite3
 from hashlib import sha256
 from secrets import token_hex
-from time import time
+from time import monotonic, time
 from urllib.parse import urlsplit
 
-from . import grove, grove_authorization, grove_metadata
+from . import graft_access, grove, grove_authorization, grove_metadata
 from .graft_routes import Routes, SERVICE, WORKSPACE, check, managed, mesh_directions, scope, token, trail, validate_request
 from .peer import graft_transport as wire
 from .peer.grove_endpoints import trusted_members
@@ -30,10 +30,12 @@ def anchor(db, local):
 
 
 def approved(db, local, link):
-    row = db.execute('SELECT * FROM grove_graft WHERE id=? AND enabled=1', (link,)).fetchone()
-    check(row and row['peer_code'])
+    row = graft_access.resolve(db, link)
+    check(row and row['peer_code'] and row['enabled'])
     members, _, realm = anchor(db, local)
     check(realm == row['realm'] and row['gateway'] in members.origins)
+    if 'parent' in row.keys():
+        check(row['origin'] in members.origins and graft_access.endpoint(row['peer_code'])[0] not in members.origins)
     revision = json.loads(row['approval'])
     check(admin_revision(db, members.realm_id, revision[1]) == revision)
     return row
@@ -80,41 +82,51 @@ class Operator(GroveServiceAdmin):
         return f'grove-user-admin:{version}:{revision_hash(self.authorization, self.operation_actor)}:{request_id}'
 
 
-class Grafts(Routes):
+class Grafts(graft_access.Access, Routes):
     def __init__(self, state, remote):
         self.state, self.remote, self.local = state, remote, remote.local_id
         self.init_routes()
         self.transport = wire.Transport(state, self.local, self.incoming, self.disconnected)
         self.targets = {}
         self.lock = asyncio.Lock()
+        self.access_lock = asyncio.Lock()
         self.epoch = 0
+        self.access_due, self.next_access = {}, 0
+        self.preferred = {}
         with state.connect(write=True) as db:
             db.execute('''CREATE TABLE IF NOT EXISTS grove_graft (
                 id TEXT PRIMARY KEY, realm TEXT NOT NULL, gateway TEXT NOT NULL, approval TEXT NOT NULL,
                 own_code TEXT NOT NULL, peer_code TEXT, enabled INTEGER NOT NULL, generation INTEGER NOT NULL)''')
+            graft_access.initialize(db)
 
     def directory_info(self):
         with self.state.connect(read_only=True) as db:
             db.execute('BEGIN')
             return anchor(db, self.local)
 
-    def rows(self):
+    def rows(self, expanded=True):
         with self.state.connect(read_only=True) as db:
             db.execute('BEGIN')
             rows = list(db.execute('SELECT * FROM grove_graft WHERE peer_code IS NOT NULL'))
             if not rows:
                 return []
             members, _, realm = anchor(db, self.local)
-            return [dict(r) for r in rows if r['realm'] == realm and r['gateway'] in members.origins]
+            base = [dict(r) for r in rows if r['realm'] == realm and r['gateway'] in members.origins]
+            if not expanded:
+                return base
+            return [p for r in base for p in graft_access.paths(db, r, members.origins)]
 
     def active(self):
         with self.state.connect(read_only=True) as db:
             links = {}
-            for item in db.execute('SELECT id FROM grove_graft WHERE gateway=? AND enabled=1 AND peer_code IS NOT NULL',
-                                   (self.local,)):
+            db.execute('BEGIN')
+            for item in db.execute('SELECT id FROM grove_graft WHERE enabled=1 AND peer_code IS NOT NULL'):
                 try:
                     row = approved(db, self.local, item[0])
-                    links[item[0]] = (row['own_code'], row['peer_code'])
+                    members, _, _ = anchor(db, self.local)
+                    for path in graft_access.paths(db, row, members.origins):
+                        if path['gateway'] == self.local and path['dialable']:
+                            links[path['id']] = (path['own_code'], path['peer_code'])
                 except PeerError:
                     continue
             return links
@@ -123,9 +135,11 @@ class Grafts(Routes):
         try:
             while True:
                 try:
+                    if self.next_access <= monotonic():
+                        await self.reconcile_access()
                     async with self.lock:
-                        self.transport.configure(await asyncio.to_thread(self.active))
-                        self.transport.reconnect()
+                        await self.refresh_access()
+                    await self.exchange_access()
                 except (PeerError, StateError, OSError, sqlite3.Error, ValueError) as exc:
                     logger.debug('Graft refresh: %s', exc)
                 await asyncio.sleep(5)
@@ -227,7 +241,7 @@ class Grafts(Routes):
         return {}
 
     async def publish(self, link, proof=None):
-        record = next(r for r in await asyncio.to_thread(self.rows) if r['id'] == link)
+        record = next(r for r in await asyncio.to_thread(self.rows, False) if r['id'] == link)
         members, _, _ = await self.remote.work(self.directory_info)
 
         async def send(node):
@@ -240,11 +254,14 @@ class Grafts(Routes):
                 return False
 
         results = await asyncio.gather(*(send(n) for n in members.origins if n != self.local))
-        return results.count(False)
+        missed = results.count(False)
+        if managed(record):
+            missed = max(missed, await self.publish_access(link))
+        return missed
 
     def prune(self, link):
         self.epoch += 1
-        self.targets = {n: v for n, v in self.targets.items() if v['link'] != link}
+        self.targets = {n: v for n, v in self.targets.items() if v['link'] != link and v.get('parent') != link}
 
     async def manage(self, actor, data):
         proof = await self.remote.work(self.authorize, actor)
@@ -252,9 +269,19 @@ class Grafts(Routes):
         if action == 'inspect':
             peer = wire.inspect_code(data.get('code'))
             return {k: peer[k] for k in ('name', 'node', 'realm', 'reply_to', 'host', 'port')}
-        if action in ('switch', 'sync'):
-            row = next((r for r in await self.remote.work(self.rows) if r['id'] == link), None)
+        if action in ('switch', 'sync', 'access'):
+            row = next((r for r in await self.remote.work(self.rows, False) if r['id'] == link), None)
             check(row)
+            if action == 'switch' and managed(row):
+                paths = await self.remote.work(self.rows)
+                if any(p['parent'] == link and p['version'] for p in paths):
+                    return await self.switch_all(row, data.get('enabled'), proof)
+            if action == 'access':
+                params = {'op': 'access-select', 'proof': proof, 'id': link,
+                          'nodes': data.get('nodes'), 'version': data.get('version')}
+                if row['gateway'] == self.local:
+                    return await self.select_access(None, params)
+                return await self.remote.call(row['gateway'], wire.METHOD, params, diagnostic=True)
             if row['gateway'] != self.local:
                 check(action == 'switch' and type(data.get('enabled')) is bool)
                 result = await self.remote.call(row['gateway'], wire.METHOD,
@@ -265,8 +292,7 @@ class Grafts(Routes):
             result = await self.remote.work(self.change, data, proof)
             if action != 'invite':
                 self.prune(result['id'])
-                self.transport.configure(await asyncio.to_thread(self.active))
-                self.transport.reconnect()
+                await self.refresh_access()
                 result['unsynced'] = await self.publish(result['id'], proof)
             return result
 
@@ -360,6 +386,12 @@ class Grafts(Routes):
         session = self.transport.channels.get(link)
         check(session and session.connection_id == connection and not session.closed)
         op = params.get('op')
+        if op == 'access':
+            check(full and link in self.transport.bindings)
+            parent = self.transport.bindings[link][0]['link']
+            await self.accept_access(parent, params.get('document'))
+            docs, _ = await self.remote.work(self.documents, parent)
+            return {'document': docs['own_code']}
         if op == 'snapshot':
             local = self.snapshot(members, await self.remote.work(grove_metadata.profiles, self.state))
             local['name'] = name
@@ -427,22 +459,37 @@ class Grafts(Routes):
             check(isinstance(params.get('link'), str) and RANDOM_ID.fullmatch(params['link']))
             return await self.remote.work(self.execute, pair, params)
         check(isinstance(link, str) and RANDOM_ID.fullmatch(link))
+        if op == 'access-offer':
+            return await self.remote.work(self.offer, pair, link)
+        if op == 'access-state':
+            return await self.remote.work(self.access_state, pair, link)
+        if op == 'access-switch':
+            await self.remote.work(self.switch_access, pair, params)
+            self.prune(link)
+            await self.refresh_access()
+            return {}
+        if op == 'access-select':
+            return await self.select_access(pair, params)
+        if op == 'access-sync':
+            if await self.remote.work(self.receive_access, link, params.get('docs'), pair):
+                await self.refresh_access()
+            return {}
         if op in ('relay', 'release'):
             return await self.relay_rpc(pair, params)
         if op == 'state':
             await self.remote.work(self.mirror_switch, pair, params)
             self.prune(link)
+            await self.refresh_access()
             return {}
         if op == 'switch':
             async with self.lock:
                 result = await self.remote.work(self.change, {'action': 'switch', 'id': link,
                                                 'enabled': params.get('enabled')}, params.get('proof'), pair)
                 self.prune(link)
-                self.transport.configure(await asyncio.to_thread(self.active))
-                self.transport.reconnect()
+                await self.refresh_access()
                 result['unsynced'] = await self.publish(link)
                 return result
-        check(op in ('snapshot', 'work'))
+        check(op in ('snapshot', 'work', 'access-health'))
         def verify_source():
             with self.state.connect(read_only=True) as db:
                 db.execute('BEGIN')
@@ -451,9 +498,13 @@ class Grafts(Routes):
 
     @staticmethod
     def request_scope(params):
-        return grove_authorization.SERVICE_CONTROL if params['op'] == 'snapshot' else scope(params.get('action'))
+        return grove_authorization.SERVICE_CONTROL if params['op'] in ('snapshot', 'access-health') else scope(params.get('action'))
 
     async def outgoing(self, link, params, revision):
+        if params['op'] == 'access-health':
+            return {'ready': [key for key, session in self.transport.channels.items()
+                              if not session.closed and key in self.transport.bindings
+                              and self.transport.bindings[key][0]['link'] == link]}
         if params['op'] == 'snapshot':
             request = {'op': 'snapshot'}
             binding = self.transport.bindings.get(link)
@@ -517,11 +568,51 @@ class Grafts(Routes):
                 check(not any(item['node_id'] in local or item['realm'] == members.realm_id for item in nodes))
                 check(info['management'] or all(len(i['via']) == 1 for i in nodes))
                 info.update(name=next(i['name'] for i in nodes if i['node_id'] == other['node']), online=True, nodes=nodes)
-            except (PeerError, ValueError, TypeError, KeyError, IndexError, StopIteration) as exc:
+            except (PeerError, ValueError, TypeError, KeyError, IndexError, StopIteration, OSError, TimeoutError) as exc:
                 info['reason'] = exc.code if isinstance(exc, PeerError) else 'INVALID_SNAPSHOT'
             return info
 
-        views = await asyncio.gather(*(view(r) for r in rows))
+        groups = {}
+        for row in rows:
+            groups.setdefault(row['parent'], []).append(row)
+
+        async def relationship(parent, paths):
+            root = paths[0]
+            gateways = list(dict.fromkeys(p['gateway'] for p in paths))
+            ready = set()
+
+            async def health(gateway):
+                try:
+                    async with asyncio.timeout(2):
+                        result = await self.via(gateway, actor, {'op': 'access-health', 'id': parent})
+                    ready.update(result['ready'])
+                except (PeerError, OSError, TimeoutError, KeyError, TypeError):
+                    pass
+
+            if len(paths) > 1 and root['enabled']:
+                await asyncio.gather(*(health(node) for node in gateways))
+            # Stay on a working path. Reconnects must not move a live terminal back and forth.
+            selected = self.preferred.get(parent)
+            candidates = [p for p in paths if p['dialable'] and p['enabled']]
+            if len(paths) > 1:
+                # Never wait for a separate RPC timeout on every offline combination.
+                candidates = [p for p in candidates if p['id'] in ready]
+            candidates.sort(key=lambda p: (p['id'] not in ready, p['id'] != selected,
+                                           p['gateway'] != self.local, p['id'] != parent))
+            for path in candidates or [root]:
+                info = await view(path)
+                if info['online']:
+                    self.preferred[parent] = path['id']
+                    ready.add(path['id'])
+                    break
+                ready.discard(path['id'])
+            info.update(parent=parent, origin=root['origin'], access_version=root['version'],
+                        access_points=gateways, paths=[{'gateway': p['gateway'],
+                        'remote': graft_access.endpoint(p['peer_code'])[0], 'online': p['id'] in ready,
+                        'dialable': p['dialable']} for p in paths])
+            return info
+
+        views = await asyncio.gather(*(relationship(k, v) for k, v in groups.items()))
         candidates = [(v, i) for v in views for i in v.pop('nodes')]
         for v in views:
             v['nodes'] = []
@@ -544,14 +635,15 @@ class Grafts(Routes):
                     else:
                         reports[start] = None
             connection = via[0][1] if len(via) == 1 else token(via)
-            targets[node] = {'link': row['id'], 'gateway': row['gateway'], 'connection': connection,
+            targets[node] = {'link': row['id'], 'parent': row['parent'], 'gateway': row['gateway'], 'connection': connection,
                              'realm': realm, 'management': row['management'], 'via': via[1:], 'first': via[0][1]}
             row['nodes'].append({'node_id': node, 'status': 'online' if path else 'unreachable', 'enabled': True,
                 'path': path, 'routed': True, 'direct': False, 'directory_ready': bool(path),
                 'connection_id': connection, 'rtt_ms': item['rtt_ms'],
-                'graft': {'id': row['id'], 'name': item['name'], 'realm': item['realm'], 'depth': len(via),
+                'graft': {'id': row['parent'], 'name': item['name'], 'realm': item['realm'], 'depth': len(via),
                           'management': row['management'], 'profile': item['profile']}})
         for view in views:
+            view['id'] = view.pop('parent')
             for peer in view['nodes']:
                 reports = dials.get(peer['node_id'], {})
                 if reports:

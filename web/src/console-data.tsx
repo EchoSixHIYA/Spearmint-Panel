@@ -87,6 +87,8 @@ function graftPalette(nodes: Peer[]) {
 
 export type GraftLink = {
   id: string; name: string; realm: string; gateway: string; remote: string
+  origin: string; access_version: number; access_points: string[]
+  paths: { gateway: string; remote: string; online: boolean; dialable: boolean }[]
   enabled: boolean; online: boolean; management: boolean; nodes: Peer[]; reason?: string
 }
 export type Peer = {

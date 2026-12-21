@@ -8,6 +8,71 @@ import { Code } from './graft-pairing'
 type GraftResult = { id: string; code?: string; unsynced?: number }
 type Preview = { name: string; node: string; realm: string; reply_to: string; host: string | null; port: number }
 
+function AccessPoints({ link, close, saved }: {
+  link: GraftLink; close: () => void; saved: (result: GraftResult) => void
+}) {
+  const { session, memberNodes, networkNodes, local } = useConsole()
+  const [initial] = useState(link)
+  const [selected, select] = useState(initial.access_points)
+  const [saving, save] = useState(false)
+  const [error, warn] = useState('')
+  const names = new Map(networkNodes.map(n => [n.id, n.name]))
+  const members = new Map(memberNodes?.map(n => [n.id, n]))
+  const options = [...new Set([initial.origin, ...initial.access_points, ...members.keys()])]
+  const changed = selected.length !== initial.access_points.length || selected.some(id => !initial.access_points.includes(id))
+  const stale = link.access_version !== initial.access_version
+  const routes = link.paths.filter(p => p.online)
+  const redundant = routes.some(p => routes.some(q => p.gateway !== q.gateway && p.remote !== q.remote))
+  const label = (id: string) => members.get(id)?.name || names.get(id) || id.slice(-8)
+  async function submit() {
+    if (saving || stale || !changed) return
+    save(true); warn('')
+    try {
+      const result = await post<GraftResult>(session, '/grove/grafts', { action: 'access', id: initial.id,
+        version: initial.access_version, nodes: selected.filter(n => n !== initial.origin) })
+      saved(result)
+    } catch (e) { warn(errorText(e)); save(false) }
+  }
+  return <Modal title={uiText("接入点") + ' · ' + link.name} onClose={() => { if (!saving) close() }}>
+    <div className="stack graft-access">
+      <div className="graft-access-heading">
+        <strong>{uiText("本组接入点")}</strong><small>{selected.length} / 4</small>
+      </div>
+      <div className="graft-access-options">
+        {options.map(id => {
+          const fixed = id === initial.origin
+          const checked = selected.includes(id)
+          const online = id === local.data?.node_id || members.get(id)?.status === 'online'
+          return <label key={id} className={checked ? 'chosen' : ''}>
+            <input type="checkbox" checked={checked} disabled={saving || fixed || (!checked && (selected.length >= 4 || !online))}
+              onChange={() => select(checked ? selected.filter(n => n !== id) : [...selected, id])} />
+            <span>{label(id)}</span>
+            <small>{fixed ? uiText("配对节点") : online ? uiText("在线") : uiText("离线")}</small>
+          </label>
+        })}
+      </div>
+      <small>{uiText("双方分别选择本组接入点。更改名单时，配对节点和新增节点需要在线。")}</small>
+      <div className="graft-access-heading"><strong>{uiText("连接线路")}</strong>
+        <Badge tone={redundant ? 'green' : 'amber'}>{redundant ? uiText("可自动切换") : uiText("仍有单点风险")}</Badge>
+      </div>
+      <div className="graft-access-paths">
+        {link.paths.map(p => <div key={p.gateway + p.remote}>
+          <span>{label(p.gateway)}</span><span aria-hidden>↔</span><span>{label(p.remote)}</span>
+          <Badge tone={p.online ? 'green' : 'neutral'}>{!p.dialable ? uiText("缺少公网入口") : !p.online ? uiText("未连通")
+            : p.gateway === link.gateway && p.remote === link.remote ? uiText("当前使用") : uiText("可用备线")}</Badge>
+        </div>)}
+      </div>
+      {!redundant && <small>{uiText("建议双方各选至少两个接入点，确保有两条不共用节点的可用线路。")}</small>}
+      {(stale || error) && <Notice tone="amber">{stale ? uiText("名单已更新，请重新打开接入点。") : error}</Notice>}
+      <div className="graft-access-actions">
+        <button type="button" className="btn btn-secondary" disabled={saving} onClick={close}>{uiText("取消")}</button>
+        <button type="button" className="btn btn-primary" disabled={!link.enabled || saving || stale || !changed}
+          onClick={submit}>{saving ? uiText("正在同步…") : uiText("保存接入点")}</button>
+      </div>
+    </div>
+  </Modal>
+}
+
 export function Federation() {
   const { session, grafts, listedNodes, networkNodes, local, localName, grove } = useConsole()
   const [step, setStep] = useState<'invite' | 'paste' | 'answer'>()
@@ -17,13 +82,15 @@ export function Federation() {
   const [busy, setBusy] = useState(false)
   const [error, warn] = useState('')
   const [message, tell] = useState('')
+  const [editing, edit] = useState('')
   const [pending, mark] = useState<Record<string, boolean>>({})
   const links = grafts.data || []
+  const current = links.find(link => link.id === editing)
   const endpoint = '/grove/grafts'
   function reset() {
     setStep(undefined); setOutput(''); setInput(''); setPreview(undefined); warn('')
   }
-  useEffect(() => { reset(); mark({}); tell('') }, [grove.data?.realm?.id])
+  useEffect(() => { reset(); mark({}); tell(''); edit('') }, [grove.data?.realm?.id])
   useEffect(() => {
     if (grafts.data) mark(before => Object.fromEntries(Object.entries(before).filter(([id, enabled]) =>
       grafts.data?.find(link => link.id === id)?.enabled !== enabled)))
@@ -63,7 +130,7 @@ export function Federation() {
       <Panel title={uiText("我的嫁接")} action={<a className="text-link" href="#/nodes">{uiText("打开拓扑 ↗")}</a>}>
         {links.map(link => {
           const on = pending[link.id] ?? link.enabled
-          const here = link.gateway === local.data?.node_id
+          const here = link.origin === local.data?.node_id
           const bridge = listedNodes.find(n => n.id === link.gateway)?.name || link.gateway.slice(-8)
           const groups = on ? graftGroups(networkNodes.map(n => n.peer).filter(p => p?.graft?.id === link.id)) : []
           const direct = groups.find(g => g.realm === link.realm)
@@ -81,10 +148,15 @@ export function Federation() {
               <small>{!on ? uiText("已停用此路径") : link.online ? uiText("经此连接管理") + " " + link.nodes.length + " " + uiText("台节点") :
                 link.reason === 'DENIED' ? uiText("请在桥接节点重新同步") : uiText("等待对方开启或 Mesh 恢复")}</small>
             </div>
-            {here ? <button type="button" className="btn btn-secondary btn-small" disabled={busy || !on} onClick={() => send('sync', link)}>
+            <div className="graft-access-actions">
+            {link.management && link.access_points && <button type="button" className="btn btn-secondary btn-small"
+              disabled={busy || !on} onClick={() => { warn(''); tell(''); edit(link.id) }}>
+              {uiText("接入点")} · {uiText("已连通 {0} 条线路", link.paths.filter(p => p.online).length)}
+            </button>}
+            {here && <button type="button" className="btn btn-secondary btn-small" disabled={busy || !on} onClick={() => send('sync', link)}>
               <Icon name="refresh" size={14} />{uiText("重新同步")}
-            </button>
-              : <small>{uiText("桥接节点 ·")} {bridge}</small>}
+            </button>}
+            </div>
             <button role="switch" type="button" className="graft-switch" aria-checked={on}
               disabled={busy} aria-label={on ? uiText("断开与 {0} 的连接", link.name) : uiText("恢复与 {0} 的连接", link.name)}
               title={on ? uiText("切断互访") : uiText("恢复互访")} onClick={() => send('switch', link)}><span /></button>
@@ -103,6 +175,11 @@ export function Federation() {
       </div>
       <a className="text-link" href="#/governance/merge">{uiText("合并集群")}</a>
     </>}
+    {current && <AccessPoints link={current} close={() => edit('')} saved={result => {
+      edit(''); refreshConsole()
+      tell(result.unsynced ? result.unsynced + " " + uiText("台本组节点暂未同步。上线或升级后，可在桥接节点点「重新同步」。")
+        : uiText("已保存接入点，正在核对线路。"))
+    }} />}
     {step && <Modal title={step === 'answer' ? uiText("把回执交给发起方") : step === 'invite' ? uiText("发起嫁接") : uiText("输入嫁接码")} onClose={reset}>
       <div className="stack graft-pair">
         <Notice tone="amber">{uiText("配对后，双方及经多层嫁接连通的 Grove 管理员均可使用节点终端、读写文件和部署程序。请只与可信的 Grove 嫁接。")}</Notice>
