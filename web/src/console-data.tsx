@@ -47,6 +47,7 @@ export type DiscoveredRoute = {
   retry_seconds: number; failure: PathFailure | null
 }
 export type RouteDiagnostics = {
+  connection_kind?: 'lan' | 'relay' | 'public' | 'direct' | null
   circuit_usage?: number; circuit_limit?: number; sampling_sessions?: number; sampling_limit?: number;
   standby_sessions?: number; standby_limit?: number;
   selected_path: string[] | null; switch_reason: string | null; switches: number

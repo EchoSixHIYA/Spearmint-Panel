@@ -213,14 +213,17 @@ function MapNode({ node, sample, marker = false, plotted = false, selected = fal
 }) {
   const online = node.status === 'online'
   const latency = online ? node.peer?.rtt_ms : null
+  const kind = online && !node.peer?.graft && node.peer?.route_diagnostics?.connection_kind
+  const linkLabel = kind === 'lan' ? uiText("局域网") : kind === 'relay' ? uiText("中继")
+    : kind === 'public' ? uiText("公网直连") : kind === 'direct' ? uiText("直连") : ""
   const props = { style: graftColor(node), className: `mesh-node${node.peer?.graft ? ' is-graft' : ''}${node.local ? ' is-local' : ''}${online ? ' is-online' : ''}${selected ? ' is-target' : ''}`,
     'data-mesh-node': plotted ? node.id : undefined, title: node.peer?.graft ? node.peer.graft.name + ' · ' + node.name : marker ? undefined : node.name,
-    'aria-label': marker ? [node.name, node.local && uiText("当前节点"), nodeConnectionLabel(node), latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
+    'aria-label': marker ? [node.name, node.local && uiText("当前节点"), nodeConnectionLabel(node), linkLabel, latency != null && `${latency.toFixed(1)} ms`].filter(Boolean).join(' · ') : undefined }
   const card = marker ? <>
     <span className="mesh-node-icon"><Icon name={nodeIcon(node)} size={19} /></span>
     <span className="mesh-node-info"><strong>{node.name}</strong>
       <small><span className="mesh-status-dot" />{node.local ? uiText("当前节点")
-        : latency != null ? `${latency.toFixed(1)} ms` : nodeConnectionLabel(node)}</small>
+        : [linkLabel, latency != null ? `${latency.toFixed(1)} ms` : nodeConnectionLabel(node)].filter(Boolean).join(" · ")}</small>
     </span>
   </> : <>
     <span className="mesh-node-header">

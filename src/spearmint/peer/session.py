@@ -41,7 +41,7 @@ RPC_RTT_ALLOWANCE = 2.0
 TRANSFER_WINDOW_BYTES = 64 * 1024
 TRANSFER_EXTENSION = 7.0
 MAINTENANCE_METHODS = frozenset({'peer.ping', 'catalog.sync', CATALOG_HEALTH_METHOD,
-                                 'mesh.pex', 'mesh.observe', 'mesh.grove_endpoints'})
+                                 'mesh.pex', 'mesh.observe', 'mesh.grove_endpoints', 'mesh.wake_profile.v1'})
 
 
 async def close_stream(writer: asyncio.StreamWriter) -> None:

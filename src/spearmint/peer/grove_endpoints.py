@@ -1,11 +1,11 @@
 """Exchange the Mesh listening endpoints of enrolled Grove members."""
 from dataclasses import dataclass, field
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 import json
 import time
 from urllib.parse import urlsplit
 
-import psutil
+from ..mesh_binding import active_addresses, on_link
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -121,22 +121,11 @@ def matches_advertised_ip(origin: str, pair: Pair, address: str) -> bool:
 
 
 def on_same_lan(bind_ip: str, address: str) -> bool:
+    # Egress follows the system route, which may use a different NIC.
     try:
-        local, remote = ip_address(mesh_ip(bind_ip)), ip_address(mesh_ip(address))
-        if local.version != remote.version or local == remote:
-            return False
-        for entries in psutil.net_if_addrs().values():
-            for interface in entries:
-                if interface.address.split('%')[0] == bind_ip and interface.netmask:
-                    mask = ip_address(interface.netmask.split('%')[0])
-                    network = ip_network((local, int(mask).bit_count()), strict=False)
-                    if network.num_addresses <= 2:
-                        return remote in network
-                    return remote in network and remote != network.network_address and (
-                        remote.version == 6 or remote != network.broadcast_address)
+        return on_link(address, active_addresses())
     except (OSError, ValueError):
-        pass
-    return False
+        return False
 
 
 @dataclass(frozen=True)
@@ -180,6 +169,7 @@ class GroveEndpoints:
         self.advertise_ip = fixed_mesh_ip(advertise_ip) if advertise_ip is not None else None
         self.advertise_port = advertise_port
         self.members: GroveMembers | None = None
+        self.interfaces = None
         self.records: dict[str, Advertisement] = {}
         self.own: tuple[dict, int, SignedRecord] | None = None
 
@@ -220,7 +210,9 @@ class GroveEndpoints:
         record = self.records.get(pair.node_id)
         if (record and record.pair == pair and record.expires_at > time.time()
                 and record.endpoint[0] != enrolled and matches_advertised_ip(origin, pair, record.endpoint[0])):
-            if on_same_lan(pair.bind_ip, record.endpoint[0]):
+            local = (on_link(record.endpoint[0], self.interfaces) if self.interfaces is not None
+                     else on_same_lan(pair.bind_ip, record.endpoint[0]))
+            if local:
                 return record.endpoint[0], True
             # A fresh move to another LAN also invalidates the old address.
             return None

@@ -107,7 +107,7 @@ class Workspace:
             raise PeerError('INVALID_REQUEST', 'Invalid workspace request')
         if scope == grove_authorization.SERVICE_CONTROL and params['action'] not in grove_authorization.SERVICE_WORKSPACE:
             raise PeerError('INVALID_REQUEST', 'Invalid service session request')
-        if (scope == 'voters') != (params['action'] == 'mesh-port'):
+        if (scope == 'voters') != (params['action'] in {'mesh-port', 'wake'}):
             raise PeerError('INVALID_REQUEST', 'Invalid Mesh settings request')
         if config != (params['action'] in CONFIG_ACTIONS):
             raise PeerError('INVALID_REQUEST', 'Invalid configuration request')
@@ -132,6 +132,9 @@ class Workspace:
         try:
             if action == 'host':
                 return self.host(body)
+            if action == 'wake':
+                from .wake import request
+                return request(self.state, self.manager, actor, body)
             if action == 'mesh-port':
                 if body.get('kind') == 'panel':
                     return self.panel(actor, None if body.keys() == {'kind'} else PanelChange.model_validate(body))

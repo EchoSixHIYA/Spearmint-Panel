@@ -31,6 +31,14 @@ Merge Clusters combines two clusters into one. Keep both pages open during pairi
 | Quick SSH | Select a node in the topology to open an xterm.js terminal over the existing Mesh, browse and transfer files, and edit text. Commands run as the target panel's OS account. |
 | Maintenance | View host resources and operation history, and back up or restore node state with the CLI. |
 
+## LAN discovery and Wake-on-LAN
+
+Automatic members in the same Grove discover one another on active private IPv4 interfaces using multicast (239.255.77.76, UDP 18767, TTL 1). Signed hints expire quickly. Connections still require mutual TLS and current membership. Healthy direct LAN links take priority. Changes to a DHCP address trigger rediscovery. Existing address exchange and relay routes remain available where multicast is blocked.
+
+After upgrading both devices, let them connect directly on the target LAN. The two peers exchange adapter MAC addresses over their authenticated direct connection. The sender keeps a private wake record valid for 30 days. MAC addresses play no part in authentication.
+
+Right-click an offline node and select **Wake on LAN** (**Revive** in Botanical mode). The panel looks for an online member of the same Grove with a matching adapter and subnet. Choose **Send wake packet** to broadcast on UDP port 9. Leave the target powered and enable Wake-on-LAN in its firmware and network adapter settings. Sleep and shutdown support varies by device. The panel reports when the target actually reconnects.
+
 ## Partitions and offline operation
 
 Existing Grove accounts can sign in and manage reachable nodes using their last confirmed permissions for up to 12 hours after the last valid identity confirmation. Sign-ins and ordinary operations do not extend this deadline; sessions retain their own idle and maximum lifetimes. The console shows the offline deadline. Account suspension, password and role changes, and member admission require a majority of the last confirmed voter roster, never a majority recalculated from nodes visible in one partition.

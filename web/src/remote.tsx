@@ -96,7 +96,7 @@ export function RouteDetails({ diagnostics, neighbor, names, showSelection = tru
   diagnostics: RouteDiagnostics; neighbor?: NeighborUse; names?: ReadonlyMap<string, string>; showSelection?: boolean
 }) {
   const reasons: Record<string, string> = {
-    initial: uiText("首次连接"), resumed: uiText("恢复会话"), idle: uiText("按需连接"), failure: uiText("原路径失效，已接替"), lower_cost: uiText("新路径成本持续更低"),
+    initial: uiText("首次连接"), resumed: uiText("恢复会话"), idle: uiText("按需连接"), failure: uiText("原路径失效，已接替"), lower_cost: uiText("新路径成本持续更低"), lan_preferred: uiText("优先使用局域网直连"),
     session_reuse: uiText("已复用双方验证的会话"),
     route_lost: uiText("路径已断开"), offline: uiText("会话已关闭"), timeout: uiText("通信超时"), busy: uiText("通道容量不足"),
   }

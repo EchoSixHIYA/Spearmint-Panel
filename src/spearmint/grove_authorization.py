@@ -47,7 +47,7 @@ def http_scope(path):
     if parts[0] == 'services' and len(parts) == 3 and parts[2] == 'actions':
         return SERVICE_CONTROL
     if parts[0] == 'peers' and len(parts) > 2:
-        if parts[2:] == ['workspace', 'mesh-port']:
+        if parts[2:] in (['workspace', 'mesh-port'], ['workspace', 'wake']):
             return 'voters'
         if (parts[2] == 'services' and len(parts) == 5 and parts[4] == 'actions'
                 or parts[2] == 'workspace' and len(parts) == 4 and parts[3] in SERVICE_WORKSPACE):

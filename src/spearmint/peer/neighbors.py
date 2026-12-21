@@ -149,11 +149,13 @@ class Neighbors:
 
     def candidates(self) -> list[str]:
         wanted = self.demand()
+        lan = getattr(self.manager, 'lan', None)
         return sorted((node for node, pair in self.manager.admitted.items()
                        if not self.fixed(pair) and node not in self.manager.neighbors
                        and self.manager.endpoints.get(node)
                        and max(self.until.get(node, 0), self.held.get(node, 0)) <= self.clock()),
-                      key=lambda node: (node not in wanted, self.tried.get(node, float('-inf')), node))
+                      key=lambda node: (node not in wanted, not (lan and lan.endpoint(node)),
+                                          self.tried.get(node, float('-inf')), node))
 
     def reserve(self, node: str) -> None:
         self.trial = Trial(node, self.clock())

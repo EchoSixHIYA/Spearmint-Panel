@@ -3,6 +3,7 @@ import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from ipaddress import ip_address
 import logging
 import time
 
@@ -58,7 +59,20 @@ class Binding:
         return self.circuit.created if self.circuit else self.session.created_at
 
     def candidate(self) -> Candidate:
-        return Candidate(self.route.path, self.key[1], self.session.latency, verified=True)
+        return Candidate(self.route.path, self.key[1], self.session.latency, verified=True,
+                         lan=self.circuit is None and getattr(self.route.first, 'lan', False))
+
+    def connection_kind(self):
+        if self.circuit is not None:
+            return 'relay'
+        if self.candidate().lan:
+            return 'lan'
+        try:
+            if ip_address(getattr(self.route.first, 'address', '')).is_global:
+                return 'public'
+        except ValueError:
+            pass
+        return 'direct'
 
 
 @dataclass(frozen=True)
@@ -359,6 +373,12 @@ class AdaptiveRoutes:
                 cause = None
             elif not self.live(selected):
                 cause = 'candidate_unavailable'
+            elif reason == 'lan_preferred':
+                if selected.candidate().preferred_lan(now):
+                    return
+                cause = 'samples_expired'
+            elif primary.candidate().preferred_lan(now):
+                cause = 'saving_lost'
             elif primary_cost is None or selected.candidate().measured_cost(now) is None or best is None:
                 cause = 'samples_expired'
             elif primary_cost - best[0] < required_saving_ms(primary_cost):
@@ -383,7 +403,7 @@ class AdaptiveRoutes:
 
         try:
             async with asyncio.timeout(15):
-                check = check_cost if reason == 'lower_cost' else check_reuse if reason == 'session_reuse' else None
+                check = check_cost if reason in {'lower_cost', 'lan_preferred'} else check_reuse if reason == 'session_reuse' else None
                 await self.promote(pair, selected, reason, check=check)
         except (SwitchDeferred, PeerError, TimeoutError) as error:
             if deferred or isinstance(error, SwitchDeferred):
@@ -867,7 +887,7 @@ class AdaptiveRoutes:
                 recent = {'path': list(idle_path.path), 'age_seconds': age, 'remaining_seconds': IDLE_PATH_TTL - age}
         comparison = None
         best_alternative = None
-        if active is not None and (active_cost := active.candidate().measured_cost(now)) is not None:
+        if active is not None and not active.candidate().preferred_lan(now) and (active_cost := active.candidate().measured_cost(now)) is not None:
             alternatives = [(cost, binding) for binding in bindings if binding is not active
                             and (cost := binding.candidate().measured_cost(now)) is not None]
             if alternatives:
@@ -914,6 +934,7 @@ class AdaptiveRoutes:
         if failure and now - failure.recorded_at >= DIAGNOSTIC_TTL:
             failure = None
         return {'selected_path': list(active.route.path) if active else None,
+                'connection_kind': active.connection_kind() if active else None,
                 'circuit_usage': len(self.relay.circuits), 'circuit_limit': CIRCUITS,
                 'sampling_sessions': self.sampling_count(), 'sampling_limit': MAX_TRIALS,
                 'standby_sessions': len(self.trials), 'standby_limit': MAX_STANDBYS,

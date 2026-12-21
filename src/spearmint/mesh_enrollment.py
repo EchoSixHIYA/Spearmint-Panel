@@ -4,6 +4,8 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 import sqlite3
 import time
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -15,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from .ports import DEFAULT_MESH_PORT
 from . import grove, onboarding
 from .config import Config
-from .mesh_binding import listener_address
+from .mesh_binding import listener_address, manual_listener
 from .peer.credentials import (
     NODE_ID, RANDOM_ID, ca_certificate, certificate, fingerprint, make_csr, node_id, sign_csr,
     validate_ca, validate_leaf, validate_mesh_leaf,
@@ -357,11 +359,22 @@ def refresh_binding(state: State, policy: Policy | None, local_id: str, *, unava
     with state.connect(read_only=True) as db:
         db.execute('BEGIN')
         binding = automatic_binding(db)
+        pinned = binding and manual_listener(db, binding[1])
+        # Prefer a real LAN with known members when a default route points at a VPN.
+        hints = []
+        if binding:
+            for row in db.execute('SELECT origin FROM grove_member WHERE enabled=1 AND node_id<>?', (local_id,)):
+                try:
+                    hint = ip_address(urlsplit(row[0]).hostname or '')
+                    if hint.is_private and not hint.is_loopback:
+                        hints.append(SimpleNamespace(address=str(hint), port=DEFAULT_MESH_PORT))
+                except ValueError:
+                    continue
     if binding is None:
         return
     mesh, current = binding
-    voters = policy.voters.values() if policy else ()
-    address = listener_address(voters, current, unavailable=unavailable)
+    voters = [*hints, *(policy.voters.values() if policy else ())]
+    address = listener_address(voters, current, unavailable=unavailable, pinned=pinned)
     if address is None or address == current:
         return
     with state.connect(write=True) as db:

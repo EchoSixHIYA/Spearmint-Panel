@@ -184,6 +184,7 @@ class PeerServices:
                                 if route_mode == 'adaptive' else None)
         self.manager.grove_endpoints = self.grove_endpoints
         self.endpoint_cursor = 0
+        self.wake_checked = {}
         self.routing = Routing(self.manager, signing_key, adaptive=route_mode == 'adaptive')
         self.reputation = Reputation()
         self.account_operator_id = operator_id(signing_key.public_key())
@@ -1580,6 +1581,8 @@ class PeerServices:
                         'probing' if node in self.adaptive.attempts or node in self.routing.attempts else
                         'idle' if self.adaptive.reasons.get(node) == 'idle' else 'unreachable')
                 entry['route_diagnostics'] = self.adaptive.status(node)
+                if binding:
+                    entry['route_diagnostics']['connection_kind'] = binding.connection_kind()
                 entry['route_diagnostics']['observations'] = entry.get('observations', [])
                 entry['route_diagnostics']['pending_requests'] = self.pending_counts.get(node, 0)
                 entry['directory_ready'] = session is not None and self.ready.get(node) is session
@@ -1723,6 +1726,20 @@ class PeerServices:
                 if (self.manager.pairs.get(pair.node_id) == pair and self.grove_endpoints.members == trust
                         and session in (self.manager.connection_for(pair.node_id), self.connection_for(pair.node_id))):
                     self.grove_endpoints.accept(response, self.manager.pairs)
+                    link = self.manager.neighbors.get(pair.node_id)
+                    if (trust.mobile and link and link.session is session and link.lan
+                            and pair.node_id in self.manager.automatic_members):
+                        from . import wake
+                        previous, retry = self.wake_checked.get(pair.node_id, (None, 0))
+                        if link.generation != previous or time.monotonic() >= retry:
+                            self.wake_checked[pair.node_id] = (link.generation, time.monotonic() + 300)
+                            info = await session.call(wake.METHOD, {})
+                            if (self.manager.neighbors.get(pair.node_id) is link
+                                    and self.grove_endpoints.members == trust):
+                                try:
+                                    await self.work(wake.remember, self.state, trust, link, info)
+                                except (OSError, StateError, ValueError) as exc:
+                                    logger.debug('Cannot cache wake adapter: %s', exc)
             except PeerError as error:
                 logger.debug('Cannot exchange Grove Mesh endpoints with %s: %s', pair.node_id, error)
 

@@ -1105,13 +1105,15 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
                                      'data': wire_b64(bytes(data)), 'sha256': digest})
 
     @app.post('/api/v1/peers/{target}/workspace/{action}')
-    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save', 'mesh-port'],
+    async def workspace_request(target: str, action: Literal['host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'group-save', 'group-delete', 'group-run', 'config-read', 'config-save', 'mesh-port', 'wake'],
                                 request: Request, actor: auth.Actor = Depends(require_admin_write)):
         config_action = action in CONFIG_ACTIONS
         body = await read_grove_body(request, CONFIG_REQUEST if config_action else REQUEST)
         if target in ('local', node_id):
             return await remote.work(workspace.request, service_setup.LocalAdmin(actor), action, body)
         if target in grafts.targets:
+            if action == 'wake':
+                raise PeerError('DENIED', 'Wake is restricted to the local Grove')
             return await grafts.request(target, actor, action, body)
         pair = remote.pair_for(target)
         method = workspace.config_method if config_action else workspace.method
@@ -1119,7 +1121,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
             # Read-only host observations are verified against membership on the target.
             if action == 'host':
                 identity = await remote.work(grove_service_admin.source_identity, store, node_id, pair, actor)
-            elif action == 'mesh-port':
+            elif action in {'mesh-port', 'wake'}:
                 method = workspace.port_method
                 identity = await remote.work(grove_service_admin.source_grant, store, node_id, pair, actor, 'voters')
             else:

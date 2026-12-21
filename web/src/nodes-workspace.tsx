@@ -9,7 +9,8 @@ import { SeedsPage } from './console-pages'
 import { savedSeedSource } from './seed-wizard'
 import { VoterDialog } from './grove-voters'
 import { groveServiceRegistrationHref, nodeResourcesTarget, seedProgressTarget, showMobileNodes } from './grove-navigation'
-import { returnRoute, withReturn } from './workspace-api'
+import { ApiError } from './api'
+import { workspace, workspaceError, returnRoute, withReturn } from './workspace-api'
 import { Badge, Icon, Loading, Modal, shortId } from './ui'
 import './nodes-workspace.css'
 
@@ -18,7 +19,69 @@ const validNode = (value?: string | null) => !!value && /^spm1-[a-f0-9]{64}$/.te
 const modeNames: Record<string, string> = { get network() { return uiText("路径诊断") }, get detail() { return uiText("节点详情") }, get seed() { return uiText("播种新节点") } }
 type Menu = { node: NodeView; anchor: NodeMenuAnchor }
 
-function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: boolean) => void; voting: () => void }) {
+function WakeDialog({ node, close }: { node: NodeView; close: () => void }) {
+  const { networkNodes, session, onUnauthorized } = useConsole()
+  const [senders] = useState(() => networkNodes.filter(n => n.id !== node.id && !n.peer?.graft && (n.local || n.status === 'online'))
+    .sort((a, b) => Number(b.local) - Number(a.local)))
+  const [sender, setSender] = useState<NodeView>()
+  const [stage, setStage] = useState<'checking' | 'ready' | 'missing' | 'sending' | 'sent' | 'error'>('checking')
+  const [message, setMessage] = useState('')
+  const online = networkNodes.some(n => n.id === node.id && n.status === 'online')
+  useEffect(() => {
+    const controller = new AbortController()
+    let found = false, index = 0
+    async function find() {
+      while (!found && index < senders.length && !controller.signal.aborted) {
+        const next = senders[index++]
+        try {
+          const result = await workspace<{ available: boolean }>(next.local ? 'local' : next.id, session, 'wake',
+            { node_id: node.id, send: false }, controller.signal)
+          if (result.available && !found && !controller.signal.aborted) {
+            found = true
+            setSender(next)
+            setStage('ready')
+          }
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401) { onUnauthorized(); return }
+          if (!controller.signal.aborted) setMessage(workspaceError(error))
+        }
+      }
+    }
+    if (!online) void Promise.all([find(), find(), find()]).then(() => {
+      if (!controller.signal.aborted && !found) setStage('missing')
+    })
+    return () => controller.abort()
+  }, [node.id, session.csrf_token, online, senders])
+  async function send() {
+    if (!sender || stage !== 'ready') return
+    setStage('sending')
+    try {
+      const result = await workspace<{ sent: boolean }>(sender.local ? 'local' : sender.id, session, 'wake', { node_id: node.id, send: true })
+      setStage(result.sent ? 'sent' : 'missing')
+      setMessage('')
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onUnauthorized()
+      setStage('error')
+      setMessage(error instanceof ApiError && error.code === 'WAKE_WAIT' ? uiText("请间隔 10 秒后再试。")
+        : error instanceof ApiError && error.code === 'WAKE_FAILED' ? uiText("发送失败，请检查发送节点的网络。") : workspaceError(error))
+    }
+  }
+  return <Modal title={uiText("网络唤醒") + ' · ' + node.name} onClose={close}>
+    <div aria-live="polite">
+      {online ? <Badge tone="green">{uiText("节点已上线")}</Badge>
+        : stage === 'checking' ? <Loading label={uiText("正在查找同一局域网内的在线节点…")} />
+        : stage === 'missing' ? <><p>{uiText("没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。")}</p>{message && <small>{message}</small>}</>
+        : stage === 'error' ? <p>{message}</p>
+        : stage === 'sent' ? <p>{uiText("已通过 {0} 发送唤醒包，正在等待目标上线。", sender?.name ?? '')}</p>
+        : <><p>{uiText("由 {0} 在目标所在的局域网发送唤醒包。", sender?.name ?? '')}</p>
+          <p className="muted">{uiText("目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。")}</p>
+          <button className="btn btn-primary" disabled={stage !== 'ready'} onClick={() => void send()}>
+            <Icon name="sprout" size={16} />{uiText("发送唤醒包")}</button></>}
+    </div>
+  </Modal>
+}
+
+function NodeMenu({ node, anchor, close, voting, wake }: Menu & { wake: () => void; close: (restore?: boolean) => void; voting: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const external = node.peer?.graft
   const items = external && !external.management ? [
@@ -67,6 +130,8 @@ function NodeMenu({ node, anchor, close, voting }: Menu & { close: (restore?: bo
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus()
     }}>
     <div className="node-context-title" title={node.name}>{node.name}<small>{node.peer?.graft?.name || (node.local ? uiText("当前节点") : uiText("Grove 成员"))}</small></div>
+    {!node.local && !external && node.status !== 'online' && <a href="#/nodes" role="menuitem"
+      onClick={event => { event.preventDefault(); close(); wake() }}><Icon name="sprout" size={16} /><span>{uiText("网络唤醒")}</span></a>}
     {!node.peer?.graft && <a href="#/nodes" role="menuitem" onClick={event => { event.preventDefault(); close(); voting() }}><Icon name="shield" size={16} /><span>{uiText("投票资格")}</span></a>}
     {items.map(item => <a key={item.label} role="menuitem" className={item.section ? 'node-menu-section' : undefined}
       href={withReturn(item.route, '#/nodes')} onClick={event => {
@@ -83,6 +148,7 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
   const [nodeAccess, setNodeAccess] = useState(() => new URLSearchParams(location.hash.split('?')[1]).get('join') === '1')
   const [menu, setMenu] = useState<Menu>()
   const [statsSlot, setStatsSlot] = useState<HTMLDivElement | null>(null)
+  const [wakeNode, setWakeNode] = useState<NodeView>()
   const [voterNode, setVoterNode] = useState<NodeView>()
   const [query, setQuery] = useState('')
   const [searchError, setSearchError] = useState('')
@@ -132,7 +198,8 @@ export function NodesWorkspace({ page, nodeId, onSave }: {
       {searchError && <p className="nodes-search-error" role="status">{searchError}</p>}
       <div className="overview-network-main nodes-network-canvas"><NetworkMap compact rings statsSlot={statsSlot} target={target} onNodeMenu={(node, anchor) => setMenu({ node, anchor })} /></div>
     </section>
-    {menu && <NodeMenu {...menu} close={closeMenu} voting={() => setVoterNode(menu.node)} />}
+    {wakeNode && <WakeDialog node={wakeNode} close={() => setWakeNode(undefined)} />}
+    {menu && <NodeMenu {...menu} close={closeMenu} wake={() => setWakeNode(menu.node)} voting={() => setVoterNode(menu.node)} />}
     {voterNode && <VoterDialog node={voterNode} close={() => setVoterNode(undefined)} />}
     {nodeAccess && <Modal title={groveDetails?.configured ? uiText("邀请节点加入 Grove") : uiText("创建或加入 Grove")} onClose={() => setNodeAccess(false)}>
       <GroveCard data={groveDetails} error={groveError} session={session} onUnauthorized={onUnauthorized} directoryCurrent={directoryCurrent} mode="nodes" openJoin={!groveDetails?.configured} />

@@ -2892,5 +2892,20 @@
   "本机未能撤销，请核对当前阶段。": ["本机未能撤销，请核对当前阶段。", "本机未能撤销，请核对当前阶段。", "Cancellation failed. Check the current phase.", "Cancellation failed. Check the current phase."],
   "未能重新确认全部成员，退役已中止。": ["未能重新确认全部成员，退役已中止。", "未能重新确认全部成员，退役已中止。", "Some members could not be verified again. The plan was aborted.", "Some members could not be verified again. The plan was aborted."],
   "请用 Grove 管理员账号操作。": ["请用集群管理员账号操作。", "请用园丁账号操作。", "Use a cluster administrator account.", "Use a gardener account."],
-  "已过撤销期限或任务已结束。": ["已过撤销期限或任务已结束。", "已过撤销期限或任务已结束。", "The cancellation period expired or the task ended.", "The cancellation period expired or the task ended."]
+  "已过撤销期限或任务已结束。": ["已过撤销期限或任务已结束。", "已过撤销期限或任务已结束。", "The cancellation period expired or the task ended.", "The cancellation period expired or the task ended."],
+  "局域网": ["局域网", "局域网", "LAN", "LAN"],
+  "公网直连": ["公网直连", "公网直连", "Public", "Public"],
+  "中继": ["中继", "中继", "Relay", "Relay"],
+  "直连": ["直连", "直连", "Direct", "Direct"],
+  "优先使用局域网直连": ["优先使用局域网直连", "优先使用局域网直连", "Preferred a direct LAN connection", "Preferred a direct LAN connection"],
+  "网络唤醒": ["网络唤醒", "复苏", "Wake on LAN", "Revive"],
+  "请间隔 10 秒后再试。": ["请间隔 10 秒后再试。", "请间隔 10 秒后再试。", "Wait 10 seconds before trying again.", "Wait 10 seconds before trying again."],
+  "发送失败，请检查发送节点的网络。": ["发送失败，请检查发送节点的网络。", "发送失败，请检查发送节点的网络。", "Could not send the packet. Check the sender’s network.", "Could not send the packet. Check the sender’s network."],
+  "节点已上线": ["节点已上线", "植株已上线", "Node online", "Plant online"],
+  "正在查找同一局域网内的在线节点…": ["正在查找同一局域网内的在线节点…", "正在查找同一局域网内的在线植株…", "Looking for online nodes on the same LAN…", "Looking for online plants on the same LAN…"],
+  "没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。": ["没有找到可发送唤醒包的节点。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。", "没有找到可发送唤醒包的植株。请让两台设备升级后在同一局域网内直连一次，并保持其中一台在线。", "No sender found. Update both devices and connect them directly on the same LAN once. Keep one of them online.", "No sender found. Update both devices and connect them directly on the same LAN once. Keep one of them online."],
+  "已通过 {0} 发送唤醒包，正在等待目标上线。": ["已通过 {0} 发送唤醒包，正在等待目标上线。", "已通过 {0} 发送唤醒包，正在等待目标上线。", "Wake packet sent via {0}. Waiting for the target to come online.", "Wake packet sent via {0}. Waiting for the target to come online."],
+  "由 {0} 在目标所在的局域网发送唤醒包。": ["由 {0} 在目标所在的局域网发送唤醒包。", "由 {0} 在目标所在的局域网发送唤醒包。", "Send a wake packet from {0} on the target’s LAN.", "Send a wake packet from {0} on the target’s LAN."],
+  "目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。": ["目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。", "目标设备需要接通电源，并在固件和网卡中启用 Wake-on-LAN。", "The target needs power and Wake-on-LAN enabled in its firmware and network adapter.", "The target needs power and Wake-on-LAN enabled in its firmware and network adapter."],
+  "发送唤醒包": ["发送唤醒包", "发送唤醒包", "Send wake packet", "Send wake packet"]
 }

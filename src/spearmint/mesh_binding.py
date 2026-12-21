@@ -1,14 +1,50 @@
 """Select a local listener for a Grove member independently of its identity."""
 from ipaddress import ip_address, ip_network
 import socket
+import re
 
 import psutil
 
-from .peer.pairing import fixed_mesh_ip
+from .peer.pairing import fixed_mesh_ip, mesh_ip
 
 
-def active_addresses():
+# Prefer normal interfaces. Keep virtual-only hosts (VMs, containers) usable.
+_VIRTUAL = re.compile(r'^(?:vethernet|vmware|virtualbox|docker|br-|veth|virbr|vmnet|'
+                      r'tun\d|tap\d|utun|tailscale|zerotier|wg\d|meta$|本地连接\*)', re.I)
+
+
+def manual_listener(db, address):
+    # A later port-only edit must not erase a manual interface choice.
+    for event, reason in db.execute("""SELECT event,reason FROM audit WHERE event IN
+                         ('mesh.listener_port_changed','mesh.listener_rebound') ORDER BY id DESC"""):
+        if event == 'mesh.listener_rebound':
+            return False
+        before, _, after = (reason or '').partition(' -> ')
+        if before.rpartition(':')[0] != after.rpartition(':')[0]:
+            return after.rpartition(':')[0] == address
+    return False
+
+
+def on_link(address, interfaces, local=None):
+    """Only unicast private destinations on a live local subnet qualify."""
+    try:
+        remote = ip_address(mesh_ip(address))
+    except ValueError:
+        return False
+    if address in interfaces:
+        return False
+    for ip, network in interfaces.items():
+        if (local is not None and local != ip) or not network or remote not in network:
+            continue
+        if network.num_addresses <= 2 or (remote != network.network_address and
+                                          (remote.version == 6 or remote != network.broadcast_address)):
+            return True
+    return False
+
+
+def active_addresses(*, include_virtual=False):
     addresses = {}
+    virtual = {}
     stats = psutil.net_if_stats()
     for name, entries in psutil.net_if_addrs().items():
         if name not in stats or not stats[name].isup:
@@ -22,8 +58,12 @@ def active_addresses():
                 network = ip_network((address, int(mask).bit_count()), strict=False) if mask else None
             except ValueError:
                 continue
-            addresses[address] = network
-    return addresses
+            if mask and (mask.version != ip_address(address).version or
+                         int(network.netmask) != int(mask) or network.prefixlen == 0):
+                continue
+            target = virtual if _VIRTUAL.match(name) else addresses
+            target[address] = network
+    return virtual | addresses if include_virtual else addresses or virtual
 
 
 def route_addresses(voters):
@@ -37,8 +77,8 @@ def route_addresses(voters):
             continue
 
 
-def listener_address(voters, previous=None, *, unavailable=None):
-    addresses = active_addresses()
+def listener_address(voters, previous=None, *, unavailable=None, pinned=False):
+    addresses = active_addresses(include_virtual=True) if pinned else active_addresses()
     # Windows may still report a DHCP address after bind() has rejected it.
     if unavailable is not None and previous == unavailable:
         addresses = {ip: network for ip, network in addresses.items() if ip != unavailable}
