@@ -9,13 +9,12 @@ import { allowNavigation, useUnsavedChanges } from './navigation-guard'
 import { ServiceDeployment } from './service-deployment'
 import { ExistingCodeRegistration } from './existing-code-registration'
 import { HostServiceAuthorization } from './host-service-authorization'
+import { SearchPicker } from './search-picker'
+import { readServiceChoices, type Candidates, type Registered } from './service-choices'
 import './service-registration.css'
 
 const kinds = { get systemd() { return uiText("systemd 系统服务") }, get windows() { return uiText("Windows 系统服务") }, get docker() { return uiText("Docker 容器") } }
 type Kind = keyof typeof kinds
-type Candidate = { target: string; name: string }
-type Registered = Candidate & { id: string; managed: boolean; version: number; command?: string }
-type Candidates = { candidates: Candidate[]; registered: Registered[]; truncated: boolean; next_offset?: number | null; previous_offset?: number | null }
 type Capabilities = { kinds: Kind[]; workflow?: number; checks?: boolean; commands?: boolean; scripts?: boolean; host_authorization?: number; docker_authorization?: number }
 type Readiness = { ready: boolean; log_path?: string | null; automatic_logs?: boolean; observe_ready?: boolean; logs_ready?: boolean;
   control?: Record<string, boolean>; reason?: string; account?: string; enable_command?: string }
@@ -61,14 +60,12 @@ export function GroveServiceSetup({ targetId, session, onUnauthorized }: SetupPr
   const targets = [...(memberNodes ?? listedNodes), ...networkNodes.filter(node => node.peer?.graft?.management)]
   const nodeId = targetId === local.data?.node_id ? undefined : targetId
   const remote = targets.find(node => node.id === nodeId && !node.local)
-  const nodePicker = <label className="field-label registration-node">
-    <span><Icon name="server" size={16} />{uiText("服务所在节点")}</span>
-    <select className="input" value={nodeId || ''} onChange={event => { location.hash = withReturn(groveServiceRegistrationHref(event.target.value), returnRoute()) }}>
-      <option value="">{localName === uiText("本机节点") ? localName : uiText("{0} · 本机", localName)}</option>
-      {nodeId && !remote && <option value={nodeId}>{uiText("正在确认所选节点")}</option>}
-      {targets.filter(node => !node.local).map(node => <option key={node.id} value={node.id}>{node.name}{node.peer?.graft ? ' · ' + node.peer.graft.name : ''}</option>)}
-    </select>
-  </label>
+  const nodePicker = <SearchPicker icon="server" label={uiText("服务所在节点")} search={uiText("搜索节点")}
+    placeholder={uiText("正在确认所选节点")} empty={uiText("没有匹配的节点")} value={nodeId || ''}
+    options={[{ target: '', name: localName === uiText("本机节点") ? localName : uiText("{0} · 本机", localName) },
+      ...targets.filter(node => !node.local).map(node => ({ target: node.id,
+        name: node.name + (node.peer?.graft ? ' · ' + node.peer.graft.name : '') }))]}
+    onSelect={id => { location.hash = withReturn(groveServiceRegistrationHref(id), returnRoute()) }} />
   return <div className="service-registration">
     <header className="registration-heading">
       <a href={returnRoute()} className="back-link"><Icon name="arrow-left" size={15} />{uiText("返回来源")}</a>
@@ -87,7 +84,7 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
   const [kind, setKind] = useState<Kind>()
   const [choices, setChoices] = useState<Candidates>()
   const [candidateId, setCandidateId] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [partial, setPartial] = useState(false)
   const [checked, setChecked] = useState<Readiness>()
   const [result, setResult] = useState<Registered>()
   const [error, setError] = useState('')
@@ -113,11 +110,19 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
   useEffect(() => {
     if (mode !== 'take-over' || !kind || !supported?.checks || result) return
     const controller = new AbortController()
-    request<Candidates>(session, nodeId, 'running', supported.checks ? { kind, offset } : { kind }, AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]))
-      .then(data => { if (!controller.signal.aborted) setChoices(data) })
-      .catch(failure => { if (!controller.signal.aborted) showError(failure) })
+    let received = false
+    setPartial(false)
+    void readServiceChoices(offset => request<Candidates>(session, nodeId, 'running', { kind, offset },
+      AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)])), page => {
+      received = true
+      setChoices(page)
+    }, controller.signal).catch(failure => {
+      if (controller.signal.aborted) return
+      if (!received || (failure instanceof ApiError && failure.status === 401)) showError(failure)
+      else setPartial(true)
+    })
     return () => controller.abort()
-  }, [mode, supported, kind, offset, reads, result, session, nodeId, onUnauthorized])
+  }, [mode, supported, kind, reads, result, session, nodeId, onUnauthorized])
 
   useEffect(() => {
     if (mode !== 'take-over' || !kind || !candidateId || !supported?.checks || result) return
@@ -234,7 +239,7 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
           {mode === 'take-over' && (!supported.checks ? <Notice tone="amber">{uiText("目标节点仍在使用允许列表过滤服务。请通过 Grove 群组更新升级目标节点，再读取运行中的服务。")}</Notice> : <>
             <p className="muted">{uiText("列表显示正在运行的服务。选择后检查目标机的管理和日志权限。")}</p>
             {supported.kinds.length ? <label className="field-label">{uiText("服务类型")}<select className="input" aria-label={uiText("服务类型")} value={kind || ''} disabled={busy}
-              onChange={event => { setKind(event.target.value as Kind); setOffset(0); refresh() }}>
+              onChange={event => { setKind(event.target.value as Kind); refresh() }}>
               {supported.kinds.map(item => <option value={item} key={item}>{kinds[item]}</option>)}
             </select></label> : <Notice>{uiText("目标节点没有可接管的系统服务类型。")}</Notice>}
             {kind === 'docker' && dockerPermission && (supported.docker_authorization === 1
@@ -243,16 +248,13 @@ function ServiceSetup({ nodeId, nodePicker, session, onUnauthorized }: SetupProp
               : <Notice tone="amber">{uiText("请先通过群组更新升级目标节点，再在此处完成 Docker 授权。")}</Notice>)}
             {kind && !choices && !error && <Loading label={uiText("正在读取运行中的服务…")} />}
             {choices && <>
-              {choices.candidates.length ? <label className="field-label">{uiText("运行中的服务")}<select className="input" aria-label={uiText("运行中的服务")} value={candidate?.target || ''} disabled={busy}
-                onChange={event => selectCandidate(event.target.value)}><option value="">{uiText("选择服务")}</option>
-                {choices.candidates.map(item => <option key={item.target} value={item.target}>{item.name}</option>)}
-              </select></label> : <p className="muted">{uiText("当前没有此类可登记的运行中服务。")}</p>}
-              {(choices.previous_offset != null || choices.next_offset != null) && <div className="button-row">
-                {choices.previous_offset != null && <button className="btn btn-secondary" type="button" disabled={busy}
-                  onClick={() => { setOffset(choices.previous_offset!); refresh() }}>{uiText("上一页")}</button>}
-                {choices.next_offset != null && <button className="btn btn-secondary" type="button" disabled={busy}
-                  onClick={() => { setOffset(choices.next_offset!); refresh() }}>{uiText("下一页")}</button>}
-              </div>}
+              {choices.candidates.length ? <SearchPicker label={uiText("运行中的服务")} placeholder={uiText("选择服务")}
+                search={uiText("搜索服务名称、单元名或容器 ID…")} empty={uiText("没有匹配的服务")}
+                value={candidate?.target || ''} disabled={busy} loading={choices.next_offset != null && !partial}
+                options={choices.candidates.map(item => ({ ...item, detail: item.name === item.target ? undefined :
+                  kind === 'docker' ? item.target.slice(0, 12) : item.target }))}
+                onSelect={selectCandidate} /> : <p className="muted">{uiText("当前没有此类可登记的运行中服务。")}</p>}
+              {partial && <Notice tone="amber">{uiText("未能读取完整列表，请刷新重试。")}</Notice>}
               {choices.truncated && choices.next_offset == null && <p className="muted">{uiText("目标节点返回的列表达到读取上限。")}</p>}
               {!!choices.registered.length && <details><summary>{uiText("打开已登记服务")}</summary><ul>
                 {choices.registered.map(item => <li key={item.id}>

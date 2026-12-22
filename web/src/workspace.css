@@ -34,17 +34,77 @@
 .maintenance-installed > span { display: inline-flex; align-items: center; flex-wrap: wrap; }
 .maintenance-installed .icon { color: var(--green); margin-right: 7px; }
 .maintenance-meter {
-  display: flex;
-  background: #eef2ee;
-  height: 6px;
-  margin: 0 0 14px;
-  border-radius: 4px;
-  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  height: 15px;
+  margin: 12px 0 19px;
 }
-.maintenance-meter .succeeded { background: #439469; }
-.maintenance-meter .pending { background: repeating-linear-gradient(120deg, #d7a045 0 6px, #efc377 6px 12px); }
-.maintenance-meter .waiting { background: #a4b4ab; }
-.maintenance-meter .attention { background: #c26458; }
+.meter-track { position: absolute; inset: 0; border-radius: 20px; overflow: hidden; background: #edf1ee; }
+.meter-track > div { position: absolute; inset-block: 0; }
+.meter-pending { left: var(--portion); background: #deebe4; }
+.meter-waiting { background: #a4b4ab; }
+.meter-attention { right: 0; background: #db766b; }
+.meter-filled {
+  left: 0;
+  width: var(--portion);
+  background:
+    linear-gradient(180deg, #ffffff43, #ffffff12 35%, transparent 39%, #00432a16 80%, #02483045),
+    repeating-linear-gradient(116deg, transparent 0 11px, #ffffff17 11px 13px, transparent 13px 21px),
+    linear-gradient(90deg, #078554, #0ab769 40%, #27da75 76%, #a8fb68);
+}
+/* One divider per node. Fade to a continuous track when cells get too narrow. */
+.meter-cuts {
+  inset-inline: 0;
+  --cell: calc(100% / var(--nodes));
+  --gap: clamp(0px, calc(var(--cell) * .2 - 1.5px), 3px);
+  background: repeating-linear-gradient(to right, transparent 0 calc(var(--cell) - var(--gap)), var(--surface) 0 var(--cell));
+  transform: translateX(calc(var(--gap) / 2)) skewX(-16deg);
+  clip-path: inset(0 4px 0 0);
+}
+.maintenance-meter[data-live=true]::before {
+  content: "";
+  position: absolute;
+  inset: 45% auto -1px 0;
+  width: var(--portion);
+  border-radius: 30px;
+  background: linear-gradient(90deg, transparent, #17c57275);
+  filter: blur(5px);
+}
+.meter-front { position: absolute; inset-block: 0; left: var(--portion); width: 0; pointer-events: none; }
+.meter-front::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px 0 auto;
+  width: 4px;
+  transform: skewX(-16deg);
+  border-radius: 2px;
+  background: #e6ffbd;
+  box-shadow: 0 0 6px 1px #a8fb68, 0 0 13px 4px #17c572a8;
+}
+.maintenance-meter[data-empty=true] .meter-front::before {
+  transform: none;
+  right: -3px;
+  width: 3px;
+  border-radius: 12px 0 0 12px;
+  background: #40e689;
+}
+.maintenance-batch strong::before {
+  content: "";
+  display: inline-block;
+  margin: 0 8px 1px 3px;
+  width: 7px;
+  height: 7px;
+  background: #17c572;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #17c5721f;
+}
+.maintenance-batch strong[data-issue=true]::before { background: #c26458; box-shadow: 0 0 0 4px #c264581c; }
+.maintenance-batch strong[data-live=false][data-complete=false][data-issue=false]::before { background: #8fa99b; box-shadow: none; }
+.maintenance-percent {
+  display: inline-flex; align-items: baseline; gap: 2px; margin-left: auto;
+  color: #176447; font-size: 26px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums;
+}
+.maintenance-percent small { font-size: 14px; }
 .maintenance-installed strong { margin-left: 6px; color: var(--ink); font-weight: 600; }
 .maintenance-feedback { margin: 14px 0 0; font-size: 12px; }
 .maintenance-inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
@@ -62,8 +122,8 @@
 .maintenance-offer > .maintenance-offer-actions { align-items: center; gap: 10px; }
 .maintenance-progress { margin-top: 20px; }
 .maintenance-batch { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 12px; }
-.maintenance-batch strong { font-weight: 600; }
-.maintenance-batch strong span { margin-left: 7px; }
+.maintenance-batch strong { font-size: 13px; font-weight: 650; }
+.maintenance-batch strong span { margin-left: 8px; font-size: 12px; font-weight: 500; color: #62796e; }
 .maintenance-table { width: 100%; table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
 .maintenance-node-column { width: 40%; }
 .maintenance-status-column { width: 9rem; }

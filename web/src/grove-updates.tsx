@@ -1,5 +1,5 @@
 import { uiText } from './i18n'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ApiError, api, usePoll } from './api'
 import { useConsole, refreshConsole } from './console-data'
 import { Badge, Icon, Panel, shortId } from './ui'
@@ -24,6 +24,23 @@ function failureMessage(error: unknown, action: Action) {
   return action === 'starting' ? uiText("群组更新提交失败，请稍后重试。") : uiText("暂时无法刷新更新状态，稍后会自动重试。")
 }
 
+function UpdateMeter({ counts, total, live }: { counts: ReturnType<typeof updateCounts>; total: number; live: boolean }) {
+  const width = (n: number) => (100 * n / total) + '%'
+  return <div className="maintenance-meter" role="progressbar" aria-label={uiText("更新进度")}
+    aria-valuenow={counts.succeeded} aria-valuemin={0} aria-valuemax={total} aria-describedby="update-summary"
+    data-live={live} data-empty={!counts.succeeded}
+    style={{ '--portion': width(counts.succeeded), '--nodes': total } as CSSProperties}>
+    <div className="meter-track">
+      <div className="meter-pending" style={{ width: width(counts.pending) }} />
+      <div className="meter-filled" />
+      <div className="meter-waiting" style={{ width: width(counts.waiting), right: width(counts.attention) }} />
+      <div className="meter-attention" style={{ width: width(counts.attention) }} />
+      {total > 1 && <div className="meter-cuts" />}
+    </div>
+    {live && <div className="meter-front" aria-hidden="true"><i /><i /><i /><i /><i /><i /></div>}
+  </div>
+}
+
 export function GroveUpdatePanel() {
   const { session, onUnauthorized, listedNodes, memberNodes, local, localName, grove } = useConsole()
   const realmId = grove.data?.realm?.id
@@ -45,6 +62,9 @@ export function GroveUpdatePanel() {
       || (names.get(a) ?? a).localeCompare(names.get(b) ?? b, 'zh-CN') || a.localeCompare(b))
   const counts = updateCounts(rows.map(([, row]) => row))
   const active = counts.pending > 0
+  const live = active && !status.error
+  const skipped = rows.length - counts.succeeded - counts.pending - counts.attention - counts.waiting
+  const complete = rows.length > 0 && counts.succeeded === rows.length
   const visibleRows = attentionOnly && counts.attention ? rows.filter(([, row]) => updateNeedsAttention(row)) : rows
   const completedBefore = !active && updateCoversMembers(batch, members, candidate)
   const currentCommit = local.data?.build?.commit
@@ -162,9 +182,12 @@ export function GroveUpdatePanel() {
         onClick={() => void perform('refreshing', async signal => { await refresh(signal) })}>{action === 'refreshing' ? actionLabels.refreshing : uiText("查询提交结果")}</button>
         <span className="muted tiny">{uiText("若未找到任务，可重新检查后再发起。")}</span></div>}
       {batch ? <div className="maintenance-progress">
-        <div className="maintenance-batch"><div><strong>{active ? uiText("正在更新") : counts.attention ? uiText("更新需要处理") : counts.waiting ? uiText("等待节点上线") : uiText("最近更新")} <span>{batch.release.tag}</span></strong>
-          <p className="maintenance-summary muted">{counts.succeeded} / {rows.length} {uiText("已更新")}{counts.pending > 0 && " " + uiText("· {0} 个进行中", counts.pending)}
+        <div className="maintenance-batch"><div><strong data-live={live} data-complete={complete} data-issue={!!counts.attention}>
+          {active ? uiText("正在更新") : counts.attention ? uiText("更新需要处理") : counts.waiting ? uiText("等待节点上线") : complete ? uiText("更新完成") : uiText("最近更新")}
+          <span>{batch.release.tag}</span></strong>
+          <p id="update-summary" className="maintenance-summary muted">{counts.succeeded} / {rows.length} {uiText("已更新")}{counts.pending > 0 && " " + uiText("· {0} 个进行中", counts.pending)}
             {counts.waiting > 0 && " " + uiText("· {0} 个等待上线", counts.waiting)}{counts.attention > 0 && " " + uiText("· {0} 个需处理", counts.attention)}
+            {skipped > 0 && " " + uiText("· {0} 个已跳过", skipped)}
             {status.error && " " + uiText("· 连接恢复后继续刷新")}</p></div>
           <div className="maintenance-inline-actions">{counts.attention > 0 && <button type="button" className="btn btn-secondary btn-small" aria-pressed={attentionOnly}
             onClick={() => setAttentionOnly(value => !value)}>{attentionOnly ? uiText("查看全部节点") : uiText("只看需处理 ({0})", counts.attention)}</button>}
@@ -173,11 +196,11 @@ export function GroveUpdatePanel() {
             {!active && counts.retryable > 0 && !candidate && !awaiting && <button type="button" className="btn btn-primary btn-small" disabled={!!action || !!status.error}
               title={uiText("重新发起群组更新，已是目标版本的节点会自动跳过")} onClick={() => void perform('retrying', retry)}>
               {action === 'retrying' ? actionLabels.retrying : uiText("重试本次更新")}</button>}
+            {rows.length > 0 && <span className="maintenance-percent" aria-hidden="true">
+              {Math.min(complete ? 100 : 99, Math.round(100 * counts.succeeded / rows.length))}<small>%</small>
+            </span>}
           </div></div>
-        {rows.length > 0 && <div className="maintenance-meter" aria-hidden="true">
-          {(['succeeded', 'pending', 'waiting', 'attention'] as const).map(state =>
-            <span key={state} className={state} style={{ width: (counts[state] / rows.length * 100) + '%' }} />)}
-        </div>}
+        {rows.length > 0 && <UpdateMeter key={batch.job} counts={counts} total={rows.length} live={live} />}
         <div className="table-wrap"><table className="data-table maintenance-table">
           <colgroup><col className="maintenance-node-column" /><col className="maintenance-status-column" /><col /></colgroup>
           <thead><tr><th scope="col">{uiText("节点")}</th><th scope="col">{uiText("更新状态")}</th><th scope="col">{uiText("说明")}</th></tr></thead>

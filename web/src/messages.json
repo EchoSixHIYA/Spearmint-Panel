@@ -1,4 +1,10 @@
 {
+  "清除搜索": ["清除搜索", "清除搜索", "Clear search", "Clear search"],
+  "正在读取…": ["正在读取…", "正在读取…", "Loading…", "Loading…"],
+  "未能读取完整列表，请刷新重试。": ["未能读取完整列表，请刷新重试。", "未能读取完整列表，请刷新重试。", "Only part of the list loaded. Refresh to try again.", "Only part of the list loaded. Refresh to try again."],
+  "· {0} 个已跳过": ["· {0} 个已跳过", "· {0} 个已跳过", "· {0} skipped", "· {0} skipped"],
+  "更新进度": ["更新进度", "更新进度", "Update progress", "Update progress"],
+  "更新完成": ["更新完成", "更新完成", "Update complete", "Update complete"],
   "系统登录": ["系统登录", "系统登录", "System login", "System login"],
   "目标节点未提供系统登录。": ["目标节点未提供系统登录。", "目标植株未提供系统登录。", "System login is unavailable on this node.", "System login is unavailable on this plant."],
   "通过节点本机 SSH 登录系统账号，sudo 权限由目标系统决定。": ["通过节点本机 SSH 登录系统账号，sudo 权限由目标系统决定。", "通过植株本机 SSH 登录系统账号，sudo 权限由目标系统决定。", "Sign in via SSH on the node. The host controls sudo access.", "Sign in via SSH on the plant. The host controls sudo access."],

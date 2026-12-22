@@ -48,6 +48,51 @@
   }
   .mesh-node.is-online:not(.is-local) .mesh-status-dot { animation: node-online .72s ease-out; }
   .maintenance-update .is-checking { animation: checking 1.2s linear infinite; }
-  .maintenance-meter > span { transition: width .28s ease-out; }
+  @keyframes meter-scan {
+    0% { background-position: -82% center; opacity: 0; }
+    12%, 83% { opacity: 1; }
+    100% { background-position: 182% center; opacity: 0; }
+  }
+  @keyframes meter-glow { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+  @keyframes meter-spark {
+    from { transform: translate(-1px, 0) rotate(45deg) scale(.3); opacity: 0; }
+    22% { opacity: 1; }
+    to { transform: translate(var(--dx), var(--dy)) rotate(110deg) scale(.5); opacity: 0; }
+  }
+  .maintenance-meter { --fill-time: .58s cubic-bezier(.18,.78,.25,1); }
+  .meter-track > div:not(.meter-cuts), .maintenance-meter::before, .meter-front {
+    transition: width var(--fill-time), left var(--fill-time), right var(--fill-time);
+  }
+  .maintenance-meter[data-live=true] .meter-filled::after,
+  .maintenance-meter[data-live=true][data-empty=true] .meter-pending::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(109deg, transparent, #baffb61a 26%, #eeffbd9c 53%, #fffffff0 57%, #ecff9f6e 60%, transparent 81%) no-repeat;
+    background-size: 44% 100%;
+    animation: meter-scan 2.55s ease-in-out infinite;
+  }
+  .maintenance-meter[data-empty=true] .meter-pending::after {
+    background-image: linear-gradient(109deg, transparent 10%, #4ade8050 47%, #76f69b99 57%, #d1ffbf99 59%, #60e49646 65%, transparent 80%);
+  }
+  .meter-front::before, .maintenance-batch strong[data-live=true]::before { animation: meter-glow 1.7s ease-in-out infinite; }
+  .maintenance-meter[data-empty=false] .meter-front i {
+    position: absolute;
+    top: 45%;
+    left: -8px;
+    width: 3px;
+    height: 3px;
+    border-radius: 1px;
+    background: #17c572;
+    box-shadow: 0 0 4px #40e689;
+    animation: meter-spark 1.7s ease-out var(--delay) infinite;
+  }
+  .meter-front i:nth-child(1) { --dx: -14px; --dy: -15px; --delay: -.2s; }
+  .meter-front i:nth-child(2) { --dx: -30px; --dy: 12px; --delay: -.9s; }
+  .meter-front i:nth-child(3) { --dx: -40px; --dy: -10px; --delay: -1.3s; }
+  .meter-front i:nth-child(4) { --dx: 8px; --dy: -12px; --delay: -.6s; }
+  .meter-front i:nth-child(5) { --dx: -54px; --dy: -17px; --delay: -1s; }
+  .meter-front i:nth-child(6) { --dx: -22px; --dy: -19px; --delay: -1.6s; }
+  .maintenance-meter[data-empty=false] .meter-front i:nth-child(even) { width: 2px; height: 2px; background: #e6ffbd; }
   :is(.service-deployment, .service-clone) progress::-webkit-progress-value { transition: width .28s ease-out; }
 }

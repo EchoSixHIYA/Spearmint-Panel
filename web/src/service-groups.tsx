@@ -4,6 +4,7 @@ import { api, ApiError } from './api'
 import { refreshConsole, useConsole } from './console-data'
 import { workspace, workspaceError } from './workspace-api'
 import { Icon, Modal, Notice, StateBadge } from './ui'
+import { SearchPicker } from './search-picker'
 import './service-groups.css'
 
 export type GroupMember = { service_id: string; node_id?: string; name?: string; status_only: boolean }
@@ -114,11 +115,11 @@ export function ServiceGroupEditor({ targets, initialTarget, group, shared = fal
           </li>
         })}</ol>
       </div>}
-      <label className="field-label">{uiText("添加已登记服务")}<select className="input" value="" disabled={busy || !canSave || !candidates.length}
-        onChange={event => add(event.target.value)}>
-        <option value="">{candidates.length ? uiText("选择服务") : uiText("没有更多可选服务")}</option>
-        {candidates.map(({ item, service, key }) => <option key={key} value={key}>{shared ? `${item.label} · ${service.name}` : service.name}</option>)}
-      </select></label>
+      <SearchPicker label={uiText("添加已登记服务")} value="" disabled={busy || !canSave || !candidates.length}
+        placeholder={candidates.length ? uiText("选择服务") : uiText("没有更多可选服务")}
+        search={shared ? uiText("搜索服务或所属节点…") : uiText("搜索服务")} empty={uiText("没有匹配的服务")}
+        options={candidates.map(({ item, service, key }) => ({ target: key, name: service.name, detail: shared ? item.label : undefined }))}
+        onSelect={add} />
       <div className="modal-actions">
         {group && <button type="button" className="btn btn-secondary service-group-delete" disabled={busy || !canSave}
           onClick={() => void save(undefined, true)}>{uiText("解散服务组")}</button>}
