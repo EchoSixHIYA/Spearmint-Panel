@@ -555,13 +555,22 @@ class UpdateCoordinator:
             worker.write_record(self.seed_archives_path, self.seed_archives)
         return latest
 
-    def cleanup_cache(self) -> None:
+    def cleanup_cache(self) -> dict[str, tuple[int, str]]:
         protected = self.protected_archives()
-        protected.update(digest for _, digest in self.prune_seed_archives(protected).values())
-        files = sorted(self.root.glob('*.archive'), key=lambda item: item.stat().st_mtime, reverse=True)
-        for file in files[6:]:
-            if file.stem not in protected:
-                file.unlink(missing_ok=True)
+        current = self.prune_seed_archives(protected)
+        protected.update(digest for _, digest in current.values())
+        # Rollback uses the extracted installation. Keep downloads for the
+        # latest known release and active transfers, not six arbitrary files.
+        known = (self.latest_cached_release(), self.signed_record(self.root / worker.INSTALLED_RELEASE))
+        latest = max((item for item in known if item), key=lambda item: item.sequence, default=None)
+        if latest:
+            protected.update(asset.sha256 for asset in latest.packages.values())
+            for file in self.root.glob('*.archive'):
+                if (re.fullmatch(release.HASH_PATTERN, file.stem) and file.stem not in protected
+                        and not file.is_symlink() and file.is_file()):
+                    with suppress(OSError):
+                        file.unlink(missing_ok=True)
+        return current
 
     async def from_github(self, asset: release.Asset) -> bool:
         try:
@@ -978,7 +987,7 @@ class UpdateCoordinator:
     async def run(self) -> None:
         try:
             with suppress(*IO_ERRORS):
-                current = self.prune_seed_archives(self.protected_archives())
+                current = self.cleanup_cache()
                 for platform in release.TARGETS:
                     await asyncio.to_thread(seed_packages.prune_local, self.state, platform, signed=platform in current)
             while True:

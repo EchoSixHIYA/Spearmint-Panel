@@ -167,6 +167,10 @@ sudo ./spearmint host-services enable --user "$(id -un)"
 
 发布供群组更新使用的版本时，用 `python -m scripts.sign_update <原生包目录> --tag <发布标签> --commit <完整提交> --key <签名私钥路径>` 生成 `update-index.json`，将它与三个平台的归档一起上传到同一个 GitHub Release。签名私钥保留在发布机的私有目录。
 
+每次升级先保留可回滚版本。新版启动、健康检查或网页入口检查失败时，安装器会自动切回原程序。检查通过后，只保留当前版和最近一个已确认可用的旧版。安装器会在确认同一节点的新快照可恢复后，清理以往的自动升级备份，保留对应的升级前快照。程序回滚不会用快照覆盖运行数据。
+
+预检、仅暂存和保持停止的升级不触发清理。被其他任务占用、内容有变动或归属不明确的目录会保留。手动导出的备份请放在独立目录，避开安装器管理的 `releases`、`<状态目录名>-update-backups` 和 `managed-migration-backups`。
+
 ### 状态与备份
 
 默认状态目录为 Linux `~/.local/state/spearmint/`、Windows `%LOCALAPPDATA%\spearmint\`。用 `SPEARMINT_STATE_DIR` 指定独立绝对路径。以面板运行账号停止面板后执行 `spearmint backup <备份目录>`，使用 `spearmint verify-backup <备份目录>` 校验；恢复时保持面板停止并执行 `spearmint restore <备份目录>`。Windows 将命令名换成 `spearmint.exe`。

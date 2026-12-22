@@ -36,6 +36,19 @@ class UpdateDiscoveryTest(unittest.IsolatedAsyncioTestCase):
     def directory(self, *nodes, realm='realm'):
         return grove_updates.GroveMembers(realm, dict.fromkeys(nodes, 'https://example.org'))
 
+    def test_cache_uses_release_and_readers_instead_of_file_age(self):
+        panel = self.updates
+        panel.seed_archives = {}
+        panel.latest_cached_release = Mock(return_value=self.latest)
+        panel.signed_record = Mock(return_value=None)
+        panel.protected_archives = Mock(return_value={'b' * 64})
+        with TemporaryDirectory() as temp:
+            panel.root = Path(temp)
+            for name in ['a' * 64, 'b' * 64, 'c' * 64, 'manual']:
+                (panel.root / (name + '.archive')).touch()
+            panel.cleanup_cache()
+            self.assertEqual({p.stem for p in panel.root.iterdir()}, {'a' * 64, 'b' * 64, 'manual'})
+
     def release(self, sequence):
         index = {
             'sequence': sequence, 'tag': f'v0.4.0-preview.{sequence}', 'version': '0.4.0',

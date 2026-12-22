@@ -521,6 +521,9 @@ check_loaded_unit() {
 run_panel_command() {
     directory=$1
     shift
+    runtime=30s
+    # The first rotation can include many years of verified packages.
+    if [ "${2:-}" = --internal-finish-upgrade ]; then runtime=300s; fi
     # Ubuntu 22.04 ships systemd 249, before --expand-environment=no existed.
     # Preserve literal dollar characters using systemd's ExecStart escaping.
     case "$1" in *'$'*) set -- /usr/bin/env -- "$@" ;; esac
@@ -530,8 +533,14 @@ run_panel_command() {
         shift
     done
     systemd-run --user --quiet --pipe --collect \
-        --property="EnvironmentFile=$config" --property=RuntimeMaxSec=30s \
+        --property="EnvironmentFile=$config" --property="RuntimeMaxSec=$runtime" \
         --working-directory="$directory" -- "$@"
+}
+
+rotate_releases() {
+    run_panel_command "$release" "$release/spearmint" --internal-finish-upgrade \
+        "$node" "$previous_commit" "$was_active" "${backup:--}" "${backup_sha256:--}" ||
+        printf '%s\n' 'Panel healthy. Some old releases or automatic backups could not be removed.' >&2
 }
 
 switch_current() {
@@ -666,6 +675,7 @@ if [ "$mode" = upgrade ]; then
     fi
     if [ "$commit" = "$previous_commit" ] && [ "$was_active" = true ]; then
         wait_ready "$previous_release/spearmint" true || fail "The current panel does not serve its Web entry."
+        rotate_releases
         printf 'Already running %s\n' "$release"
         exit 0
     fi
@@ -709,6 +719,7 @@ if [ "$mode" = upgrade ]; then
     fi
     rm -- "$recovery"
     sync "$base"
+    if [ "$keep_stopped" = false ]; then rotate_releases; fi
     printf 'Upgraded to %s\n' "$release"
     if [ "$keep_stopped" = true ]; then
         printf 'Panel remains stopped. Start it with: systemctl --user start %s\n' "$service"

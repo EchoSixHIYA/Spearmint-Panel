@@ -821,6 +821,19 @@ try {
         } elseif (-not (Wait-PanelReady $binary -CheckWeb)) {
             throw 'The current panel does not serve its Web entry.'
         }
+        # Only the new installer knows the retention policy, including on the
+        # first upgrade from a panel whose updater did not clean old versions.
+        if (-not $KeepStopped) {
+            try {
+                $snapshot = if ($VerifyBackup) { Get-FullFileSystemPath $VerifyBackup } else { '-' }
+                $digest = if ($backupSha256) { $backupSha256 } else { '-' }
+                $running = if ($wasRunning) { 'true' } else { 'false' }
+                & $binary --internal-finish-upgrade $plan.node_id $previousManifest.commit $running $snapshot $digest $StateDirectory
+                if ($LASTEXITCODE -ne 0) { throw 'Some old releases or automatic backups could not be removed.' }
+            } catch {
+                Write-Warning "Panel healthy. Upgrade cleanup deferred. $($_.Exception.Message)"
+            }
+        }
         Write-Output "Scheduled task: $TaskName"
     } elseif (-not $StageOnly) {
         Initialize-PanelHealthCheck

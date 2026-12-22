@@ -167,6 +167,10 @@ Automatic updates support native panels installed as Linux systemd user services
 
 To publish a group update, run `python -m scripts.sign_update <archive-directory> --tag <release-tag> --commit <full-commit> --key <private-key-path>` and upload the resulting `update-index.json` alongside the three platform archives in the same GitHub release. Keep the signing key in a private directory on the release machine.
 
+If the new panel fails to start or fails the health or Web entry check, the installer switches back to the previous executable. After a successful upgrade it retains the running release and the last confirmed working release. Once it verifies a new restorable snapshot for the same node, it removes older automatic upgrade snapshots. Switching executables leaves live data intact.
+
+Preflight, staging and upgrades that leave the panel stopped skip cleanup. Files in use, modified packages and unrecognized directories are preserved. Keep manual exports outside the installer-managed `releases`, `<state-directory-name>-update-backups` and `managed-migration-backups` directories.
+
 ### State and backups
 
 The default state directory is `~/.local/state/spearmint/` on Linux and `%LOCALAPPDATA%\spearmint\` on Windows. Set `SPEARMINT_STATE_DIR` to use a different absolute path. Stop the panel and run `spearmint backup <backup-directory>` as its service account, then verify it with `spearmint verify-backup <backup-directory>`. To restore, keep the panel stopped and run `spearmint restore <backup-directory>`. Use `spearmint.exe` on Windows.

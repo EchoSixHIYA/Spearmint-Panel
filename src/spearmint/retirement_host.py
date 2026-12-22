@@ -128,6 +128,11 @@ def remove_linux(state, exe, files):
     if not current.is_symlink() or current.resolve() != root:
         return 'changed'
     current.unlink()
+    return remove_inventory(root, files)
+
+
+def remove_inventory(root, files):
+    """Remove only the inspected files, never a directory tree by name."""
     directories = {root}
     for path, identity in files.items():
         for parent in path.parents:
