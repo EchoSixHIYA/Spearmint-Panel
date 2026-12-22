@@ -26,10 +26,10 @@ START_CONFIRMATION_SECONDS = 10
 
 
 class RegisteredProcessDriver:
-    def __init__(self, workload: Driver, state: State):
+    def __init__(self, workload: Driver, state: State, docker_socket: Path | None = None):
         self.state = state
         self.workload = workload
-        self.system_units = SystemUnitDriver()
+        self.system_units = SystemUnitDriver(docker_socket)
         self.windows_services = WindowsServiceDriver(state)
 
     def backend(self, service: Service) -> Driver:
@@ -54,9 +54,9 @@ class RegisteredProcessDriver:
             backend.prepare_change(service)
 
 
-def process_driver(state: State) -> Driver:
+def process_driver(state: State, docker_socket: Path | None = None) -> Driver:
     workload = ProcessDriver(state) if systemd_available() else NativeProcessDriver(state)
-    return RegisteredProcessDriver(workload, state)
+    return RegisteredProcessDriver(workload, state, docker_socket)
 
 
 def signature(service: Service) -> str:

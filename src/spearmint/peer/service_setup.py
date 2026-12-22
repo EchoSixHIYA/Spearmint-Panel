@@ -225,7 +225,7 @@ class ServiceSetup:
             raise PeerError('INVALID_REQUEST', 'Only Windows services use an application log file')
         if kind == 'systemd':
             unit = SystemUnitDriver.configured_unit(target, host_permissions=True)
-            if unit.get('ActiveState') != 'active' or int(unit.get('MainPID', 0)) <= 0:
+            if not SystemUnitDriver.adoptable(unit):
                 raise PeerError('SERVICE_STOPPED', 'The service is no longer running')
             permissions = SystemUnitDriver.delegation_status(target, host_permissions=True)
             from ..host_service_access import account_name, enable_command

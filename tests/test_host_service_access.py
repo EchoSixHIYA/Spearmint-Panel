@@ -87,6 +87,13 @@ class HostServiceTest(unittest.TestCase):
             self.assertTrue(service.managed)
             self.assertEqual(service.id, observed['id'])
 
+    def test_retained_oneshot_can_be_managed_without_main_process(self):
+        unit = dict(INFO, MainPID='0', Type='oneshot', Result='success', SubState='exited', RemainAfterExit='yes')
+        ready = {'ready': True, 'listed_actions': dict.fromkeys(('start', 'stop', 'restart'), True), 'listed_logs': True}
+        with patch.object(SystemUnitDriver, 'configured_unit', return_value=unit), patch.object(SystemUnitDriver, 'delegation_status', return_value=ready):
+            self.assertTrue(self.setup.inspect_target(Target(kind='systemd', target=UNIT))['ready'])
+            self.assertTrue(self.setup.take_over(self.actor, Takeover(kind='systemd', target=UNIT, name='Meet'))['service']['managed'])
+
     def test_legacy_exact_sudo_delegations_remain_supported(self):
         def capture(argv, **kwargs):
             return Capture(1, b'', b'access requires a delegation', False) if argv[0] in {'/usr/bin/journalctl', '/usr/bin/pkcheck'} else Capture(0, b'', b'', False)

@@ -12,7 +12,7 @@ from .catalog import ACTIONS, Service, register
 from .host import Capture, HostError, HostTimeout, capture, local_docker_command
 from .state import State, StateError
 from .systemd_compat import literal_arguments
-from . import host_service_access, workload_log
+from . import host_service_access, systemd_compose, workload_log
 from .workload_log import LOG_LIMIT
 
 
@@ -106,7 +106,9 @@ class ProcessDriver:
             raise HostError("Cannot verify the workload cgroup") from exc
 
     def inspect(self, service: Service) -> Observation:
-        unit = self.unit(service)
+        return self.observe_unit(self.unit(service))
+
+    def observe_unit(self, unit: dict[str, str]) -> Observation:
         if not unit:
             return Observation("stopped")
         active = unit.get("ActiveState")
@@ -210,6 +212,32 @@ class ProcessDriver:
 class SystemUnitDriver(ProcessDriver):
     ctl = ["/usr/bin/systemctl", "--system", "--no-ask-password", "--no-pager"]
     sudo = ["/usr/bin/sudo", "-n", "--"]
+    retained_fields = "Id,Type,RemainAfterExit,LoadState,ActiveState,SubState,Transient,Result,MainPID"
+    unit_fields = ProcessDriver.unit_fields + ",Type,RemainAfterExit,SubState,ExecStart"
+
+    def __init__(self, docker_socket: Path | None = None):
+        super().__init__()
+        self.docker_socket = docker_socket
+
+    @staticmethod
+    def retained(unit: dict[str, str]) -> bool:
+        return (unit.get('Type') == 'oneshot' and unit.get('RemainAfterExit') == 'yes'
+                and unit.get('ActiveState') == 'active' and unit.get('SubState') == 'exited'
+                and unit.get('Result') == 'success' and unit.get('MainPID') == '0')
+
+    @classmethod
+    def adoptable(cls, unit):
+        return cls.retained(unit) or (unit.get('ActiveState') == 'active' and int(unit.get('MainPID', 0)) > 0)
+
+    def inspect(self, service: Service) -> Observation:
+        unit = self.unit(service)
+        if not self.retained(unit):
+            return self.observe_unit(unit)
+        name = systemd_compose.project(unit)
+        message, health = ('systemd · active (exited)', None)
+        if name and self.docker_socket:
+            message, health = systemd_compose.summary(self.docker_socket, name)
+        return Observation('running', message, health, unit.get('InvocationID') or unit.get('ActiveEnterTimestampMonotonic'))
 
     @staticmethod
     def allowed_units() -> set[str]:
@@ -221,18 +249,37 @@ class SystemUnitDriver(ProcessDriver):
 
     @classmethod
     def running_units(cls) -> set[str]:
-        result = capture([*cls.ctl, 'list-units', '--type=service', '--state=running', '--plain', '--no-legend', '--full'],
+        result = capture([*cls.ctl, 'list-units', '--type=service', '--state=running,exited', '--plain', '--no-legend', '--full'],
                          limit=128 * 1024)
         if result.code or result.truncated:
             raise HostError('Cannot read the running systemd services')
-        names = (line.split()[0] for line in result.stdout.decode('utf-8', 'replace').splitlines() if line.strip())
-        return {name for name in names if SYSTEM_UNIT.fullmatch(name)}
+        running, exited = set(), []
+        for line in result.stdout.decode('utf-8', 'replace').splitlines():
+            fields = line.split(None, 4)
+            if len(fields) < 4 or not SYSTEM_UNIT.fullmatch(fields[0]) or fields[1:3] != ['loaded', 'active']:
+                continue
+            if fields[3] == 'running':
+                running.add(fields[0])
+            elif fields[3] == 'exited':
+                exited.append(fields[0])
+        # Check retained units in batches. Do not list completed transient jobs.
+        for pos in range(0, len(exited), 64):
+            batch = exited[pos:pos + 64]
+            details = capture([*cls.ctl, 'show', '--property', cls.retained_fields, *batch], limit=128 * 1024)
+            if details.truncated:
+                continue
+            for block in details.stdout.decode('utf-8', 'replace').split('\n\n'):
+                unit = dict(s.split('=', 1) for s in block.splitlines() if '=' in s)
+                if (unit.get('Id') in batch and unit.get('LoadState') == 'loaded'
+                        and unit.get('Transient') == 'no' and cls.retained(unit)):
+                    running.add(unit['Id'])
+        return running
 
     @classmethod
     def configured_unit(cls, target: str, *, timeout: float = 4, host_permissions: bool = False) -> dict[str, str]:
         if not SYSTEM_UNIT.fullmatch(target) or (not host_permissions and target not in cls.allowed_units()):
             raise HostError("The system service is outside this node's configured unit list")
-        result = capture([*cls.ctl, "show", "--property", "Id," + cls.unit_fields, target], timeout=timeout)
+        result = capture([*cls.ctl, "show", "--property", "Id," + cls.unit_fields, target], timeout=timeout, limit=128 * 1024)
         unit = dict(line.split("=", 1) for line in result.stdout.decode("utf-8", "replace").splitlines() if "=" in line)
         if result.code or result.truncated or unit.get("Id") != target or unit.get("LoadState") != "loaded" or unit.get("Transient") != "no":
             raise HostError("Cannot identify the configured systemd service")
@@ -351,7 +398,22 @@ class SystemUnitDriver(ProcessDriver):
             raise HostError("systemd could not complete the delegated service action")
 
     def logs(self, service: Service, tail: int) -> LogSnapshot:
-        self.unit(service)
+        unit = self.unit(service)
+        name = systemd_compose.project(unit) if unit.get('Type') == 'oneshot' and self.docker_socket else None
+        if not name:
+            return self.journal(service, tail)
+        try:
+            journal = self.journal(service, tail)
+        except HostError:
+            journal = None
+        try:
+            return systemd_compose.combined_logs(self.docker_socket, name, tail, journal)
+        except HostError:
+            if journal is None:
+                raise
+            return journal
+
+    def journal(self, service: Service, tail: int) -> LogSnapshot:
         journal = self.journal_arguments(service.target)
         if host_service_access.available():
             answer = host_service_access.request('logs', service.target)

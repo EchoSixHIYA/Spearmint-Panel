@@ -406,7 +406,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
     build, packaged_web, package_digest = running_build()
     package = {'package_checksums_sha256': package_digest} if package_digest is not None else {}
     controller = Controller(store, drivers if drivers is not None else {
-        "process": process_driver(store), "docker": DockerDriver(config.docker_socket),
+        "process": process_driver(store, config.docker_socket), "docker": DockerDriver(config.docker_socket),
     })
     metrics = Metrics(config.state_dir)
     enrollment_policy = mesh_enrollment.load_policy(store)

@@ -4,12 +4,13 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { ApiError, api, type Session } from './api'
 import { useConsole } from './console-data'
-import { bytes, Icon, Loading, Notice, Panel, Tabs } from './ui'
+import { bytes, Icon, Loading, Modal, Notice, Panel, Tabs } from './ui'
+import { capturePaste, inputChunk, isPasteKey, pasteText } from './terminal-input'
 import { allowNavigation, useUnsavedChanges } from './navigation-guard'
 import '@xterm/xterm/css/xterm.css'
 import './quick-ssh.css'
 
-type Connection = { target: string; id: string; name: string; graftChannel?: string }
+type Connection = { target: string; id: string; name: string; graftChannel?: string; loginAccount?: string }
 type Exchange = { data: string; offset: number; sequence: number; ended: boolean }
 type FileEntry = { name: string; path: string; directory: boolean; size: number; modified: number; version: string }
 type Directory = { path: string; parent: string | null; items: FileEntry[]; next_offset: number | null; drives: string[] }
@@ -25,6 +26,7 @@ function decode(data: string) {
 }
 function terminalError(failure: unknown) {
   if (failure instanceof ApiError) {
+    if (failure.code === 'HOST_LOGIN_UNAVAILABLE') return uiText("目标节点未提供系统登录。")
     if (failure.code === 'TERMINAL_CLOSED') return uiText("终端会话已结束，请重新连接。")
     if (failure.code === 'UNSUPPORTED_METHOD' || failure.status === 404) return uiText("目标节点需要先通过 Grove 群组更新升级，才能打开快速 SSH。")
     if (failure.code === 'HOST_PERMISSION') return uiText("目标节点的运行账号没有访问该文件的权限。")
@@ -75,8 +77,8 @@ export default function QuickSSH({ targetId, visible, onRetain }: { targetId: st
     openingController.current = controller
     const next = { target: node.id, id: crypto.randomUUID().replaceAll('-', ''), name: node.name, graftChannel: node.peer?.graft ? node.peer.connection_id : undefined }
     try {
-      await request(next, session, 'open', { columns: 100, rows: 28 }, controller.signal)
-      if (!controller.signal.aborted) setConnection(next)
+      const opened = await request<{ login_account?: string }>(next, session, 'open', { columns: 100, rows: 28 }, controller.signal)
+      if (!controller.signal.aborted) setConnection({ ...next, loginAccount: opened.login_account })
       else void request(next, session, 'close', {}).catch(() => {})
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -108,17 +110,85 @@ export default function QuickSSH({ targetId, visible, onRetain }: { targetId: st
 }
 
 function SSHWorkspace({ connection, visible, close }: { connection: Connection; visible: boolean; close: () => void }) {
+  const [tab, setTab] = useState('terminal')
+  const [started, setStarted] = useState(false)
+  const [ended, setEnded] = useState(false)
+  const items = [{ id: 'terminal', label: uiText("终端") }]
+  if (connection.loginAccount) items.push({ id: 'login', label: uiText("系统登录") })
+  items.push({ id: 'files', label: uiText("文件") })
+  return <div className="quick-ssh-workspace">
+    <Tabs label={uiText("终端工作区")} current={tab} onChange={id => {
+      if (id === 'login') setStarted(true)
+      setTab(id)
+    }} items={items} />
+    <div hidden={tab !== 'terminal'}>
+      <ShellPane connection={connection} visible={visible && tab === 'terminal'} close={close} onEnd={() => setEnded(true)} />
+    </div>
+    {started && <div hidden={tab !== 'login'}>
+      <SystemLogin parent={connection} visible={visible && tab === 'login'} close={() => { setStarted(false); setTab('terminal') }} />
+    </div>}
+    {!ended && <div hidden={tab !== 'files'}><FileBrowser connection={connection} visible={visible} /></div>}
+  </div>
+}
+
+function SystemLogin({ parent, visible, close }: { parent: Connection; visible: boolean; close: () => void }) {
   const { session, onUnauthorized } = useConsole()
+  const [connection, setConnection] = useState<Connection>()
+  const [error, warn] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    const next = { ...parent, id: crypto.randomUUID().replaceAll('-', '') }
+    void request(next, session, 'open', { columns: 100, rows: 28, system_login: true }, controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) setConnection(next)
+        else void request(next, session, 'close', {}).catch(() => {})
+      }).catch(failure => {
+        if (!controller.signal.aborted) {
+          if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
+          else warn(terminalError(failure))
+        }
+        void request(next, session, 'close', {}).catch(() => {})
+      })
+    return () => controller.abort()
+  }, [parent])
+  return error ? <Notice tone="amber">{error} <button className="btn btn-secondary" onClick={close}>{uiText("关闭")}</button></Notice>
+    : connection ? <ShellPane connection={connection} visible={visible} close={close} systemLogin />
+      : <Loading label={uiText("正在连接目标节点…")} />
+}
+
+function ShellPane({ connection, visible, close, systemLogin, onEnd }: {
+  connection: Connection; visible: boolean; close: () => void; systemLogin?: boolean; onEnd?: () => void
+}) {
+  const { session, onUnauthorized } = useConsole()
+  const current = useRef({ session, onUnauthorized, onEnd })
+  current.current = { session, onUnauthorized, onEnd }
   const container = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal | null>(null)
   const [error, setError] = useState('')
   const [ended, setEnded] = useState(false)
   const [closing, setClosing] = useState(false)
-  const [tab, setTab] = useState('terminal')
+  const [draft, setDraft] = useState<string>()
   const foreground = useRef(visible)
   const released = useRef(false)
   const closingRequest = useRef(false)
   foreground.current = visible
+
+  function insert(text: string, confirmed = false) {
+    if (!terminal.current || released.current || closingRequest.current || !foreground.current) return
+    const value = pasteText(text)
+    if (!confirmed && value.includes('\n') && !terminal.current.modes.bracketedPasteMode) {
+      setDraft(value)
+      return
+    }
+    setDraft(undefined)
+    if (value) terminal.current.paste(value)
+    terminal.current.focus()
+  }
+
+  async function pasteClipboard() {
+    try { insert(await navigator.clipboard.readText()) }
+    catch { if (foreground.current) setDraft('') }
+  }
 
   async function closeSession() {
     if (closingRequest.current || !allowNavigation()) return
@@ -137,17 +207,22 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
   }
 
   useEffect(() => {
-    if (!visible || tab !== 'terminal') return
+    if (!visible) { setDraft(undefined); return }
+    if (draft !== undefined) return
     const frame = requestAnimationFrame(() => terminal.current?.focus())
     return () => cancelAnimationFrame(frame)
-  }, [visible, tab])
+  }, [visible, draft !== undefined])
 
   useEffect(() => {
     const term = new Terminal({ cursorBlink: true, fontFamily: '"Courier Prime", Consolas, monospace', fontSize: 14,
       scrollback: 5000, theme: { background: '#102a24', foreground: '#e5f1e8', cursor: '#9dd7b5', selectionBackground: '#427661' } })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    term.open(container.current!)
+    const host = container.current!
+    term.open(host)
+    term.attachCustomKeyEventHandler(event => !isPasteKey(event))
+    const paste = (event: ClipboardEvent) => capturePaste(event, insert)
+    host.addEventListener('paste', paste, true)
     if (container.current?.clientWidth) fit.fit()
     terminal.current = term
     let stopped = false, offset = 0, sequence = 0, pending = '', inflight = '', failures = 0
@@ -168,12 +243,12 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
       if (stopped || running) return
       running = true
       if (!inflight && pending) {
-        inflight = Array.from(pending).slice(0, 1000).join('')
+        inflight = inputChunk(pending)
         pending = pending.slice(inflight.length)
         sequence += 1
       }
       try {
-        const output = await request<Exchange>(connection, session, 'exchange', { offset, sequence,
+        const output = await request<Exchange>(connection, current.current.session, 'exchange', { offset, sequence,
           data: encode(new TextEncoder().encode(inflight)), columns: Math.max(2, Math.min(500, term.cols)),
           rows: Math.max(2, Math.min(250, term.rows)) }, controller.signal)
         if (stopped) return
@@ -182,12 +257,12 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
         if (output.data) await new Promise<void>(resolve => term.write(decode(output.data), resolve))
         offset = output.offset
         if (output.ended) {
-          stopped = true; setEnded(true)
+          stopped = true; setEnded(true); current.current.onEnd?.()
           if (!closingRequest.current) disconnect()
         } else schedule(pending || output.data ? 0 : foreground.current ? 80 : 1000)
       } catch (failure) {
         if (stopped) return
-        if (failure instanceof ApiError && failure.status === 401) onUnauthorized()
+        if (failure instanceof ApiError && failure.status === 401) current.current.onUnauthorized()
         const transient = !(failure instanceof ApiError) || RETRYABLE_EXCHANGE.has(failure.code ?? '')
           || (!failure.code && failure.status >= 500)
         if (transient) {
@@ -196,7 +271,7 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
           schedule(Math.min(failures * 500, 2500))
         } else {
           setError(terminalError(failure)); stopped = true
-          if (failure.code === 'TERMINAL_CLOSED') { released.current = true; setEnded(true) }
+          if (failure.code === 'TERMINAL_CLOSED') { released.current = true; setEnded(true); current.current.onEnd?.() }
         }
       } finally { running = false }
     }
@@ -205,31 +280,42 @@ function SSHWorkspace({ connection, visible, close }: { connection: Connection; 
       released.current = true
       const path = `/api/v1/peers/${connection.target}/terminal/${connection.id}/close`
       void fetch(path, { method: 'POST', credentials: 'same-origin', keepalive: true,
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token }, body: '{}' }).catch(() => {})
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': current.current.session.csrf_token }, body: '{}' }).catch(() => {})
     }
     window.addEventListener('pagehide', disconnect)
     schedule(0)
     return () => {
       stopped = true; controller.abort(); window.clearTimeout(timer)
+      host.removeEventListener('paste', paste, true)
       input.dispose(); observer.disconnect(); terminal.current = null; term.dispose()
       window.removeEventListener('pagehide', disconnect); disconnect()
     }
-  }, [connection, session, onUnauthorized])
+  }, [connection])
 
-  return <div className="quick-ssh-workspace">
-    <Tabs label={uiText("终端工作区")} current={tab} onChange={setTab} items={[{ id: 'terminal', label: uiText("终端") }, { id: 'files', label: uiText("文件") }]} />
-    <div hidden={tab !== 'terminal'}>
-    <Panel className="quick-ssh-console" title={uiText("{0} · 终端", connection.name)} action={<div className="button-row">
+  return <Panel className="quick-ssh-console" title={systemLogin ? connection.loginAccount + '@' + connection.name : uiText("{0} · 终端", connection.name)} action={<div className="button-row">
+      <button type="button" className="btn btn-secondary" disabled={ended || closing} onClick={() => void pasteClipboard()}>
+        <Icon name="copy" size={14} />{uiText("粘贴")}
+      </button>
       <button className="btn btn-secondary" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}>{uiText("清屏")}</button>
       <button className="btn btn-secondary" disabled={closing} onClick={() => void closeSession()}>{ended ? uiText("关闭已结束的会话") : closing ? uiText("正在断开…") : uiText("断开连接")}</button>
     </div>}>
       {error && <Notice tone="amber">{error}</Notice>}
+      {systemLogin && !ended && <p className="muted">{uiText("通过节点本机 SSH 登录系统账号，sudo 权限由目标系统决定。")}</p>}
+      {!systemLogin && connection.loginAccount && <p className="muted">{uiText("需要 sudo 时，请切换到「系统登录」。")}</p>}
       {ended && !error && <p className="muted">{uiText("终端会话已结束。")}</p>}
       <div className="quick-ssh-terminal" ref={container} aria-label={uiText("{0} 交互终端", connection.name)} />
+      {visible && !ended && draft !== undefined && <Modal title={uiText("粘贴到终端")} onClose={() => setDraft(undefined)}>
+        <div className="stack">
+          <p>{uiText("请核对要发送的内容。多行命令可能立即执行。")}</p>
+          <textarea autoFocus className="input quick-ssh-editor" spellCheck={false} autoComplete="off"
+            aria-label={uiText("粘贴到终端")} value={draft} onChange={event => setDraft(event.target.value)} />
+          <div className="button-row">
+            <button className="btn btn-secondary" onClick={() => setDraft(undefined)}>{uiText("取消")}</button>
+            <button className="btn btn-primary" disabled={!pasteText(draft)} onClick={() => insert(draft, true)}>{uiText("确认粘贴")}</button>
+          </div>
+        </div>
+      </Modal>}
     </Panel>
-    </div>
-    {!ended && <div hidden={tab !== 'files'}><FileBrowser connection={connection} visible={visible} /></div>}
-  </div>
 }
 
 function FileBrowser({ connection, visible }: { connection: Connection; visible: boolean }) {

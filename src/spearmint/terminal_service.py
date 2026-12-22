@@ -1,6 +1,7 @@
 """Interactive sessions carried by the authenticated Grove Mesh."""
 from contextlib import suppress
 from dataclasses import dataclass, field
+from hashlib import sha256
 import os
 from pathlib import Path
 from threading import Condition, Lock, Thread
@@ -11,7 +12,7 @@ from .peer.protocol import PeerError, parse_b64, wire_b64
 from .peer.service_setup import LocalAdmin
 from .state import audit
 from .terminal_files import Upload, directory, path_for, read_file
-from .terminal_host import open_terminal
+from .terminal_host import login_account, open_terminal
 
 
 METHOD = 'grove.terminal.v1'
@@ -38,7 +39,8 @@ class TerminalSession:
     buffer: bytearray = field(default_factory=bytearray)
     base: int = 0
     sequence: int = 0
-    last_input: bytes = b''
+    last_digest: bytes = b''
+    system_login: bool = False
     ended: bool = False
     closed: bool = False
     condition: Condition = field(default_factory=Condition)
@@ -102,8 +104,8 @@ class TerminalSession:
             if sequence == self.sequence + 1 and data:
                 self.backend.write(data)
                 self.sequence = sequence
-                self.last_input = data
-            elif sequence != self.sequence or (data and data != self.last_input):
+                self.last_digest = sha256(data).digest()
+            elif sequence != self.sequence or (data and sha256(data).digest() != self.last_digest):
                 raise PeerError('CONFLICT', 'Terminal input sequence changed')
             if not self.ended:
                 self.backend.resize(columns, rows)
@@ -197,16 +199,23 @@ class TerminalService:
                 if session is not None and session.owner != key:
                     raise PeerError('DENIED', 'The terminal belongs to another login session')
                 if action == 'open':
-                    if body.keys() != {'columns', 'rows'} or not integer(body['columns'], 2, 500) or not integer(body['rows'], 2, 250):
+                    login = body.get('system_login', False)
+                    if (body.keys() - {'columns', 'rows', 'system_login'} or type(login) is not bool
+                            or not integer(body.get('columns'), 2, 500) or not integer(body.get('rows'), 2, 250)):
                         raise PeerError('INVALID_REQUEST', 'Invalid terminal dimensions')
+                    account_name = login_account()
+                    if login and not account_name:
+                        raise PeerError('HOST_LOGIN_UNAVAILABLE', 'System login unavailable')
+                    if session is not None and session.system_login != login:
+                        raise PeerError('CONFLICT', 'Terminal mode changed')
                     if session is None:
                         account_key = account[:2] if isinstance(actor, GroveServiceAdmin) else account
                         if (len(self.sessions) >= MAX_SESSIONS
                                 or sum(item.owner[0] == source for item in self.sessions.values()) >= SESSIONS_PER_SOURCE
                                 or sum(item.account == account_key for item in self.sessions.values()) >= SESSIONS_PER_ACCOUNT):
                             raise PeerError('BUSY', 'Close an existing terminal before opening another')
-                        backend = open_terminal(body['columns'], body['rows'])
-                        session = TerminalSession(key, backend, actor)
+                        backend = open_terminal(body['columns'], body['rows'], login)
+                        session = TerminalSession(key, backend, actor, system_login=login)
                         if source.startswith('graft:'):
                             session.expires = monotonic() + GRAFT_IDLE_SECONDS
                         session.start()
@@ -214,12 +223,13 @@ class TerminalService:
                             with self.state.connect(write=True) as db:
                                 actor.require(db)
                                 audit(db, actor.actor.operation_actor if isinstance(actor, LocalAdmin) else actor.operation_actor,
-                                      source, 'terminal.opened', identifier)
+                                      source, 'terminal.system_login' if login else 'terminal.opened', identifier)
                         except BaseException:
                             session.close()
                             raise
                         self.sessions[identifier] = session
-                    return {'session': identifier, 'home': str(Path.home()), 'shell': 'cmd' if os.name == 'nt' else 'shell'}
+                    return {'session': identifier, 'home': str(Path.home()), 'shell': 'cmd' if os.name == 'nt' else 'shell',
+                            'login_account': account_name}
                 if action == 'close':
                     if body:
                         raise PeerError('INVALID_REQUEST', 'Invalid terminal close request')

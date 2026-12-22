@@ -1,4 +1,12 @@
 {
+  "系统登录": ["系统登录", "系统登录", "System login", "System login"],
+  "目标节点未提供系统登录。": ["目标节点未提供系统登录。", "目标植株未提供系统登录。", "System login is unavailable on this node.", "System login is unavailable on this plant."],
+  "通过节点本机 SSH 登录系统账号，sudo 权限由目标系统决定。": ["通过节点本机 SSH 登录系统账号，sudo 权限由目标系统决定。", "通过植株本机 SSH 登录系统账号，sudo 权限由目标系统决定。", "Sign in via SSH on the node. The host controls sudo access.", "Sign in via SSH on the plant. The host controls sudo access."],
+  "需要 sudo 时，请切换到「系统登录」。": ["需要 sudo 时，请切换到「系统登录」。", "需要 sudo 时，请切换到「系统登录」。", "For sudo, switch to System login.", "For sudo, switch to System login."],
+  "粘贴": ["粘贴", "粘贴", "Paste", "Paste"],
+  "粘贴到终端": ["粘贴到终端", "粘贴到终端", "Paste into terminal", "Paste into terminal"],
+  "确认粘贴": ["确认粘贴", "确认粘贴", "Confirm paste", "Confirm paste"],
+  "请核对要发送的内容。多行命令可能立即执行。": ["请核对要发送的内容。多行命令可能立即执行。", "请核对要发送的内容。多行命令可能立即执行。", "Review the text before pasting. Multiple commands may run immediately.", "Review the text before pasting. Multiple commands may run immediately."],
   "EVERYTHING IS CONNECTED": ["万物互联", "万物互联", "EVERYTHING IS CONNECTED", "EVERYTHING IS CONNECTED"],
   "Welcome back": ["欢迎回到", "欢迎回到", "Welcome back", "Welcome back"],
   "to your cluster.": ["你的集群。", "你的花园。", "to your cluster.", "to your Grove."],
