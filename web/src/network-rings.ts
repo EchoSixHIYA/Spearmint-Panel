@@ -31,6 +31,25 @@ function box(id: string, x: number, y: number, height: number) {
 }
 type Card = ReturnType<typeof box>
 
+// Greedy placement can strand the last child on the far side of another
+// branch. Match the occupied slots to the cyclic order of the parents,
+// choosing the rotation with the smallest total angular displacement.
+function orderBranches(slots: { id: string; angle: number }[], bearing: (id: string) => number) {
+  if (slots.length < 2 || bearing(slots[0].id) === bearing(slots.at(-1)!.id)) return
+  const ids = slots.map(s => s.id)
+  slots.sort((a, b) => a.angle - b.angle)
+  let best = Infinity, offset = 0
+  for (let start = 0; start < slots.length; start++) {
+    let score = 0
+    for (let i = 0; i < slots.length; i++) {
+      const delta = Math.abs(slots[(start + i) % slots.length].angle - bearing(ids[i]))
+      score += Math.min(delta, turn - delta) ** 2
+    }
+    if (score < best) { best = score; offset = start }
+  }
+  ids.forEach((id, i) => { slots[(offset + i) % slots.length].id = id })
+}
+
 export function ringLayout(current: string, depths: ReadonlyMap<string, number>, links: readonly Link[], portrait = false) {
   const parents = new Map<string, string>()
   for (const { from, to } of links) {
@@ -67,6 +86,7 @@ export function ringLayout(current: string, depths: ReadonlyMap<string, number>,
       const apart = (a: Point, b: Point) => Math.abs(a.x - b.x) >= dx - .01 || Math.abs(a.y - b.y) >= dy - .01
       let free = candidates.filter(p => placed.every(q => apart(p, q)))
       const batch = members.slice(offset, offset + capacity)
+      const occupied = []
       for (const [i, id] of batch.entries()) {
         if (!free.length) break
         // Spread hubs across opposing quadrants, leaving room for their children.
@@ -74,10 +94,14 @@ export function ringLayout(current: string, depths: ReadonlyMap<string, number>,
           ? i * turn / hubs - Math.PI / 4 : i * turn / batch.length)
         const closest = free.reduce((best, p) =>
           Math.cos(p.angle - desired) > Math.cos(best.angle - desired) ? p : best)
-        angles.set(id, closest.angle)
-        placed.push({ id, x: closest.x, y: closest.y })
+        occupied.push({ id, ...closest })
         free = free.filter(p => apart(p, closest))
         offset++
+      }
+      orderBranches(occupied, bearing)
+      for (const { id, angle, x, y } of occupied) {
+        angles.set(id, angle)
+        placed.push({ id, x, y })
       }
     }
   }
@@ -100,8 +124,30 @@ function port(card: Card, toward: Point) {
   return { x: card.x + t * x, y: card.y + t * y }
 }
 
-// Most branches have direct sight of their parent. For a cross-link or an overflow
-// ring, find a free corridor on a shared grid, then remove unnecessary bends.
+// Test the visible strokes, not the rays to the card centers. Even parallel
+// strokes need room for the arrowheads on either side of their centerline.
+const clearance = 10
+const bendPenalty = 6, crowdingPenalty = 100
+
+function near(p: Point, a: Point, b: Point) {
+  const x = b.x - a.x, y = b.y - a.y
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.y - a.y) * y) / (x * x + y * y || 1)))
+  return (p.x - a.x - t * x) ** 2 + (p.y - a.y - t * y) ** 2 < clearance ** 2
+}
+
+function side(a: Point, b: Point, p: Point) {
+  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+}
+
+function conflict(a: Point, b: Point, c: Point, d: Point) {
+  if (Math.max(a.x, b.x) + clearance < Math.min(c.x, d.x) || Math.max(c.x, d.x) + clearance < Math.min(a.x, b.x)
+    || Math.max(a.y, b.y) + clearance < Math.min(c.y, d.y) || Math.max(c.y, d.y) + clearance < Math.min(a.y, b.y)) return 0
+  if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return 2
+  return near(a, c, d) || near(b, c, d) || near(c, a, b) || near(d, a, b) ? 1 : 0
+}
+
+const length = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
+
 export function ringWires(layout: ReturnType<typeof ringLayout>, links: readonly Link[]) {
   const { cards, width, height } = layout
   const byId = new Map(cards.map((c, i) => [c.id, i]))
@@ -168,13 +214,64 @@ export function ringWires(layout: ReturnType<typeof ringLayout>, links: readonly
     }
     return path
   }
-  return new Map(links.flatMap(({ from, to }) => {
-    const start = byId.get(from), end = byId.get(to)
-    if (start == null || end == null || start === end) return []
-    const line = route(start, end)
-    if (!line.length) return []
-    line[0] = port(cards[start], line[1])
-    line[line.length - 1] = port(cards[end], line.at(-2)!)
-    return [[from + '/' + to, line] as const]
-  }))
+  // Group grid searches by hub. Geometry must not depend on the order or
+  // direction in which peers reported the same links.
+  const jobs = links.flatMap(({ from, to }) => {
+    const i = byId.get(from), j = byId.get(to)
+    if (i == null || j == null || i === j) return []
+    return [{ start: Math.min(i, j), end: Math.max(i, j), key: from + '/' + to, reverse: i > j }]
+  }).sort((a, b) => a.start - b.start || a.end - b.end)
+  const paths = jobs.map(job => ({ ...job, path: route(job.start, job.end),
+    span: length(cards[job.start], cards[job.end]) }))
+  // Reserve short direct branches first. Longer branches can then fan out
+  // around them instead of following the same shortest grid corridor.
+  paths.sort((a, b) => Number(a.path.length > 2) - Number(b.path.length > 2) || a.span - b.span)
+  const wires = new Map<string, Point[]>()
+  const segments: [Point, Point][] = []
+  for (const { start, end, key, reverse, path, span } of paths) {
+    if (!path.length) continue
+    const a = cards[start], b = cards[end]
+    let best: Point[] = [], cost = Infinity
+    function consider(line: Point[]) {
+      let score = (line.length - 2) * bendPenalty
+      for (let i = 1; i < line.length; i++) score += length(line[i - 1], line[i])
+      if (score >= cost) return
+      line[0] = port(a, line[1])
+      line[line.length - 1] = port(b, line.at(-2)!)
+      for (let i = 1; i < line.length; i++) {
+        for (const [c, d] of segments) {
+          score += crowdingPenalty * conflict(line[i - 1], line[i], c, d)
+          if (score >= cost) return
+        }
+      }
+      best = line
+      cost = score
+    }
+    consider(path)
+    if (cost > span) {
+      // Sample both sides of the chord. Keep the grid route as a fallback
+      // through dense groups where a single bend cannot clear all cards.
+      const x = b.x - a.x, y = b.y - a.y
+      function bend(p: Point) {
+        if (p.x < 8 || p.y < 8 || p.x > width - 8 || p.y > height - 8) return
+        if (length(a, p) + length(p, b) + bendPenalty >= cost) return
+        if ((a.x - p.x) * (b.x - p.x) + (a.y - p.y) * (b.y - p.y) > 0) return
+        if (cards.some(c => (c !== a && segmentBlocked(a, p, c)) || (c !== b && segmentBlocked(p, b, c)))) return
+        consider([a, p, b])
+      }
+      for (const offset of [12, -12, 24, -24, 48, -48, 96, -96, 144, -144]) {
+        for (const t of [.5, .25, .75]) {
+          bend({ x: a.x + x * t - y * offset / span, y: a.y + y * t + x * offset / span })
+        }
+      }
+      if (cost >= span + crowdingPenalty) {
+        for (const c of cards) if (c !== a && c !== b && segmentBlocked(a, b, c)) {
+          for (const x of [c.left - 12, c.right + 12]) for (const y of [c.top - 12, c.bottom + 12]) bend({ x, y })
+        }
+      }
+    }
+    for (let i = 1; i < best.length; i++) segments.push([best[i - 1], best[i]])
+    wires.set(key, reverse ? best.reverse() : best)
+  }
+  return wires
 }

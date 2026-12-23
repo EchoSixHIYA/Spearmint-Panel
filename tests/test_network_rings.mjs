@@ -3,6 +3,24 @@ import { test } from 'node:test'
 import { graphLayers, segmentBlocked } from '../web/src/network-geometry.ts'
 import { ringLayout, ringWires } from '../web/src/network-rings.ts'
 
+function checkNoCrossings(wires) {
+  const side = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+  const segments = []
+  for (const [id, points] of wires) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      for (const [key, c, d] of segments) {
+        if (key === id) continue
+        assert.ok(side(a, b, c) * side(a, b, d) > 0 || side(c, d, a) * side(c, d, b) > 0
+          || Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x)
+          || Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y),
+        id + ' touches or crosses ' + key)
+      }
+      segments.push([id, a, b])
+    }
+  }
+}
+
 function check(parents, extra = [], portrait = false) {
   const links = parents.flatMap((p, i) => p == null ? [] : [{ from: String(p), to: String(i + 1) }]).concat(extra)
   const nodes = Array.from({ length: parents.length + 1 }, (_, i) => String(i))
@@ -61,4 +79,40 @@ test('large star networks preserve every connection around intervening cards', (
 
 test('multiple hops and same-ring cross-links avoid every other card', () => {
   check(Array.from({ length: 65 }, (_, i) => Math.floor(i / 4)), [{ from: '1', to: '3' }, { from: '6', to: '14' }])
+})
+
+test('outer branches keep their parent order on both wide and tall rings', () => {
+  const parents = [0, 1, 2, 3, 1, 5, 5, 2, 6, 7, 6, 4]
+  const links = parents.map((p, i) => ({ from: String(p), to: String(i + 1) }))
+  for (const portrait of [false, true]) {
+    const layout = check(parents, [], portrait)
+    const wires = ringWires(layout, links)
+    checkNoCrossings(wires)
+    const reversed = ringWires(layout, links.toReversed().map(({ from, to }) => ({ from: to, to: from })))
+    for (const { from, to } of links) {
+      assert.deepEqual(reversed.get(to + '/' + from), wires.get(from + '/' + to).toReversed())
+    }
+  }
+})
+
+test('the Beijing detour clears the Hong Kong branch as cards shift relative to the routing grid', () => {
+  // Measured at 112% zoom. The company server blocks the lower corridor.
+  const centers = { sh: [662, 294], bj: [208, 176], hk: [469, 157], nas: [995, 241],
+    desktop: [729, 176], us: [810, 59], gateway: [572, 410], server: [389, 282] }
+  const links = [['sh', 'bj'], ['sh', 'hk'], ['sh', 'desktop'], ['desktop', 'us'], ['sh', 'nas'],
+    ['gateway', 'sh'], ['gateway', 'server']].map(([from, to]) => ({ from, to }))
+  for (let dx = 0; dx < 16; dx++) for (let dy = 0; dy < 16; dy++) {
+    const cards = Object.entries(centers).map(([id, [cx, cy]]) => {
+      const x = (cx + dx) / 1.12, y = (cy + dy) / 1.12
+      return { id, x, y, left: x - 84, right: x + 84, top: y - 26, bottom: y + 26, width: 168, height: 52 }
+    })
+    const wires = ringWires({ cards, width: 1050, height: 500 }, links)
+    assert.equal(wires.size, links.length)
+    checkNoCrossings(wires)
+    const line = wires.get('sh/bj')
+    assert.ok(line.length <= 3)
+    for (const c of cards) if (!['sh', 'bj'].includes(c.id)) {
+      for (let i = 1; i < line.length; i++) assert.ok(!segmentBlocked(line[i - 1], line[i], c))
+    }
+  }
 })
