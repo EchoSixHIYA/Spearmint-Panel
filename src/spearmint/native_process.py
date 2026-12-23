@@ -4,6 +4,7 @@ import json
 import locale
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -109,10 +110,87 @@ def write_status(path: Path, status: dict) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def windows_supervisor_locked(path: Path) -> bool:
+    """Check the mandatory byte lock without competing with a supervisor for it."""
+    import msvcrt
+    import pywintypes
+    import win32file
+    import winerror
+
+    try:
+        private_path(path, 0o600)
+        with path.open("rb") as stream:
+            win32file.ReadFile(msvcrt.get_osfhandle(stream.fileno()), 1)
+    except FileNotFoundError:
+        return False
+    except pywintypes.error as error:
+        if error.winerror == winerror.ERROR_LOCK_VIOLATION:
+            return True
+        raise HostError("Cannot verify the workload supervisor lock") from error
+    return False
+
+
+def supervisor_executable(candidate: Path, current: Path) -> bool:
+    # An upgrade leaves existing workloads under the previous release's supervisor.
+    if candidate == current:
+        return True
+    return (getattr(sys, 'frozen', False) and candidate.name.casefold() == current.name.casefold()
+            and candidate.parent.parent == current.parent.parent
+            and current.parent.parent.name == 'releases'
+            and re.fullmatch('[0-9a-f]{40}', candidate.parent.name) is not None)
+
+
+def matches_windows_child(child: psutil.Process, spec: dict) -> bool:
+    argv = spec['argv']
+    if Path(child.exe()) != Path(argv[0]):
+        return False
+    args = child.cmdline()
+    if spec.get('command_script'):
+        # cmd /s /c ""script with spaces.cmd"" can be split at the inner quotes.
+        return (args[1:4] == ['/d', '/s', '/c']
+                and Path(' '.join(args[4:]).strip('"')) == Path(spec['command_script']))
+    return args[1:] == argv[1:]
+
+
+def find_windows_supervisor(state: State, service: Service) -> dict | None:
+    """Recover a live tracked instance whose status was overwritten by an older panel."""
+    frozen = getattr(sys, 'frozen', False)
+    current = Path(sys.executable if frozen else psutil.Process().exe())
+    marker = ['--internal-supervisor'] if frozen else ['-m', 'spearmint.native_process']
+    owner = psutil.Process().username()
+    match = None
+    for entry in psutil.process_iter(['name']):
+        if (entry.info['name'] or '').casefold() != current.name.casefold():
+            continue
+        try:
+            guardian = psutil.Process(entry.pid)
+            args = guardian.cmdline()
+            if (args[1:-4] != marker or args[-3] != service.id or args[-1] != 'tracked'
+                    or not re.fullmatch('[0-9a-f]{32}', args[-2]) or Path(args[-4]) != state.directory
+                    or not supervisor_executable(Path(guardian.exe()), current) or guardian.username() != owner):
+                continue
+            # Windows can also create a console host under the same parent.
+            children = [child for child in guardian.children() if matches_windows_child(child, service.spec)]
+            if len(children) != 1:
+                continue
+            child = children[0]
+            if not guardian.is_running() or not child.is_running() or child.ppid() != guardian.pid:
+                continue
+            if match is not None:
+                return None
+            match = dict(spec=signature(service), instance=args[-2], guardian_pid=guardian.pid,
+                         guardian_start=str(guardian.create_time()), pid=child.pid,
+                         child_start=str(child.create_time()))
+        except (psutil.Error, OSError):
+            continue
+    return match
+
+
 class NativeProcessDriver:
     def __init__(self, state: State):
         self.state = state
         self.children: dict[str, subprocess.Popen] = {}
+        self.recovered: dict[str, dict] = {}
 
     def directory(self, service: Service) -> Path:
         if len(service.id) != 32 or any(char not in "0123456789abcdef" for char in service.id):
@@ -134,6 +212,11 @@ class NativeProcessDriver:
             current_boot, _ = linux_identity()
             same_boot = status['kernel_boot'] == current_boot if status.get('kernel_boot') else status['boot'] == boot_id()
             if not same_boot:
+                # Windows estimates boot time from the wall clock. A clock adjustment
+                # cannot invalidate an exact PID + process creation time match.
+                if WINDOWS and (alive(status['guardian_pid'], status['guardian_start'])
+                                or (status.get('pid') and alive(status['pid'], status['child_start']))):
+                    return status
                 return None
             return status
         except FileNotFoundError:
@@ -144,21 +227,40 @@ class NativeProcessDriver:
     def inspect(self, service: Service) -> Observation:
         return self.observe(service, self.directory(service))
 
+    def recover_windows(self, service: Service) -> Observation | None:
+        if not WINDOWS:
+            return None
+        lock = self.state.directory / f'workload-supervisor-{service.id}.lock'
+        if not windows_supervisor_locked(lock):
+            self.recovered.pop(service.id, None)
+            return None
+        # Keep recovery read-only. Only the lock holder can publish a new status.
+        match = self.recovered.get(service.id)
+        if not (match and match['spec'] == signature(service)
+                and alive(match['guardian_pid'], match['guardian_start'])
+                and alive(match['pid'], match['child_start'])):
+            match = find_windows_supervisor(self.state, service)
+            if not match:
+                return Observation('unknown', 'Workload supervisor is busy or its process identity could not be verified')
+            self.recovered[service.id] = match
+        return Observation('running', instance=match['instance'], pid=match['pid'])
+
     def observe(self, service: Service, directory: Path) -> Observation:
         child = self.children.get(service.id)
         if child is not None and child.poll() is not None:
             self.children.pop(service.id, None)
         status = self.read_status(service, directory / "status.json")
         if status is None:
-            return Observation("stopped")
+            return self.recover_windows(service) or Observation("stopped")
         if status["status"] in {"stopped", "failed"}:
+            self.recovered.pop(service.id, None)
             return Observation(status["status"], status.get("message"), instance=status["instance"])
         guard = alive(status["guardian_pid"], status["guardian_start"], ticks=status.get('guardian_ticks'), kernel_boot=status.get('kernel_boot'))
         child_live = bool(status.get("pid")) and alive(status["pid"], status["child_start"], ticks=status.get('child_ticks'), kernel_boot=status.get('kernel_boot'))
         if not guard:
             if child_live:
                 return Observation("unknown", "Supervisor exited while the workload is still alive; reconcile it locally", instance=status["instance"], pid=status["pid"])
-            return Observation("failed", "Native supervisor exited unexpectedly", instance=status["instance"])
+            return self.recover_windows(service) or Observation("failed", "Native supervisor exited unexpectedly", instance=status["instance"])
         phase = status["status"] if status["status"] in {"starting", "stopping"} else "running"
         return Observation(phase, instance=status["instance"], pid=status.get("pid", 0))
 
@@ -184,11 +286,11 @@ class NativeProcessDriver:
         """Discard a completed supervisor record before installing a different specification."""
         with self.state.lock(f"workload-action-{service.id}.lock", exclusive_now=True):
             directory = self.directory(service)
+            if self.observe(service, directory).status not in {'stopped', 'failed'}:
+                raise HostError('Stop the workload before changing its startup configuration')
             status = self.read_status(service, directory / 'status.json')
             if status is None:
                 return
-            if self.observe(service, directory).status not in {'stopped', 'failed'}:
-                raise HostError('Stop the workload before changing its startup configuration')
             deadline = time.monotonic() + 3
             while alive(status['guardian_pid'], status['guardian_start'], ticks=status.get('guardian_ticks'), kernel_boot=status.get('kernel_boot')):
                 if time.monotonic() >= deadline:
@@ -201,7 +303,6 @@ class NativeProcessDriver:
         directory = self.directory(service)
         if self.observe(service, directory).status not in {"stopped", "failed"}:
             raise HostError("Workload changed state before it could be started")
-        directory.joinpath("stop.json").unlink(missing_ok=True)
         command = [sys.executable, "--internal-supervisor"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spearmint.native_process"]
         instance = uuid4().hex
         with (directory / "supervisor.log").open("ab") as output:
@@ -209,22 +310,20 @@ class NativeProcessDriver:
                 stdout=output, stderr=output, close_fds=True, start_new_session=not WINDOWS,
                 creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if WINDOWS else 0)
         self.children[service.id] = child
-        # The supervisor waits for a byte on stdin. If the panel exits before recording
-        # this launch, closing the pipe lets the supervisor exit without starting a workload.
+        # Release the launch gate, but leave the live instance's files untouched.
         try:
             with child.stdin as gate:
-                write_status(directory / "status.json", starting_status(service, instance, child.pid))
                 gate.write(b"\n")
         except OSError as error:
-            raise HostError("Native supervisor launch could not be recorded") from error
+            raise HostError("Native supervisor launch could not be confirmed") from error
         deadline = time.monotonic() + START_CONFIRMATION_SECONDS
         while time.monotonic() < deadline:
-            observation = self.observe(service, directory)
-            if observation.instance == instance:
-                if observation.status == "running":
+            status = self.read_status(service, directory / "status.json")
+            if status and status["instance"] == instance:
+                if status["status"] == "running" and child.poll() is None:
                     return
-                if observation.status == "failed":
-                    raise HostError(observation.message or "Native workload failed")
+                if status["status"] == "failed":
+                    raise HostError(status.get("message") or "Native workload failed")
             if child.poll() is not None:
                 raise HostError("Native supervisor could not start: " + (directory / "supervisor.log").read_text(errors="replace")[-1200:])
             time.sleep(0.05)
@@ -333,6 +432,7 @@ def supervise(state_dir: str, service_id: str, instance: str | None = None, laun
     directory = driver.directory(service)
     status_path = directory / "status.json"
     with state.lock(f"workload-supervisor-{service.id}.lock", exclusive_now=True):
+        (directory / "stop.json").unlink(missing_ok=True)
         status = starting_status(service, instance or uuid4().hex, os.getpid())
         write_status(status_path, status)
         child = None

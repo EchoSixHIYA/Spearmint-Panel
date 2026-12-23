@@ -448,6 +448,8 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
           fullLogsHref={withReturn(local ? localServiceHref(id, 'logs') : remoteServiceHref(target, id, true))} />
         {hasReceipt && <Panel title={uiText("回执与原因")} className="service-receipt">
           {receipt && <><div className="button-row"><strong>{receiptAction(receipt)}</strong><StateBadge state={receipt.status} /></div>
+            {receipt.status === 'failed' && !unavailable && current.observation.status === 'running' &&
+              <p className="tiny">{uiText("上次操作失败，当前服务正在运行。")}</p>}
             {receipt.updated_at != null && <p className="muted tiny">{timestamp(receipt.updated_at)}</p>}
             {receipt.id && <CopyValue value={receipt.id} short />}</>}
           {reasons.map(reason => <p key={reason}>{reason}</p>)}

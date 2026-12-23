@@ -1,4 +1,5 @@
 {
+  "上次操作失败，当前服务正在运行。": ["上次操作失败，当前服务正在运行。", "上次操作失败，当前枝条正在运行。", "The last action failed. The service is currently running.", "The last action failed. The branch is currently running."],
   "清除搜索": ["清除搜索", "清除搜索", "Clear search", "Clear search"],
   "正在读取…": ["正在读取…", "正在读取…", "Loading…", "Loading…"],
   "未能读取完整列表，请刷新重试。": ["未能读取完整列表，请刷新重试。", "未能读取完整列表，请刷新重试。", "Only part of the list loaded. Refresh to try again.", "Only part of the list loaded. Refresh to try again."],
