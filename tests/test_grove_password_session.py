@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from pyotp import TOTP
 
-from spearmint import auth, grove_authorization, grove_password_session, grove_updates, update_release
+from spearmint import auth, grove_authorization, grove_password_session, grove_updates, grove_voters, update_release
 from spearmint.app import create_app
 from spearmint.config import Config
 from spearmint.peer.grove_service_admin import GroveServiceAdmin, source_grant
@@ -26,6 +26,67 @@ async def work_in_fixture(_remote, fn, *args, rpc=False):
 
 @patch.object(PeerServices, 'work', work_in_fixture)
 class GrovePasswordSessionTest(unittest.TestCase):
+    def test_same_login_survives_successive_voter_changes_without_extending_access(self):
+        with TemporaryDirectory() as tmp:
+            f = VoterFixture(Path(tmp), new_count=2)
+            panel, receiver = f.states[:2]
+            source = panel.identity()[0]
+            service = f.service()
+            remote = service.remote
+            call = remote.call
+
+            async def dispatch(node, method, params, **kwargs):
+                if method != grove_password_session.METHOD:
+                    return await call(node, method, params, **kwargs)
+                voter = f.services[node].state
+                with voter.connect(read_only=True) as db:
+                    pair = configured(db, source)
+                return grove_password_session.receive(voter, pair, params)
+
+            remote.call = dispatch
+            code = TOTP(f.secret).now()
+            (token, _), _ = grove_password_session.begin(panel, 'admin', f.password, code, '127.0.0.1')
+            self.assertTrue(asyncio.run(grove_password_session.authorize(panel, remote, token, 'admin', f.password, code)))
+            actor = auth.actor_for(panel, token, '127.0.0.1')
+            original = source_grant(panel, source, None, actor, 'voters')
+            issued = grove_authorization.unsigned(original['grant'])
+            self.assertEqual(len(original['login_votes']), 2)
+            remote.call = call  # No further password verification is available.
+            gather = service.gather
+
+            async def during_propagation(nodes, params):
+                if params['action'] == 'apply':
+                    self.assertEqual(source_grant(panel, source, None, actor, 'voters'), previous)
+                return await gather(nodes, params)
+
+            service.gather = during_propagation
+            for target, desired, count in [(f.new, True, 4), (f.all_states[-1], True, 5), (f.new, False, 4)]:
+                node = target.identity()[0]
+                before = grove_voters.status(panel)
+                previous = source_grant(panel, source, None, actor, 'voters')
+                job = asyncio.run(service.request(actor, node, desired, expected=before['configuration']))
+                self.assertTrue(asyncio.run(service.change(node, desired, previous, before['configuration'])))
+                service.outcome(job['id'], 'succeeded')
+                f.renew_all()
+                after = grove_voters.status(panel)
+                self.assertEqual(len(after['voters']), count)
+                proof = source_grant(panel, source, None, actor, 'updates')
+                grant = grove_authorization.unsigned(proof['grant'])
+                self.assertEqual(grant, {**issued, 'configuration': after['configuration']})
+                with receiver.connect(read_only=True) as db:
+                    grove_authorization.verify(db, proof, source, 'voters')
+                    with self.assertRaises(PeerError):
+                        grove_authorization.verify(db, previous, source, 'voters')
+                    with self.assertRaises(PeerError):
+                        grove_authorization.verify(db, proof, source, 'voters', at=issued['session_until'])
+                    with self.assertRaises(PeerError):
+                        grove_authorization.verify(db, {**proof, 'login_votes': proof['login_votes'][:2]}, source, 'voters')
+            with self.assertRaises(PeerError):
+                grove_password_session.stage_successor(panel, previous, grant, after['voters'], [proof['login_votes'][0]] * 3)
+            auth.logout(panel, actor)
+            grove_password_session.stage_successor(panel, previous, grant, after['voters'], proof['login_votes'])
+            self.assertFalse(grove_authorization.service_session_path(panel, actor).exists())
+
     def test_http_login_starts_group_update_and_reuses_management_session(self):
         self.check_management_session(new_member=False)
 

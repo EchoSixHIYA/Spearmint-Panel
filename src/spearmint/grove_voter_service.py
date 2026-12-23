@@ -10,7 +10,7 @@ import zlib
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
-from . import grove_transition, grove_retirement, grove_split_links
+from . import grove_password_session, grove_transition, grove_retirement, grove_split_links
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
@@ -83,7 +83,14 @@ class VoterService:
         if action == 'prepare':
             return voters.prepare(self.state, params['identity'], params['previous'], params['version'], params['term'], pair)
         if action == 'accept':
-            return {'vote': voters.accept(self.state, params['identity'], params['proposal'], params['term'], params['bootstrap'], pair)}
+            identity, proposal = params['identity'], params['proposal']
+            vote = voters.accept(self.state, identity, proposal, params['term'], params['bootstrap'], pair)
+            # accept() has verified the caller against the old roster. Only a
+            # member of the proposed roster can endorse the same login there.
+            request = grove_password_session.successor(identity, proposal)
+            if request and any(v['node_id'] == self.remote.local_id for v in proposal['policy']['voters']):
+                return {'vote': vote, 'login_vote': grove_password_session.ballot(self.state, request)}
+            return {'vote': vote}
         changed = voters.apply(self.state, params['history'], pair.node_id if pair else self.remote.local_id)
         if changed:
             self.remote.grove_sync_requested.set()
@@ -248,6 +255,15 @@ class VoterService:
             voters.validate_votes(certificate, anchor['voters'], new)
             chain = {'bootstrap': bootstrap, 'changes': [row['certificate'] for row in history] + [certificate]}
             encoded = voters.pack(chain)
+            request = grove_password_session.successor(identity, proposal)
+            if request and request['source'] == self.remote.local_id:
+                votes = [reply['login_vote'] for voter, reply in results.items()
+                         if voter in new and reply and 'login_vote' in reply]
+                try:
+                    await self.remote.work(grove_password_session.stage_successor, self.state, identity, request, new, votes)
+                except (OSError, ValueError, PeerError, sqlite3.Error):
+                    # A committed roster still has to propagate after logout or a cache failure.
+                    logger.warning('Could not carry the initiating login to the new voter roster')
             with self.state.connect(read_only=True) as db:
                 all_nodes = [row[0] for row in db.execute('SELECT node_id FROM grove_member WHERE enabled=1')]
             applied = await self.gather(all_nodes, {'action': 'apply', 'history': encoded})

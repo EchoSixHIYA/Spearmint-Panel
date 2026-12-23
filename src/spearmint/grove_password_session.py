@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 
 from . import auth, grove, grove_accounts, grove_authorization, grove_availability, grove_login
-from . import grove_device_login, grove_membership
+from . import grove_device_login, grove_membership, grove_voters
 from .peer.grove_service_admin import admin_revision, parse_identity, require_member
 from .peer.protocol import PeerError, wire_b64
 
@@ -47,6 +47,39 @@ def ballot(state, request):
     data = grove_authorization.login_vote_data(request)
     return grove.signed(grove_authorization.LOGIN_VOTE,
                         {**data, 'public_key': wire_b64(key.public_key().public_bytes_raw())}, key)
+
+
+def successor(proof, proposal):
+    """Rebind only a verified, non-delegated password login. Never extend its lifetime."""
+    if not isinstance(proof, dict) or proof.keys() != {'grant', 'login_votes'}:
+        return None
+    grant = grove_authorization.unsigned(proof['grant'])
+    if (grant['configuration'] != proposal['previous'] or grant['identity'] != proposal['identity']
+            or grant['scopes'] != grove_authorization.ADMIN_SIGNIN or 'session_until' not in grant):
+        return None
+    return {**grant, 'configuration': grove_voters.digest(proposal)}
+
+
+def stage_successor(state, previous, request, voters, votes):
+    """Save a quorum-endorsed successor before broadcasting the committed change."""
+    from .update_worker import write_record
+
+    valid = grove_authorization.verified_login_votes({'voters': voters}, request, votes)
+    if len(valid) <= len(voters) // 2:
+        raise unavailable()
+    # Serialize against logout. Only rotate a still-active local cache entry,
+    # never create a session from a background job or a remote request.
+    with state.connect(write=True) as db:
+        owners = (SimpleNamespace(token_hash=row[0]) for row in db.execute('SELECT token_hash FROM session WHERE grove_replica=1'))
+        owner = next((s for s in owners if grove_authorization.session_binding(s) == request['session']), None)
+        if owner is None or auth.active_session(db, owner.token_hash, int(time.time())) is None:
+            return
+        current, _ = grove_authorization.session_grant(db, state, owner, state.identity()[0], 'voters')
+        if current != previous:
+            return
+        proof = {'grant': grove.signed(grove_authorization.GRANT, request, state.signing_key()),
+                 'login_votes': list(valid.values())}
+        write_record(grove_authorization.service_session_path(state, owner), {'login': proof, 'previous_login': previous})
 
 
 def receive(state, pair, payload):

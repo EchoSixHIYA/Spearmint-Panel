@@ -216,6 +216,10 @@ def verify(db, payload, source, scope, *, owner=None, at=None, delegated=False):
             raise ValueError
         accepted_scope = 'services' if scope == SERVICE_CONTROL and not timed_session(grant) else scope
         executor = verify_seed_relay(db, payload, grant, scope, now) if 'seed_relay' in payload else grant['seed_executor']
+        if (owner is not None and 'login_votes' in payload and grant['anchor'] == location['anchor']
+                and grant['configuration'] != location['configuration']
+                and grant['configuration'] in anchor.get('_contexts', {})):
+            raise PeerError(ERROR, '投票名单已变更，本次登录未获得新名单的多数确认。请重新登录一次。')
         if (set(grant) != fields
                 or any(grant[key] != value for key, value in location.items())
                 or ('join' in scopes) != (grant['joining'] is not None)
@@ -335,14 +339,30 @@ def timed_session(grant) -> bool:
 
 def session_grant(db, state, actor, source, scope):
     try:
-        proof = service_session(state, actor)
-        identity = verify(db, proof, source, scope, owner=actor)
+        data = read_session_proof(state, actor)
     except PeerError as error:
         if error.code != ERROR:
             raise
+        data = {}
+    # The successor is staged just before the new roster is installed.
+    # Neither proof can pass under any roster other than its own.
+    failure = None
+    for proof in (data.get('login', data), data.get('previous_login')):
+        if not proof:
+            continue
+        try:
+            return proof, verify(db, proof, source, scope, owner=actor)
+        except PeerError as error:
+            if error.code != ERROR:
+                raise
+            failure = failure or error
+    try:
         proof = enrolled(state, actor)
-        identity = verify(db, proof, source, scope, owner=actor)
-    return proof, identity
+    except PeerError:
+        if failure:
+            raise failure from None
+        raise
+    return proof, verify(db, proof, source, scope, owner=actor)
 
 
 def service_session_path(state, owner):
