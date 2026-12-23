@@ -296,9 +296,8 @@ def check_linger() -> str:
 
 
 def check_journal() -> str:
-    record = command(["/usr/bin/journalctl", "--user", "--no-pager", "-n", "1", "-o", "json"])
-    if not record.startswith("{"):
-        raise HostError("No readable user journal entries. Check persistent storage and per-UID splitting")
+    if not ProcessDriver.journal_readable():
+        raise HostError("No readable user journal entries. New managed processes will use private log capture")
     return "readable"
 
 
@@ -376,7 +375,7 @@ def doctor(config: Config, state: State, port: int, *, https: bool = False, ca: 
         checks.extend([
             ("User manager", lambda: command(["/usr/bin/systemctl", "--user", "is-active", "default.target"]), True),
             ("Linger", check_linger, True),
-            ("User journal", check_journal, True),
+            ("User journal", check_journal, False),
         ])
     ok = True
     for label, check, required in checks:

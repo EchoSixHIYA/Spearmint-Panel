@@ -187,9 +187,15 @@ class ProcessDriver:
 
     @staticmethod
     def journal_readable() -> bool:
+        # A volatile journal may have no per-user files. Even then a quiet
+        # zero-line query can succeed, so require evidence from the user manager.
+        uid = str(os.getuid())
         try:
-            result = capture(['/usr/bin/journalctl', '--user', '--quiet', '--no-pager', '-n', '0'], timeout=3, limit=4096)
-            return result.code == 0
+            result = capture([
+                '/usr/bin/journalctl', '--quiet', '--no-pager', '-n', '1',
+                '-o', 'cat', '--output-fields=_UID', f'_UID={uid}', f'_SYSTEMD_OWNER_UID={uid}',
+            ], timeout=3, limit=4096)
+            return result.code == 0 and not result.truncated and result.stdout.strip() == uid.encode()
         except HostError:
             return False
 
@@ -203,10 +209,13 @@ class ProcessDriver:
                 pass
             else:
                 return format_log_snapshot(Capture(0, data, b'', truncated), tail, 'Cannot read the workload log')
-        return log_snapshot([
-            "/usr/bin/journalctl", "--user", "--user-unit", service.target, "--no-pager",
-            "-o", "short-iso-precise", "-n", str(tail),
-        ], tail, "Cannot read the workload journal")
+        # Search both shared and split journals, scoped to this account and
+        # unit. Never mix journalctl diagnostics into the application's output.
+        result = capture([
+            "/usr/bin/journalctl", "--quiet", "--no-pager", "-o", "short-iso-precise", "-n", str(tail),
+            f"_UID={os.getuid()}", f"_SYSTEMD_USER_UNIT={service.target}",
+        ], timeout=5, limit=LOG_LIMIT)
+        return format_log_snapshot(result, tail, "Cannot read the workload journal")
 
 
 class SystemUnitDriver(ProcessDriver):
