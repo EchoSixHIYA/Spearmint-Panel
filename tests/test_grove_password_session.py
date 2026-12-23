@@ -93,6 +93,46 @@ class GrovePasswordSessionTest(unittest.TestCase):
     def test_profile_only_panel_manages_voters_without_storing_credentials(self):
         self.check_management_session(new_member=True)
 
+    def test_new_login_after_voter_turnover_starts_group_update(self):
+        for profile in (False, True):
+            with self.subTest(profile_only=profile):
+                self.check_management_session(new_member=profile, rotate=True)
+
+    def test_profile_voter_requires_fresh_independent_checks_and_one_current_verifier(self):
+        with TemporaryDirectory() as tmp:
+            f = VoterFixture(Path(tmp), new_count=2)
+            panel, witness, second = f.states
+            for target in [f.new, f.all_states[-1], witness, second]:
+                self.assertTrue(asyncio.run(f.service().change(target.identity()[0], target not in f.states, f.identity)))
+                f.renew_all()
+            code = TOTP(f.secret).now()
+            (token, _), _ = grove_password_session.begin(panel, 'admin', f.password, code, '127.0.0.1')
+            actor = auth.actor_for(panel, token, '127.0.0.1')
+            request, anchor, votes = grove_password_session.request_for(panel, actor)
+            with f.new.connect(read_only=True) as db:
+                pair = configured(db, panel.identity()[0])
+
+            def confirm(checks, **change):
+                return grove_password_session.receive(f.new, pair, {'request': request | change, 'checks': checks})
+
+            local, first, other = [grove_password_session.ballot(n, request, grove_password_session.CHECK)
+                                   for n in f.states]
+            for checks in ([local, local], [first, other], [votes[0], first], [local], []):
+                with self.assertRaises(PeerError):
+                    confirm(checks)
+            for change in ({'nonce': '0' * 32}, {'session': '1' * 64}, {'configuration': '2' * 64}):
+                with self.assertRaises(PeerError):
+                    confirm([local, first], **change)
+            self.assertFalse(grove_authorization.verified_login_votes(anchor, request, [local, first]))
+            vote = confirm([local, first])['vote']
+            self.assertIn(f.new.identity()[0], grove_authorization.verified_login_votes(anchor, request, [vote]))
+            with f.new.connect(write=True) as db:
+                db.execute("INSERT INTO mesh_quarantine(node_id, recorded_at, reason) VALUES (?,1,'isolated')",
+                           (witness.identity()[0],))
+            with self.assertRaises(PeerError):
+                confirm([local, first])
+            self.assertIn('vote', confirm([local, other]))
+
     def test_profile_only_login_fails_closed_and_respects_permissions(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -175,17 +215,23 @@ class GrovePasswordSessionTest(unittest.TestCase):
                 self.assertTrue(response.json()['grove_management_ready'])
                 self.assertNotEqual(response.json()['membership']['realm_id'], fixture.realm['id'])
 
-    def check_management_session(self, *, new_member):
+    def check_management_session(self, *, new_member, rotate=False):
         work = Path.cwd() / 'work/tmp/grove-password-session'
         work.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=work) as tmp:
             root = Path(tmp)
-            fixture = VoterFixture(root)
+            fixture = VoterFixture(root, new_count=3 if rotate else 1)
             panel, receiver = fixture.states[:2]
+            if rotate:
+                for target in [fixture.new, fixture.all_states[-1], *fixture.states[1:]]:
+                    self.assertTrue(asyncio.run(fixture.service().change(target.identity()[0], target not in fixture.states,
+                                                                        fixture.identity)))
+                    fixture.renew_all()
+                receiver = fixture.all_states[-1]
             if new_member:
                 panel = fixture.new
             node_id = panel.identity()[0]
-            nodes = {state.identity()[0]: state for state in fixture.states}
+            nodes = {state.identity()[0]: state for state in fixture.all_states}
             origin = 'https://localhost:18443'
             publisher = Ed25519PrivateKey.generate()
             release = {'sequence': 43, 'tag': 'v0.4.0-preview.43', 'version': '0.4.0', 'commit': 'a' * 40,
@@ -203,6 +249,8 @@ class GrovePasswordSessionTest(unittest.TestCase):
             async def call_in_fixture(_remote, target_id, method, params, **kwargs):
                 self.assertEqual(method, grove_password_session.METHOD)
                 voter = nodes[target_id]
+                if voter not in fixture.states:
+                    self.assertFalse({'username', 'password', 'code'} & params.keys())
                 with voter.connect(read_only=True) as db:
                     pair = configured(db, node_id)
                 return grove_password_session.receive(voter, pair, params)
@@ -236,6 +284,19 @@ class GrovePasswordSessionTest(unittest.TestCase):
                     self.assertEqual(response.status_code, 202, response.text)
                     group = json.loads((panel.directory / 'grove-updates/group.json').read_bytes())
                     proof = group['identity']
+                    if rotate:
+                        roster = grove_voters.status(panel)['voters']
+                        votes = grove_authorization.verified_login_votes({'voters': roster},
+                            grove_authorization.unsigned(proof['grant']), proof['login_votes'])
+                        self.assertEqual(len(votes), 2)
+                        self.assertIn(fixture.states[0].identity()[0], votes)
+                        if not new_member:
+                            service = fixture.service()
+                            fixture.reachable.difference_update(s.identity()[0] for s in fixture.states[1:])
+                            with self.assertRaises(PeerError) as blocked:
+                                asyncio.run(service.change(fixture.all_states[-2].identity()[0], True, proof))
+                            self.assertEqual(blocked.exception.code, 'GROVE_LOGIN_QUORUM')
+                            self.assertEqual(grove_voters.status(panel)['voters'], roster)
                     with receiver.connect(read_only=True) as db:
                         pair = configured(db, node_id)
                         for scope in ('services', 'service-control', 'updates', 'terminal', 'deployment',

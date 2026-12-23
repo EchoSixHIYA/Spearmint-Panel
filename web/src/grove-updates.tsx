@@ -14,7 +14,7 @@ const needsAuthorization = 'GROVE_USER_AUTHORIZATION_REQUIRED'
 
 function failureMessage(error: unknown, action: Action) {
   if (error instanceof ApiError) {
-    if (error.code === needsAuthorization) return uiText("Grove 登录权限尚未同步到此节点。")
+    if (error.code === needsAuthorization) return uiText("本次登录缺少投票节点的多数确认，无法发起群组更新。请检查登录校验节点的连接和版本。")
     if (error.code === 'GROVE_SYNCHRONIZING') return uiText("Grove 权限正在同步，完成后可重试。")
     if (error.code === 'CONFLICT') return uiText("更新状态已变化，请刷新进度或重新检查更新。")
     if (error.code === 'DENIED' || error.status === 403) return uiText("请使用 Grove 管理员账号发起更新。")

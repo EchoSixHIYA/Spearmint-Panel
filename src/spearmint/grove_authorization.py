@@ -271,15 +271,16 @@ def login_vote_data(grant):
     return {'challenge': sha256(grove.encoded(grant)).hexdigest()}
 
 
-def verified_login_votes(anchor, grant, votes):
-    if not isinstance(votes, list) or len(votes) > len(anchor['voters']):
+def verified_login_votes(anchor, grant, votes, *, kind=LOGIN_VOTE):
+    roster = anchor['voters'] if kind == LOGIN_VOTE else anchor.get('_base_voters', ())
+    if not isinstance(votes, list) or len(votes) > len(roster):
         return {}
     expected = login_vote_data(grant)
     result = {}
     for envelope in votes:
         try:
-            node, data = grove_voters.verified_node(LOGIN_VOTE, envelope)
-            if node in anchor['voters'] and data == {**expected, 'public_key': data['public_key']}:
+            node, data = grove_voters.verified_node(kind, envelope)
+            if node in roster and data == {**expected, 'public_key': data['public_key']}:
                 result[node] = envelope
         except (KeyError, TypeError, ValueError, PeerError):
             continue

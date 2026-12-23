@@ -49,6 +49,7 @@ class VoterService:
             except (StateError, sqlite3.Error) as exc:
                 raise PeerError('CONFLICT', '本机未能完成分裂事务，请检查本机状态和存储。') from exc
         fields = {'history': {'action'}, 'ready': {'action', 'identity'},
+                  'login-capability': {'action', 'identity'},
                   'prepare': {'action', 'identity', 'previous', 'version', 'term'},
                   'accept': {'action', 'identity', 'proposal', 'term', 'bootstrap'},
                   'apply': {'action', 'history'}}
@@ -63,6 +64,10 @@ class VoterService:
             if survey:
                 db.execute('BEGIN')
             self.authorize_member(db, pair)
+            if action == 'login-capability':
+                db.execute('BEGIN')
+                revision = voters.authorize(self.state, db, params['identity'], pair)
+                return {'verifier': grove_password_session.has_verifier(db, revision)}
             if action == 'history':
                 if survey:
                     # Older peers simply return history to this optional query.
@@ -194,6 +199,22 @@ class VoterService:
             if row:
                 voters.put_job(db, {**row, 'status': status, 'reason': reason, 'updated_at': int(time.time())})
 
+    async def check_next_login(self, anchor, proposed, identity):
+        """A carried session alone cannot prove that a fresh password login will work."""
+        if not isinstance(identity, dict) or 'login_votes' not in identity:
+            return
+        original = anchor.get('_base_voters', anchor['voters'])
+        reports = await self.gather(proposed.union(original), {'action': 'login-capability', 'identity': identity})
+        available = {n for n, r in reports.items() if isinstance(r, dict) and type(r.get('verifier')) is bool}
+        verified = {n for n in available if reports[n]['verifier']}
+        needed = len(proposed) // 2 + 1
+        if len(proposed & verified) >= needed:
+            return
+        next_anchor = {'voters': proposed, '_base_voters': original}
+        if len(proposed & available) >= needed and grove_password_session.enough_checks(next_anchor, verified):
+            return
+        raise PeerError('GROVE_LOGIN_QUORUM', '调整后无法确认管理员下次登录。请检查登录校验节点是否在线、版本是否一致，并保留能校验登录的投票节点。')
+
     async def change(self, node, desired, identity, expected=None):
         async with self.lock:
             await self.synchronize()
@@ -243,6 +264,7 @@ class VoterService:
                 if entry:
                     entries.append(entry)
                 entries.sort(key=lambda item: item['node_id'])
+                await self.check_next_login(anchor, {item['node_id'] for item in entries}, identity)
                 active_ca = {item['ca'] for item in entries}
                 retired = sorted({root.public_bytes(Encoding.PEM).decode() for root in policy.roots[1:]} - active_ca)
                 core = {**policy.core, 'voters': entries, 'retired_ca': retired}
@@ -324,7 +346,8 @@ class VoterService:
                         if completed:
                             await self.remote.work(self.outcome, job['id'], 'succeeded')
                     except PeerError as error:
-                        status = 'failed' if error.code in {'DENIED', 'GROVE_VOTER_LIMIT', 'GROVE_VOTER_STALE'} else 'pending'
+                        status = 'failed' if error.code in {'DENIED', 'GROVE_VOTER_LIMIT', 'GROVE_VOTER_STALE',
+                                                           'GROVE_LOGIN_QUORUM'} else 'pending'
                         await self.remote.work(self.outcome, job['id'], status, str(error))
                     except (ValueError, OSError, KeyError) as error:
                         logger.debug('Grove voter request is waiting: %s', error)
