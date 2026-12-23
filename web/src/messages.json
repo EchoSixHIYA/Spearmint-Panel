@@ -2964,6 +2964,5 @@
   "登录校验副本迁移未完成，原配置保持不变。": ["登录校验副本迁移未完成，原配置保持不变。", "登录校验副本迁移未完成，原配置保持不变。", "Sign-in replica transfer failed. The original configuration is unchanged.", "Sign-in replica transfer failed. The original configuration is unchanged."],
   "请确认全部节点已更新并可准备登录副本。": ["请确认全部节点已更新并可准备登录副本。", "请确认全部植株已更新并可准备登录副本。", "Check that all nodes are up to date and ready to prepare sign-in replicas.", "Check that all plants are up to date and ready to prepare sign-in replicas."],
   "登录校验副本暂未恢复。": ["登录校验副本暂未恢复。", "登录校验副本暂未恢复。", "Sign-in replicas have not recovered yet.", "Sign-in replicas have not recovered yet."],
-  "登录副本交接记录无效。": ["登录副本交接记录无效。", "登录副本交接记录无效。", "Invalid sign-in replica handoff record.", "Invalid sign-in replica handoff record."],
-
+  "登录副本交接记录无效。": ["登录副本交接记录无效。", "登录副本交接记录无效。", "Invalid sign-in replica handoff record.", "Invalid sign-in replica handoff record."]
 }
