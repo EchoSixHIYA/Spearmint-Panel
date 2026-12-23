@@ -10,6 +10,7 @@ import zlib
 from . import (grove_continuity, grove_founding as founding, grove_governance as governance,
                grove_transition as transition, grove_voters as voters)
 from .grove_founding import check
+from . import grove_identity_pool as pool
 from .peer.grove_service_admin import source_grant
 from .peer.protocol import PeerError
 
@@ -95,20 +96,29 @@ def combine(offers):
               for info in (first, second)]
     check(all(admins) and admins[0]['person_id'] == admins[1]['person_id'],
           '执行合并需要在两侧使用同一位个人管理员。')
-    # A password-only credential belonging to one side cannot establish a
-    # majority in the combined Grove. Do not silently transfer such verifiers.
-    available = {u['id']: sum(len(set(side['roster']).intersection(roster)) for side in (first, second)
-                             if any(item['id'] == u['id'] for item in side['users'])) for u in users.values()}
-    check(all(u.get('device_key') or available[u['id']] > len(roster) // 2 for u in users.values()),
-          '存在只有单侧可以验证的密码账号，请先绑定个人登录设备。')
     return first, second, origins, roster, sorted(users.values(), key=lambda u: u['id'])
+
+
+def identity_rosters(first, second, users):
+    # Never pool potentially divergent secrets from two independently operated
+    # realms. Keep one origin per user and grow small rosters after ratification.
+    roots = {}
+    for u in users:
+        if u.get('device_key'):
+            continue
+        sources = [[n for n in side['origins'] if u['id'] in side['material'][n]['login_ids']]
+                   for side in (first, second) if u in side['users']]
+        roots[u['id']] = sorted(max(sources, key=len))
+        check(roots[u['id']], '合并前需要恢复缺失的登录校验副本。')
+    return roots
 
 
 def build(offers):
     first, second, origins, roster, users = combine(offers)
     material = {**first['material'], **second['material']}
     now = int(time.time())
-    merged = founding.found(first['old'], first['name'], origins, roster, users, material, now)
+    merged = founding.found(first['old'], first['name'], origins, roster, users, material, now,
+                            identity_nodes=identity_rosters(first, second, users))
     return {'offers': offers, 'merged': merged, 'expires': now + transition.WINDOW}
 
 
@@ -125,6 +135,11 @@ def validate(state, db, plan, source, actor):
     side = plan['merged']
     check(side['realm']['id'] == first['old'] and side['realm']['name'] == first['name'])
     policy = founding.inspect_side(side, origins, roster, users)
+    check(pool.side_rosters(side) == identity_rosters(first, second, users))
+    own_rosters = pool.rosters(pool.rotation.effective(db, anchor), local_users, members)
+    for uid, nodes in own_rosters.items():
+        check(sorted(n for n in members if uid in own['material'][n]['login_ids']) == nodes,
+              '合并前需要恢复缺失的登录校验副本。')
     for info in (first, second):
         for node in set(info['roster']).intersection(roster):
             entry = info['material'][node]

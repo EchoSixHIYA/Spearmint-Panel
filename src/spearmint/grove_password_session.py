@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 
 from . import auth, grove, grove_accounts, grove_authorization, grove_availability, grove_login
-from . import grove_device_login, grove_membership, grove_voters
+from . import grove_identity_pool as pool, grove_continuity, grove_device_login, grove_membership, grove_voters
 from .peer import quarantine
 from .peer.grove_endpoints import trusted_members
 from .peer.grove_service_admin import admin_revision, parse_identity, require_member
@@ -18,14 +18,14 @@ UNAVAILABLE = 'GROVE_LOGIN_UNAVAILABLE'
 
 
 def unavailable():
-    return PeerError(UNAVAILABLE, '当前可验证登录的 Grove 投票节点不足，请检查连接后重试。')
+    return PeerError(UNAVAILABLE, '登录校验或管理授权暂未达到多数，请检查节点连接后重试。')
 
 
 def eligible(db, local, anchor):
     members = trusted_members(db, local, operational=True)
     if not members:
         return set()
-    roster = set(anchor['voters']) | set(anchor.get('_base_voters', ()))
+    roster = set(anchor['voters']) | set(anchor['_identity_nodes'])
     return roster.intersection(members.origins) - quarantine.entries(db).keys()
 
 
@@ -40,13 +40,12 @@ def compatible(db, state, pair, request, *, check_only=False):
         require_member(db, local, pair)
     grove_availability.require_current(db)
     location, anchor = grove_authorization.context(db)
-    roster = set(anchor['voters'])
-    if check_only:
-        roster = set(anchor.get('_base_voters', ())) - roster
     scopes = request['scopes']
     now = int(time.time())
     issued = request['issued_at']
     identity = parse_identity(request['identity'])
+    anchor = pool.for_account(db, anchor, identity[1])
+    roster = anchor['_identity_nodes'] if check_only else anchor['voters']
     fields = {*location, 'identity', 'source', 'session', 'scopes', 'seed_executor', 'joining',
               'issued_at', 'expires_at', 'session_until', 'nonce'}
     if (scopes not in (grove_authorization.ADMIN_SIGNIN, grove_authorization.ACCOUNT_SIGNIN)
@@ -73,15 +72,13 @@ def ballot(state, request, kind=grove_authorization.LOGIN_VOTE):
 
 
 def enough_checks(anchor, signers):
-    # Never shrink the original threshold on disconnect, departure or quarantine.
-    original = set(anchor.get('_base_voters', ()))
-    checked = original.intersection(signers)
-    return len(checked) > len(original) // 2 and bool(checked.intersection(anchor['voters']))
+    roster = set(anchor['_identity_nodes'])
+    return len(roster.intersection(signers)) > len(roster) // 2
 
 
 def confirm(db, state, anchor, request, checks):
-    """A profile-only voter verifies fresh, independent evidence before casting its own vote."""
-    if not isinstance(checks, list) or len(checks) > len(anchor.get('_base_voters', ())):
+    """Each voter verifies fresh, independent evidence before casting its own vote."""
+    if not isinstance(checks, list) or len(checks) > len(anchor['_identity_nodes']):
         raise PeerError('DENIED', 'Invalid login evidence')
     active = eligible(db, state.identity()[0], anchor)
     valid = grove_authorization.verified_login_votes(anchor, request, checks, kind=CHECK)
@@ -131,12 +128,13 @@ def receive(state, pair, payload):
         with state.connect(read_only=True) as db:
             db.execute('BEGIN')
             anchor, available = compatible(db, state, pair, request, check_only=check_only)
+            if not check_only:
+                if payload.keys() == {'request', 'checks'}:
+                    return confirm(db, state, anchor, request, payload['checks'])
+                if payload.keys() == fields:
+                    return {'available': False, 'confirmation': True}
+                raise PeerError('DENIED', 'Voter confirmation requires independent login evidence')
             if not available:
-                if not check_only and '_base_voters' in anchor:
-                    if payload.keys() == {'request', 'checks'}:
-                        return confirm(db, state, anchor, request, payload['checks'])
-                    if payload.keys() == fields:
-                        return {'available': False, 'confirmation': True}
                 raise PeerError('DENIED', 'No matching login verifier')
         if payload.keys() == fields:
             return {'available': True}
@@ -155,10 +153,7 @@ def receive(state, pair, payload):
                     raise PeerError('DENIED', 'Login verifier changed')
                 db.execute('DELETE FROM login_attempt WHERE address=? AND account_key=?',
                            (pair.node_id, auth.digest(username)))
-                reply = {} if check_only else {'vote': ballot(state, request)}
-                if state.identity()[0] in anchor.get('_base_voters', ()):
-                    reply['check'] = ballot(state, request, CHECK)
-                return reply
+                return {'check': ballot(state, request, CHECK)}
         raise PeerError('DENIED', 'The voter could not verify the Grove login')
     except auth.LoginLimited as error:
         raise PeerError('BUSY', 'The voter is limiting login attempts') from error
@@ -180,14 +175,17 @@ def request_for(state, owner):
         scopes = grove_authorization.ADMIN_SIGNIN if administrator else grove_authorization.ACCOUNT_SIGNIN
         identity = admin_revision(db, anchor['realm_id'], row['grove_user'], require_admin=administrator)
         request = grove_authorization.challenge(db, owner, node, identity, scopes)
-        votes = [ballot(state, request)] if node in anchor['voters'] else []
-        return request, anchor, votes
+        return request, pool.for_account(db, anchor, identity[1]), []
 
 
 def begin(state, username, password, code, address):
     """Select the verifier before checking credentials. Never retry a local rejection elsewhere."""
     with state.connect(read_only=True) as db:
-        local = db.execute('SELECT 1 FROM grove_login_verifier WHERE username=?', (username,)).fetchone()
+        local = db.execute('SELECT user_id FROM grove_login_verifier WHERE username=?', (username,)).fetchone()
+        if local:
+            current = grove_continuity.read_anchor(db)
+            if current and state.identity()[0] not in pool.for_account(db, current[1], local[0])['_identity_nodes']:
+                local = None
     if local:
         return grove_login.login(state, username, password, code, address), None
 
@@ -209,7 +207,7 @@ def begin(state, username, password, code, address):
         token = token_urlsafe(32)
         owner = SimpleNamespace(token_hash=auth.digest(token))
         request = grove_authorization.challenge(db, owner, state.identity()[0], member.revision(db), scopes)
-        return None, (token, request, anchor)
+        return None, (token, request, pool.for_account(db, anchor, profile['id']))
 
 
 def finish(state, address, username, token, proof):
@@ -276,13 +274,13 @@ def active_targets(state, anchor):
 
 async def collect(state, remote, request, anchor, votes, username, password, code, *, verified_here=False):
     current = set(anchor['voters'])
-    original = set(anchor.get('_base_voters', ()))
+    verifiers = set(anchor['_identity_nodes'])
     majority = len(current) // 2 + 1
     local = remote.local_id
-    direct, witnesses, profiles = set(), set(), set()
+    witnesses, voters = set(), set()
     approved = grove_authorization.verified_login_votes(anchor, request, votes)
     checks = {}
-    if verified_here and local in original:
+    if verified_here and local in verifiers:
         checks[local] = ballot(state, request, CHECK)
     denied, busy = set(), set()
 
@@ -318,50 +316,42 @@ async def collect(state, remote, request, anchor, votes, username, password, cod
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    def probe(node, reply):
-        if reply == {'available': True} and node != local:
-            (direct if node in current else witnesses).add(node)
-        elif reply == {'available': False, 'confirmation': True} and node in current:
-            profiles.add(node)
-        return (len(direct) + len(approved) >= majority if node in current
-                else enough_checks(anchor, direct | witnesses | checks.keys()))
+    def voter(node, reply):
+        if reply.get('confirmation') is True:
+            voters.add(node)
+        return len(voters) >= majority + 1
+
+    def verifier(node, reply):
+        if reply == {'available': True}:
+            witnesses.add(node)
 
     def record(node, reply):
-        for key, kind, accepted in (('vote', grove_authorization.LOGIN_VOTE, approved), ('check', CHECK, checks)):
-            if key in reply and node in grove_authorization.verified_login_votes(anchor, request, [reply[key]], kind=kind):
-                accepted[node] = reply[key]
-        return len(approved) >= majority or (node not in profiles and len(approved) + len(profiles) >= majority
-                                             and enough_checks(anchor, checks))
+        if 'check' in reply and node in grove_authorization.verified_login_votes(
+                anchor, request, [reply['check']], kind=CHECK):
+            checks[node] = reply['check']
+        return enough_checks(anchor, checks)
+
+    def endorse(node, reply):
+        if 'vote' in reply and node in grove_authorization.verified_login_votes(anchor, request, [reply['vote']]):
+            approved[node] = reply['vote']
+        return len(approved) >= majority
 
     async def acquire():
         active = await remote.work(active_targets, state, anchor)
-        # Probe without credentials. A local profile-only voter can confirm, but
-        # cannot verify the password or count its own pending session as a vote.
-        targets = (current & active) - ({local} if verified_here else set())
-        await consult(targets, lambda _: {'request': request}, probe)
-        possible = len(direct) + len(approved)
-        if possible < majority:
-            if possible + len(profiles) < majority or not (original & (direct | checks.keys()) & current):
-                return
-            # Only the signed founding roster can supply missing password checks.
-            # Non-voters never issue management votes. Never send them secrets
-            # after a rejected password, or to a voter holding only a profile.
-            candidates = (original & active) - current - {local}
-            if not enough_checks(anchor, direct | checks.keys()):
-                await consult(candidates, lambda _: {'request': request, 'check_only': True}, probe)
-            if not enough_checks(anchor, direct | witnesses | checks.keys()):
-                return
-
-        def credentials(node):
-            data = {'request': request, 'username': username, 'password': password, 'code': code}
-            if node in witnesses:
-                data['check_only'] = True
-            return data
-
-        await consult(direct | witnesses, credentials, record)
-        if len(approved) < majority and enough_checks(anchor, checks):
+        if local not in active:
+            checks.pop(local, None)
+        verify = {'request': request, 'check_only': True}
+        # An authenticated probe cannot consume a code. Neither role implies the other.
+        await asyncio.gather(consult(current & active, lambda _: {'request': request}, voter),
+                             consult((verifiers & active) - {local}, lambda _: verify, verifier))
+        if len(voters) < majority or not enough_checks(anchor, witnesses | checks.keys()):
+            return
+        if not enough_checks(anchor, checks):
+            await consult(witnesses, lambda _: {**verify, 'username': username, 'password': password, 'code': code},
+                          record)
+        if enough_checks(anchor, checks):
             evidence = {'request': request, 'checks': list(checks.values())}
-            await consult(profiles, lambda _: evidence, record)
+            await consult(voters, lambda _: evidence, endorse)
 
     if len(approved) < majority:
         try:
@@ -370,7 +360,7 @@ async def collect(state, remote, request, anchor, votes, username, password, cod
         except TimeoutError:
             pass
     if len(approved) < majority:
-        rejected = len(current & denied) >= majority or enough_checks(anchor, denied)
+        rejected = enough_checks(anchor, denied)
         return None, 'DENIED' if rejected else 'BUSY' if busy else UNAVAILABLE
     proof = {'grant': grove.signed(grove_authorization.GRANT, request, state.signing_key()),
              'login_votes': list(approved.values())}

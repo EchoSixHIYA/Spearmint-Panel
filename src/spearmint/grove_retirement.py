@@ -13,6 +13,7 @@ from . import (auth, frp_runtime, grove_accounts, grove_continuity, grove_foundi
                grove_metadata, grove_transition, grove_voters as voters, service_handoff)
 from .catalog import Service
 from .grove_founding import check
+from . import grove_identity_pool as pool
 from .peer.grove_service_admin import source_grant
 from .peer.protocol import PeerError
 from .state import StateError, audit
@@ -51,10 +52,10 @@ def scope(state, db, target, source, actor):
         check(target != source, '请从另一台成员面板发起本节点退役。')
         check(target in origins, '目标节点已离开当前 Grove。')
         check(target not in roster, '请先移交目标的投票资格，再单独退役。')
-        check(db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?', (target,)).fetchone(),
-              '该成员属于创始目录，须先调整成员目录，无法直接移除。')
+        check(grove_continuity.admitted(db, current, target), '此成员尚未确认入组。')
+    validators = pool.place(pool.rotation.effective(db, current), actor, origins)
     return dict(realm=realm['id'], name=realm['name'], source=source, actor=actor, target=target, cleanup=UNINSTALL,
-                members=sorted(origins), voters=roster, configuration=voters.current_id(current),
+                members=sorted(origins), voters=roster, validators=validators, configuration=voters.current_id(current),
                 checkpoint=voters.digest(voters.checkpoint(state, db)))
 
 
@@ -102,13 +103,13 @@ def verify_votes(kind, proofs, digest, eligible, required):
 
 
 def authenticate(state, payload, plan, pair):
-    """A fresh password + single-use TOTP, checked independently by current voters only."""
+    """A fresh password + single-use TOTP, checked independently by assigned password replicas only."""
     password, code = payload['password'], payload['code']
     check(isinstance(password, str) and 0 < len(password) <= 256
           and isinstance(code, str) and re.fullmatch('[0-9]{6}', code))
     with state.connect(read_only=True) as db:
         row = db.execute('SELECT username FROM grove_login_verifier WHERE user_id=?', (plan['actor'],)).fetchone()
-        check(row, '此投票节点无法验证该管理员。')
+        check(row, '此校验节点无法验证该管理员。')
         login = row['username']
     try:
         with grove_login.verified_password(state, login, password, code, plan['source']) as (db, user, mfa):
@@ -163,7 +164,7 @@ class Retirement:
         phase = p['phase']
         check(phase in ('inspect', 'verify', 'prepare', 'cancel', 'ready', 'commit'))
         check(not self.closed.is_set())
-        write = phase in ('prepare', 'commit', 'cancel')
+        write = phase in ('prepare', 'commit', 'cancel', 'ready')
         lock = state.lock('maintenance.lock', exclusive_now=True) if phase == 'commit' else nullcontext()
         with lock, state.connect(write=write, read_only=not write) as db:
             if not write:
@@ -185,7 +186,7 @@ class Retirement:
                 check(not self.job, '已有退役计划。')
                 verifier = db.execute('SELECT 1 FROM grove_login_verifier WHERE user_id=?', (actor,)).fetchone()
                 return {**info, 'scope': voters.digest(context), 'can_verify': bool(
-                    local in context['voters'] and verifier and not grove_accounts.device_key(db, actor))}
+                    local in context['validators'] and verifier and not grove_accounts.device_key(db, actor))}
             plan = p['plan']
             check(set(plan) == {*context, 'stamps', 'id', 'issued'} and all(plan[k] == v for k, v in context.items()))
             check(set(plan['stamps']) == set(context['members']) and plan['stamps'][local] == info['stamp']
@@ -195,10 +196,11 @@ class Retirement:
             if phase in ('verify', 'prepare'):
                 check(not self.job and -5 <= time.time() - plan['issued'] <= 30, '已有任务或验证已过期。')
                 if phase == 'verify':
-                    check(local in context['voters'] and p['confirmation'] == context['name'])
+                    check(local in context['validators'] and p['confirmation'] == context['name'])
                 else:
-                    roster = context['voters']
+                    roster = context['validators']
                     verify_votes(APPROVAL, p['votes'], digest, roster, len(roster) // 2 + 1)
+                    sealed = None if target == ALL else pool.stage(self.service, db, 'retire', plan, p['replicas'])
                     # Preserve only consumed identifiers for the short validity window.
                     # Replaying a signed prepare after cancellation or restart must fail.
                     saved = voters.local_state(db)
@@ -212,15 +214,18 @@ class Retirement:
                 check(self.job and self.job['digest'] == digest and time.monotonic() >= self.job['until'],
                       '倒计时尚未结束或退役已撤销。')
                 if phase == 'ready':
+                    rotations = {} if target == ALL else pool.rotation.ready(state, db, plan)
                     self.job['ready'] = True
-                    return grove_transition.sign(state, READY, {'plan': digest})
+                    return grove_transition.sign(state, READY, {'plan': digest, 'rotations': rotations})
                 check(self.job.get('ready'))
                 verify_votes(READY, p['proofs'], digest, context['members'], len(context['members']))
+                if target != ALL:
+                    pool.rotation.finalize(state, db, plan, p['proofs'])
                 receipt = self.apply(db, plan, digest, p.get('departure'))
         if phase == 'verify':
             return authenticate(state, p, plan, pair)
         if phase == 'prepare':
-            self.job = {'plan': plan, 'digest': digest, 'until': time.monotonic() + COOLING}
+            self.job = {'plan': plan, 'digest': digest, 'sealed': sealed, 'until': time.monotonic() + COOLING}
             self.last = {'phase': 'idle'}
             return {'prepared': digest}
         self.job = None
@@ -233,8 +238,10 @@ class Retirement:
         target, state = plan['target'], self.state
         if target != ALL:
             if target == self.local:
-                departure = grove_metadata.departure(state)
-            check(grove_metadata.store_departure(db, plan['realm'], departure) == target)
+                departure = grove_metadata.departure(state, coordinated=True)
+            else:
+                pool.install(state, db, pool.staged(state, digest, self.job['sealed']), replace=True)
+            check(grove_metadata.store_departure(db, plan['realm'], departure, coordinated=True) == target)
         if target in (ALL, self.local):
             # Finalization is local, after the last RPC and graceful panel shutdown.
             db.execute('UPDATE grove_realm SET frozen=?', (FROZEN,))
@@ -269,10 +276,10 @@ class Retirement:
                              handoffs=info.get('handoffs', []),
                              selected=target in (ALL, node), blockers=info['blockers']))
         plan = dict(context, stamps=stamps)
-        required = len(context['voters']) // 2 + 1
-        available = sum(bool((replies[n] or {}).get('can_verify')) for n in context['voters'])
+        required = len(context['validators']) // 2 + 1
+        available = sum(bool((replies[n] or {}).get('can_verify')) for n in context['validators'])
         check(available >= required or any(row['blockers'] for row in rows),
-              '可核对当前账号密码的投票节点未达多数，请使用已启用动态验证码的 Grove 管理员账号。')
+              '可核对当前账号密码的校验节点未达多数，请使用已启用动态验证码的 Grove 管理员账号。')
         return dict(name=context['name'], target=target, rows=rows, review=voters.digest(plan),
                     passed=not any(r['blockers'] for r in rows)), plan
 
@@ -284,16 +291,22 @@ class Retirement:
         check(body['confirmation'] == plan['name'], '请输入完整的 Grove 名称。')
         plan.update(id=token_hex(16), issued=int(time.time()))
         base = dict(action='retirement', identity=identity, target=plan['target'], plan=plan)
-        # Only current voters with a matching scope may see an authentication challenge.
-        votes = await self.service.gather(plan['voters'], {
+        # Only assigned password replicas with a matching scope may see an authentication challenge.
+        votes = await self.service.gather(plan['validators'], {
             **base, 'phase': 'verify', 'confirmation': body['confirmation'],
             'password': body['password'], 'code': body['code']})
         votes = {n: v for n, v in votes.items() if v}
-        check(len(votes) > len(plan['voters']) // 2, '投票多数未通过验证。请核对管理员密码和未使用的动态验证码。')
+        check(len(votes) > len(plan['validators']) // 2, '登录校验未达到多数。请核对管理员密码和未使用的动态验证码。')
         digest = voters.digest(plan)
-        verify_votes(APPROVAL, votes, digest, plan['voters'], len(plan['voters']) // 2 + 1)
+        verify_votes(APPROVAL, votes, digest, plan['validators'], len(plan['validators']) // 2 + 1)
         try:
-            replies = await self.service.gather(plan['members'], {**base, 'phase': 'prepare', 'votes': votes})
+            params = {**base, 'phase': 'prepare', 'votes': votes}
+            if plan['target'] == ALL:
+                replies = await self.service.gather(plan['members'], params)
+            else:
+                packages = await pool.packages(self.service, plan['members'], 'retire', plan=plan,
+                                               identity=identity, votes=votes)
+                replies = await pool.deliver(self.service, packages, params)
             check(all(r == {'prepared': digest} for r in replies.values()), '有节点未能进入倒计时，计划已中止。')
         except BaseException:
             await self.cancel(identity, plan)

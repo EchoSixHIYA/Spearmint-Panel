@@ -49,7 +49,13 @@ Linux seeding over root SSH prepares a dedicated ordinary runtime account, a sys
 
 Select “Participate in Grove voting after joining” during seeding, or open “Voting membership” from a node's topology context menu. New voters first synchronize identity, permissions and membership, then both the old and new rosters automatically confirm the change with a majority. No separate panel approvals or original issuer are needed. Three to seven voters are supported; three or five always-on devices are recommended. Demotion preserves ordinary membership, services and existing connections. Public trust for existing certificates is retained; only current voters approve new enrollment.
 
-Under Nodes → Voting and split → Split Grove, move members into the right column and select Automatic planning. Spearmint tries different voter rosters using only bidirectional links and relays within each group. It favors rosters that retain a majority after any single node goes offline and flags the risk of relying on just one or two voters. Administrators can override the roster in Advanced settings. Upgrade older nodes if they cannot verify administrator sign-in support.
+Password verification and governance have separate majorities. Sign in from any synchronized online panel. Account replicas verify the password and one-time code, then current voters endorse the management session. The two rosters may be entirely disjoint. Device accounts keep using their existing signatures.
+
+Spearmint normally maintains three encrypted replicas per password account, limited by the number of members. A missing record is repaired from an agreeing majority. After 15 minutes of continuous unreachability, healthy replicas can approve a replacement. Once the replacement confirms installation, a returning node discards its superseded record on sync. Loss of a majority pauses migration until connectivity returns.
+
+A split or individual retirement verifies the handoff before cutover. A merge retains one source group per account and replenishes replicas after cutover. Update all members before using these operations.
+
+Under Nodes → Voting and split → Split Grove, move members into the right column and select Automatic planning. Spearmint tries different voter rosters using only bidirectional links and relays within each group. It favors rosters that retain a majority after any single node goes offline and flags the risk of relying on just one or two voters. Administrators can override the roster in Advanced settings.
 
 Review the plan, name the new Grove and confirm the split. All members must be online, back up their state and pass a rehearsal before cutover. Services stay on their hosts and groups spanning both sides are divided by host. Only the initiating administrator retains access to the new Grove. Invite other users again, sign back in and set up recovery codes after cutover.
 

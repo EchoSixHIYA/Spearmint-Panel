@@ -37,7 +37,7 @@ def directory(db):
 
 
 def credentials_for(state, db, users):
-    """Re-seal only login material already held on this node. Never send it over Mesh."""
+    """Read local credentials for resealing or an authorized encrypted transfer."""
     records = []
     for profile in users:
         if profile.get('device_key'):
@@ -67,7 +67,7 @@ def member_material(service, db, selected, origin):
     return result
 
 
-def found(realm_id, name, origins, electorate, users, material, now):
+def found(realm_id, name, origins, electorate, users, material, now, *, identity_nodes):
     """Only the signed public outputs leave this function. Both signing keys are ephemeral."""
     key = Ed25519PrivateKey.generate()
     realm = {'version': 1, 'id': realm_id, 'name': name, 'public_key': wire_b64(key.public_key().public_bytes_raw()),
@@ -75,7 +75,8 @@ def found(realm_id, name, origins, electorate, users, material, now):
     data = {'version': 1, 'realm': realm, 'sequence': 1, 'issued_at': now, 'expires_at': now + grove.DIRECTORY_TTL,
             'users': users, 'members': [{'node_id': n, 'origin': origins[n], 'enabled': 1} for n in sorted(origins)]}
     anchor = {'realm_id': realm_id, 'sequence': 1, 'directory_sha256': grove_login.snapshot_digest(data),
-              'verifiers_sha256': voters.digest(users), 'voters': electorate, 'founders': sorted(origins)}
+              'verifiers_sha256': voters.digest(users), 'voters': electorate, 'founders': sorted(origins),
+              'identity_nodes': identity_nodes}
     root = Ed25519PrivateKey.generate()
     ca = credentials.ca_certificate(root)
     policy = {'realm_id': realm_id, 'mesh_id': secrets.token_hex(16), 'legacy_ca': ca.public_bytes(Encoding.PEM).decode(),
@@ -176,16 +177,18 @@ def replace_mesh(db, local, policy, leaves):
     check(not db.execute('PRAGMA foreign_key_check').fetchone(), '本机仍有未完成的成员引用。')
 
 
-def install(state, db, side, previous, receipt):
+def install(state, db, side, previous, receipt, sealed=None):
+    from . import grove_identity_pool as pool
     local = state.identity()[0]
     realm = side['realm']
     manifest = grove.directory_data(side['manifest'], realm, allow_expired=True)
     policy = mesh.read_policy({'policy': side['policy'], 'trusted_proxy': False, 'bind_ip': None})
-    records = credentials_for(state, db, manifest['users'])
+    rosters = pool.side_rosters(side)
+    records = (pool.staged(state, receipt['id'], sealed) if sealed is not None
+               else pool.local_records(state, db, manifest['users'], rosters))
+    check(records.keys() == {uid for uid, nodes in rosters.items() if local in nodes},
+          '登录校验副本尚未就绪。')
     if local in policy.voters:
-        check(any(u.get('device_key') and u['role'] == 'node_admin' and u['id'] == receipt['actor']
-                  for u in manifest['users']) or any(r['profile']['id'] == receipt['actor'] for r in records),
-              '投票节点没有可用的管理员登录方式，请选择已绑定个人账号的管理员或调整投票名单。')
         check(credentials.certificate((state.directory / mesh.SIGNING_CA).read_bytes()) == policy.voters[local].authority)
     replace_mesh(db, local, policy, side['leaves'])
     db.execute('DELETE FROM session WHERE grove_replica=1 OR account_id IN (SELECT account_id FROM grove_account)')
@@ -201,7 +204,7 @@ def install(state, db, side, previous, receipt):
                 realm['issuer_origin'], json.dumps(side['manifest'])))
     db.executemany('INSERT INTO grove_member VALUES(:node_id,:origin,1)', manifest['members'])
     grove_login.import_public_snapshot(db, manifest, voters.digest(manifest['users']))
-    grove_login.store_records(state, db, records, {r['profile']['id'] for r in records})
+    pool.install(state, db, records, replace=True)
     db.execute('''INSERT INTO grove_login_continuity(singleton,sequence,anchor,lease_until) VALUES(1,1,?,?)''',
                (json.dumps(side['anchor']), int(time.time()) + continuity.LEASE_SECONDS))
     saved = voters.local_state(db)

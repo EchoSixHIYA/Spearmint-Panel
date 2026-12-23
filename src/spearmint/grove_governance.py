@@ -112,11 +112,8 @@ def local_report(service, db, direct, relay, split_admin=None):
         else:
             address, _ = voters.voter_endpoint(service.config, policy, profile, active[local])
         if isinstance(split_admin, str):
-            from . import grove_founding
-            users = [u for u in grove_founding.directory(db)[2]
-                     if u['id'] == split_admin and u['role'] == 'node_admin']
-            result['can_vote'] = bool(users and (users[0].get('device_key')
-                                                 or grove_founding.credentials_for(service.state, db, users)))
+            # Password ownership is independent of the Mesh signing authority.
+            result['can_vote'] = True
         manager = service.remote.manager
         if result['rehearsal'] and hasattr(manager, 'dial_targets'):
             result['dial'] = grove_split_links.dial_status(manager, active)

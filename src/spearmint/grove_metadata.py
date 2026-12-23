@@ -189,19 +189,20 @@ def save_profile(state, actor, node, value, *, node_type=None, icon=None):
     return {'note':note, **settings}
 
 
-def departure(state):
+def departure(state, *, coordinated=False):
     local, public = state.identity()
     with state.connect(read_only=True) as db:
         realm = realm_id(db)
-        if realm is None or not db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?', (local,)).fetchone():
+        if realm is None or not coordinated and not db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?', (local,)).fetchone():
             raise PeerError('DENIED', 'Only an admitted member can sign its departure')
     return grove.signed(DEPARTURE, {'realm':realm,'author':local,'public_key':wire_b64(public)}, state.signing_key())
 
 
-def store_departure(db, realm, document):
+def store_departure(db, realm, document, *, coordinated=False):
     data = verify(document, DEPARTURE)
     if (data.keys() != {'realm','author','public_key'} or data['realm'] != realm
-            or not db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?', (data['author'],)).fetchone()):
+            or not coordinated and not db.execute('SELECT 1 FROM grove_member_admission WHERE node_id=?',
+                                                  (data['author'],)).fetchone()):
         raise PeerError('DENIED', 'The departure does not belong to an admitted Grove member')
     node = data['author']
     if db.execute('INSERT OR IGNORE INTO grove_member_departure VALUES (?,?)',

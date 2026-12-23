@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import (grove, grove_accounts, grove_continuity, grove_founding as founding,
                grove_governance as governance, grove_voters as voters)
 from .grove_founding import check
+from . import grove_identity_pool as pool
 from .peer.grove_service_admin import source_grant
 from .peer.protocol import PeerError, wire_b64
 from .state import audit
@@ -54,6 +55,7 @@ def validate(state, db, plan, actor):
         electorate = sorted(members & set(plan['selected']))
         check((1 if plan['compact'] is True else voters.MIN_VOTERS) <= len(electorate) <= voters.MAX_VOTERS)
         founding.inspect_side(side, {n: origins[n] for n in members}, electorate, profiles)
+        check(pool.side_rosters(side) == pool.rosters(pool.rotation.effective(db, current), profiles, members))
     check(plan['remaining']['policy']['mesh_id'] != plan['moving_group']['policy']['mesh_id'])
     return sorted(origins)
 
@@ -119,6 +121,9 @@ def handle(service, pair, params):
             old, origins, users = founding.directory(db)
             check(local in origins and params['configuration'] == voters.current_id(grove_continuity.read_anchor(db)[1]))
             material = founding.member_material(service, db, params['selected'], origins[local])
+            anchor = grove_continuity.read_anchor(db)[1]
+            holders = pool.rosters(pool.rotation.effective(db, anchor), users, origins)
+            material['login_ids'] = sorted(pool.local_records(state, db, users, holders))
             return {'material': material, 'admin': actor}
         check(phase in ('stage', 'merge'))
         plan = voters.unpack(params['plan'])
@@ -144,8 +149,10 @@ def handle(service, pair, params):
         check(declared == port, 'Mesh 端口已变化或方案未保留自定义端口，请更新发起节点并重新预检。')
         identifier = voters.digest(plan)
         receipt = {'id': identifier, 'actor': installed_actor, 'name': side['realm']['name']}
+        if phase == 'stage':
+            extra['sealed'] = pool.stage(service, db, 'split', plan, params['replicas'])
         db.execute('SAVEPOINT rehearsal')
-        founding.install(state, db, side, own['old'], receipt)
+        founding.install(state, db, side, own['old'], receipt, extra.get('sealed'))
         db.execute('ROLLBACK TO rehearsal')
         db.execute('RELEASE rehearsal')
         backup(state, identifier)
@@ -172,7 +179,7 @@ def tick(state, *, now=None):
         receipt = {k: job[k] for k in ('id', 'actor', 'name', 'decision')}
         if job.get('merge'):
             receipt['merge'] = True
-        founding.install(state, db, job['side'], job['old'], receipt)
+        founding.install(state, db, job['side'], job['old'], receipt, job.get('sealed'))
     return None
 
 
@@ -220,6 +227,7 @@ async def coordinate(service, request, identity):
         old, origins, users = founding.directory(db)
         check(old['name'] != request.name.strip(), '新 Grove 请使用不同的名称。')
         checkpoint = voters.digest(voters.checkpoint(state, db))
+        anchor = pool.rotation.effective(db, grove_continuity.read_anchor(db)[1])
     nodes, moving = sorted(origins), set(request.moving)
     check(nodes == sorted(m['id'] for m in result['members']))
     params = {'action': 'transition', 'identity': identity}
@@ -235,14 +243,17 @@ async def coordinate(service, request, identity):
             'configuration': request.configuration}
     for name, members in [('moving', moving), ('remaining', origins.keys() - moving)]:
         new = name == 'moving'
+        profiles = [u for u in users if u['id'] == actor] if new else users
         plan['moving_group' if new else 'remaining'] = founding.found(
             'grv1-' + secrets.token_hex(16) if new else old['id'], request.name.strip() if new else old['name'],
             {n: origins[n] for n in members}, result[name]['voters'],
-            [u for u in users if u['id'] == actor] if new else users, material, now)
+            profiles, material, now, identity_nodes=pool.rosters(anchor, profiles, members))
     identifier = voters.digest(plan)
     try:
-        ballots = await service.gather(nodes, {**params, 'phase': 'stage', 'plan': voters.pack(plan)})
-        check(all(ballots.values()), '有节点未通过实际切换预演。请核对投票节点的管理员登录能力、磁盘空间和成员状态。')
+        packed = voters.pack(plan)
+        packages = await pool.packages(service, nodes, 'split', plan=packed, identity=identity)
+        ballots = await pool.deliver(service, packages, {**params, 'phase': 'stage', 'plan': packed})
+        check(all(ballots.values()), '有节点未通过实际切换预演。请核对登录校验副本、磁盘空间和成员状态。')
         verify_ballots(ballots, {'nodes': nodes, 'id': identifier})
         at = int(time.time()) + 40
         check(at < plan['expires'], '预演耗时过长，请重新核对。')

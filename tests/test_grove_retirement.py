@@ -60,6 +60,26 @@ class RetirementTest(unittest.TestCase):
                 self.assertFalse(db.execute('SELECT enabled FROM grove_member WHERE node_id=?',
                                             (self.target,)).fetchone()[0])
 
+    def test_retiring_former_voter_moves_verifiers_without_replaying_totp(self):
+        f = self.f
+        target = f.states[1].identity()[0]
+        for node, promote in ((self.target, True), (target, False)):
+            self.assertTrue(asyncio.run(self.svc.change(node, promote, f.identity)))
+            f.renew_all()
+        self.identity = f.identity
+        plan = self.begin(target)
+        self.assertNotIn(target, plan['voters'])
+        self.assertIn(target, plan['validators'])
+        self.advance()
+        asyncio.run(self.r.finish(self.identity, plan))
+        with f.new.connect(read_only=True) as db:
+            self.assertGreater(db.execute('SELECT last_step FROM grove_login_verifier WHERE user_id=?',
+                                         (f.users[0]['id'],)).fetchone()[0], 0)
+            from spearmint import grove_continuity, grove_identity_pool as pool
+            anchor = grove_continuity.read_anchor(db)[1]
+            self.assertFalse(grove_continuity.admitted(db, anchor, target))
+            self.assertIn(self.target, pool.for_account(db, anchor, f.users[0]['id'])['_identity_nodes'])
+
     async def http_flow(self, *, wait=False):
         origin = 'https://localhost:18443'
         state = self.r.state

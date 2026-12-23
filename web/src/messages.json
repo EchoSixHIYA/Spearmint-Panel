@@ -2948,5 +2948,22 @@
   "经此连接建立的管理会话会断开，已部署的服务继续运行。": ["经此互联建立的管理会话会断开，已部署的服务继续运行。", "经此嫁接建立的管理会话会断开，已部署的枝条继续运行。", "Management sessions through this connection will end. Deployed services will keep running.", "Management sessions through this graft will end. Deployed branches will keep running."],
   "已从本组移除这条连接。": ["已从本集群移除这条互联。", "已从本花园移除这条嫁接。", "Interconnection removed from this cluster.", "Graft removed from this Grove."],
   "已移除，另有 {0} 台本组节点待同步。": ["已移除，另有 {0} 台本集群节点待同步。", "已移除，另有 {0} 株本花园植株待同步。", "Removed. {0} nodes in this cluster are pending sync.", "Removed. {0} plants in this Grove are pending sync."],
-  "发送唤醒包": ["发送唤醒包", "发送唤醒包", "Send wake packet", "Send wake packet"]
+  "发送唤醒包": ["发送唤醒包", "发送唤醒包", "Send wake packet", "Send wake packet"],
+  "登录校验副本尚未就绪。": ["登录校验副本尚未就绪。", "登录校验副本尚未就绪。", "Sign-in replicas are not ready yet.", "Sign-in replicas are not ready yet."],
+  "合并前需要恢复缺失的登录校验副本。": ["合并前需要恢复缺失的登录校验副本。", "合园前需要恢复缺失的登录校验副本。", "Sign-in replicas must recover before merging.", "Sign-in replicas must recover before merging."],
+  "登录校验或管理授权暂未达到多数，请检查节点连接后重试。": ["登录校验或管理授权暂未达到多数，请检查节点连接后重试。", "登录校验或管理授权暂未达到多数，请检查植株连接后重试。", "Sign-in verification or management approval lacks a majority. Check node connections and try again.", "Sign-in verification or management approval lacks a majority. Check plant connections and try again."],
+  "此成员尚未确认入组。": ["此成员尚未确认入组。", "此成员尚未确认入组。", "This member has not finished joining.", "This member has not finished joining."],
+  "此校验节点无法验证该管理员。": ["此校验节点无法验证该管理员。", "此校验植株无法验证该管理员。", "This verification node cannot verify the administrator.", "This verification plant cannot verify the administrator."],
+  "可核对当前账号密码的校验节点未达多数，请使用已启用动态验证码的 Grove 管理员账号。": ["可核对当前账号密码的校验节点未达多数，请使用已启用动态验证码的 集群管理员账号。", "可核对当前账号密码的校验植株未达多数，请使用已启用动态验证码的 园丁账号。", "Too few replicas can verify the password. Use a cluster administrator account with one-time codes enabled.", "Too few replicas can verify the password. Use a gardener account with one-time codes enabled."],
+  "登录校验未达到多数。请核对管理员密码和未使用的动态验证码。": ["登录校验未达到多数。请核对管理员密码和未使用的动态验证码。", "登录校验未达到多数。请核对管理员密码和未使用的动态验证码。", "Sign-in verification did not reach a majority. Check the administrator password and use a fresh one-time code.", "Sign-in verification did not reach a majority. Check the administrator password and use a fresh one-time code."],
+  "有节点未通过实际切换预演。请核对登录校验副本、磁盘空间和成员状态。": ["有节点未通过实际切换预演。请核对登录校验副本、磁盘空间和成员状态。", "有植株未通过实际切换预演。请核对登录校验副本、磁盘空间和成员状态。", "A node failed the rehearsal. Check sign-in replicas, disk space and member status.", "A plant failed the rehearsal. Check sign-in replicas, disk space and member status."],
+  "账号校验副本暂未达到多数，请等待副本恢复。": ["账号校验副本暂未达到多数，请等待副本恢复。", "账号校验副本暂未达到多数，请等待副本恢复。", "Waiting for a majority of sign-in replicas to recover.", "Waiting for a majority of sign-in replicas to recover."],
+  "新投票名单暂未达到管理授权所需的多数。": ["新投票名单暂未达到管理授权所需的多数。", "新母株名单暂未达到管理授权所需的多数。", "Too few members of the new voting roster can approve management access.", "Too few members of the new mother plant roster can approve management access."],
+  "登录副本迁移请求无效。": ["登录副本迁移请求无效。", "登录副本迁移请求无效。", "Invalid sign-in replica transfer request.", "Invalid sign-in replica transfer request."],
+  "登录校验副本未达到一致多数，本次迁移未生效。": ["登录校验副本未达到一致多数，本次迁移未生效。", "登录校验副本未达到一致多数，本次迁移未生效。", "Too few sign-in replicas agree. The transfer did not take effect.", "Too few sign-in replicas agree. The transfer did not take effect."],
+  "登录校验副本迁移未完成，原配置保持不变。": ["登录校验副本迁移未完成，原配置保持不变。", "登录校验副本迁移未完成，原配置保持不变。", "Sign-in replica transfer failed. The original configuration is unchanged.", "Sign-in replica transfer failed. The original configuration is unchanged."],
+  "请确认全部节点已更新并可准备登录副本。": ["请确认全部节点已更新并可准备登录副本。", "请确认全部植株已更新并可准备登录副本。", "Check that all nodes are up to date and ready to prepare sign-in replicas.", "Check that all plants are up to date and ready to prepare sign-in replicas."],
+  "登录校验副本暂未恢复。": ["登录校验副本暂未恢复。", "登录校验副本暂未恢复。", "Sign-in replicas have not recovered yet.", "Sign-in replicas have not recovered yet."],
+  "登录副本交接记录无效。": ["登录副本交接记录无效。", "登录副本交接记录无效。", "Invalid sign-in replica handoff record.", "Invalid sign-in replica handoff record."],
+
 }

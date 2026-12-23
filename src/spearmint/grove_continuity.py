@@ -120,8 +120,10 @@ def verified_anchor(db, envelope: dict, *, kind: str = 'login-continuity') -> di
 
 
 def admitted(db, anchor: dict, node: str) -> bool:
+    if db.execute('SELECT 1 FROM grove_member_departure WHERE node_id=?', (node,)).fetchone():
+        return False
     if node in anchor.get('founders', ()):
-        return not db.execute('SELECT 1 FROM grove_member_departure WHERE node_id=?', (node,)).fetchone()
+        return True
     historical = any(node in context['voters'] for context in anchor.get('_contexts', {}).values())
     return historical or node in anchor.get('_base_voters', anchor['voters']) or node in anchor['voters'] or db.execute('''SELECT 1 FROM grove_member_admission a
         WHERE a.node_id=? AND NOT EXISTS (SELECT 1 FROM grove_member_departure d WHERE d.node_id=a.node_id)''',
@@ -135,6 +137,10 @@ def snapshot_authorization(realm, directory: dict, envelope: dict, kind: str) ->
     voters = data.get('voters')
     founding = kind == 'login-continuity' and 'founders' in data
     fields = ANCHOR_FIELDS | {'founders'} if founding else ANCHOR_FIELDS
+    if founding and 'identity_nodes' in data:
+        from .grove_identity_pool import validate_rosters
+        validate_rosters(data['identity_nodes'], members, directory['users'])
+        fields = fields | {'identity_nodes'}
     if (not isinstance(data, dict) or data.keys() != fields or data['realm_id'] != realm['id']
             or founding and data['founders'] != members
             or type(data['sequence']) is not int or data['sequence'] != directory['sequence']

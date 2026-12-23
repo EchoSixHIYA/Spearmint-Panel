@@ -130,8 +130,8 @@ class TransitionTest(unittest.TestCase):
         preview = grove_governance.Preview(split=True, moving=self.request.moving, compact=True)
         plan = asyncio.run(service.planner.preview(preview, self.f.login()))
         self.assertTrue(plan['passed'])
-        self.assertEqual(len(plan['remaining']['unavailable']), 3)
-        self.assertEqual(len(plan['remaining']['voters']), 2)
+        self.assertEqual(plan['remaining']['unavailable'], [])
+        self.assertEqual(len(plan['remaining']['voters']), 3)
         self.request.selected = plan['moving']['voters'] + plan['remaining']['voters']
         self.request.review = '0' * 64
         with self.assertRaises(PeerError):
@@ -161,6 +161,26 @@ class TransitionTest(unittest.TestCase):
         for state in f.all_states:
             self.assertEqual(transition.status(state)['phase'], 'idle')
             self.assertEqual(grove_governance.inventory(state)['roster'], f.voters)
+
+    def test_split_without_any_previous_password_holders_and_cold_start(self):
+        f = self.f
+        moving = [s.identity()[0] for s in f.all_states[3:]]
+        self.request.moving = moving
+        self.request.selected = moving + f.voters
+        result = asyncio.run(transition.coordinate(f.service(), self.request, f.identity))
+        for state in f.all_states:
+            with state.connect(read_only=True) as db:
+                data = db.execute('SELECT anchor FROM grove_login_continuity').fetchone()[0]
+                self.assertNotIn(f.secret, data)
+                self.assertNotIn(f.password_hash, data)
+            transition.tick(state, now=result['at'] + 1)
+            with state.connect(read_only=True) as db:
+                anchor = grove_continuity.read_anchor(db)[1]
+                self.assertEqual(anchor['identity_nodes'][f.users[0]['id']],
+                                 sorted(moving if state in f.all_states[3:] else f.voters))
+                if state in f.all_states[3:]:
+                    self.assertEqual(db.execute('SELECT count(*) FROM grove_login_verifier').fetchone()[0], 1)
+            self.assertTrue(grove_login.login(state, 'admin', f.password, TOTP(f.secret).now(), '127.0.0.1'))
 
     def test_lost_commit_recovers_only_with_same_signed_decision(self):
         f = self.f

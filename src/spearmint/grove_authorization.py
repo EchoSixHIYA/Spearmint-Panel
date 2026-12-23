@@ -272,7 +272,7 @@ def login_vote_data(grant):
 
 
 def verified_login_votes(anchor, grant, votes, *, kind=LOGIN_VOTE):
-    roster = anchor['voters'] if kind == LOGIN_VOTE else anchor.get('_base_voters', ())
+    roster = anchor['voters'] if kind == LOGIN_VOTE else anchor.get('_identity_nodes', ())
     if not isinstance(votes, list) or len(votes) > len(roster):
         return {}
     expected = login_vote_data(grant)

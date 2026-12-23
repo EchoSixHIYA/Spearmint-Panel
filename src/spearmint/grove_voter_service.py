@@ -7,10 +7,12 @@ from secrets import token_hex
 import time
 import zlib
 
+from . import grove_replica_rotation as rotation
+
 from cryptography.hazmat.primitives.serialization import Encoding
 
 from . import grove_continuity, grove_governance, grove_voters as voters, mesh_enrollment, onboarding
-from . import grove_password_session, grove_transition, grove_retirement, grove_split_links
+from . import grove_identity_pool as pool, grove_password_session, grove_transition, grove_retirement, grove_split_links
 from .peer.grove_service_admin import source_grant
 from .peer.pairing import configured
 from .peer.policy import require_pair
@@ -24,6 +26,9 @@ class VoterService:
     def __init__(self, state, remote, config):
         self.state, self.remote, self.config = state, remote, config
         self.lock = asyncio.Lock()
+        self.replica_keys = {}
+        self.missing_since = {}
+        self.last_survey = 0
         self.term = 0
         self.wake = asyncio.Event()
         self.planner = grove_governance.Planner(self)
@@ -39,6 +44,8 @@ class VoterService:
 
     def handle(self, pair, params):
         action = params.get('action')
+        if action == 'replicas':
+            return pool.handle(self, pair, params)
         if action == 'retirement':
             return self.retirement.handle(pair, params)
         if action == 'transition':
@@ -81,7 +88,11 @@ class VoterService:
                                                                   params['known'].get('split_admin'))}
                 current = grove_continuity.read_anchor(db)
                 known = {'version': current[1].get('_version', 0), 'configuration': voters.current_id(current[1])} if current else None
-                return {'history': None if known is not None and params.get('known') == known else voters.history(db),
+                requested = dict(params['known']) if isinstance(params.get('known'), dict) else {}
+                version = requested.pop('replicas', None)
+                log = rotation.history(db) if current else {}
+                return {'history': None if known is not None and requested == known else voters.history(db),
+                        **({'replicas': voters.pack(log)} if log and rotation.version(log) != version else {}),
                         'bootstrap': voters.base_policy(self.state)}
         if action == 'ready':
             return {'ready': voters.readiness(self.state, self.config, params['identity'], pair)}
@@ -144,7 +155,11 @@ class VoterService:
                 return
             nodes = [row[0] for row in db.execute('SELECT node_id FROM grove_member WHERE enabled=1')]
             known = {'version': current[1].get('_version', 0), 'configuration': voters.current_id(current[1])}
+            if log := rotation.history(db):
+                known['replicas'] = rotation.version(log)
         replies = await self.gather([node for node in nodes if node != self.remote.local_id], {'action': 'history', 'known': known})
+        rotation.observe(self, nodes, replies)
+        synced = set()
         for node, reply in replies.items():
             if reply is None:
                 continue
@@ -152,7 +167,10 @@ class VoterService:
                 await self.remote.work(self.install_bootstrap, reply['bootstrap'])
                 if reply['history']:
                     await self.remote.work(voters.apply, self.state, reply['history'], node)
-            except (PeerError, ValueError, OSError, KeyError) as error:
+                if reply.get('replicas') and isinstance(reply['replicas'], str) and reply['replicas'] not in synced:
+                    await self.remote.work(rotation.synchronize, self, reply['replicas'])
+                    synced.add(reply['replicas'])
+            except (PeerError, ValueError, OSError, KeyError, zlib.error) as error:
                 logger.debug('Grove voter history is waiting: %s', error)
 
     def enqueue(self, node, desired, identity, request_id=None, expected=None, *, recovering=False):
@@ -203,17 +221,17 @@ class VoterService:
         """A carried session alone cannot prove that a fresh password login will work."""
         if not isinstance(identity, dict) or 'login_votes' not in identity:
             return
-        original = anchor.get('_base_voters', anchor['voters'])
-        reports = await self.gather(proposed.union(original), {'action': 'login-capability', 'identity': identity})
+        with self.state.connect(read_only=True) as db:
+            revision = voters.authorize(self.state, db, identity, None, fresh=False)
+            context = pool.for_account(db, anchor, revision[1])
+        reports = await self.gather(proposed.union(context['_identity_nodes']),
+                                    {'action': 'login-capability', 'identity': identity})
         available = {n for n, r in reports.items() if isinstance(r, dict) and type(r.get('verifier')) is bool}
         verified = {n for n in available if reports[n]['verifier']}
-        needed = len(proposed) // 2 + 1
-        if len(proposed & verified) >= needed:
-            return
-        next_anchor = {'voters': proposed, '_base_voters': original}
-        if len(proposed & available) >= needed and grove_password_session.enough_checks(next_anchor, verified):
-            return
-        raise PeerError('GROVE_LOGIN_QUORUM', '调整后无法确认管理员下次登录。请检查登录校验节点是否在线、版本是否一致，并保留能校验登录的投票节点。')
+        if not grove_password_session.enough_checks(context, verified):
+            raise PeerError('GROVE_LOGIN_QUORUM', '账号校验副本暂未达到多数，请等待副本恢复。')
+        if len(proposed & available) <= len(proposed) // 2:
+            raise PeerError('GROVE_LOGIN_QUORUM', '新投票名单暂未达到管理授权所需的多数。')
 
     async def change(self, node, desired, identity, expected=None):
         async with self.lock:
@@ -326,6 +344,7 @@ class VoterService:
                          expected=proposal['previous'], recovering=True)
 
     async def run(self):
+        next_repair = 0
         while True:
             self.wake.clear()
             try:
@@ -337,6 +356,13 @@ class VoterService:
                         'action': 'transition', 'phase': 'commit', 'proof': pending['decision']})
                 await self.synchronize()
                 await self.remote.work(self.recover_request)
+                if time.monotonic() >= next_repair:
+                    next_repair = time.monotonic() + 60
+                    try:
+                        await pool.repair(self)
+                        await rotation.maintain(self)
+                    except (PeerError, StateError, sqlite3.Error, OSError, ValueError, TypeError, KeyError):
+                        logger.debug('Login replica repair deferred')
                 with self.state.connect(read_only=True) as db:
                     jobs = sorted((row for row in voters.local_state(db)['jobs'].values() if row['status'] == 'pending'), key=lambda row: row['updated_at'])[:4]
                 for job in jobs:
