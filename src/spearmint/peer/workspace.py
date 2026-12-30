@@ -288,6 +288,8 @@ class Workspace:
                     'managed': service.managed, 'can_edit_details': False, 'can_change_mode': False, 'can_unregister': False,
                     'controls_only': True}
         return {**described, 'node_id': self.node_id, 'operations': operations, 'command': service.spec.get('command'),
+                'can_edit_command': service.editable_command and not protected,
+                'command_unverified': 'command_fallback' in service.spec,
                 'access_links': service.spec.get('access_links', []),
                 'config_path': service.spec.get('config_path'),
                 'autostart': service.spec.get('autostart') is True, 'can_set_autostart': service.managed,

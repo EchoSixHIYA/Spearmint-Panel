@@ -51,7 +51,7 @@ class RegisteredProcessDriver:
 
     def prepare_change(self, service: Service) -> None:
         backend = self.backend(service)
-        if isinstance(backend, NativeProcessDriver):
+        if backend is self.workload:
             backend.prepare_change(service)
 
 
@@ -289,10 +289,9 @@ class NativeProcessDriver:
             if self.observe(service, directory).status not in {'stopped', 'failed'}:
                 raise HostError('Stop the workload before changing its startup configuration')
             status = self.read_status(service, directory / 'status.json')
-            if status is None:
-                return
             deadline = time.monotonic() + 3
-            while alive(status['guardian_pid'], status['guardian_start'], ticks=status.get('guardian_ticks'), kernel_boot=status.get('kernel_boot')):
+            # A record from a previous boot is inactive, but still carries the old spec.
+            while status and alive(status['guardian_pid'], status['guardian_start'], ticks=status.get('guardian_ticks'), kernel_boot=status.get('kernel_boot')):
                 if time.monotonic() >= deadline:
                     raise HostTimeout('Previous supervisor has not exited')
                 time.sleep(.05)

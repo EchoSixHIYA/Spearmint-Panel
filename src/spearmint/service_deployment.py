@@ -30,7 +30,7 @@ from .peer.service_setup import LocalAdmin, acting_as
 from .service_artifacts import MAX_UPLOAD, docker_arguments, docker_invocation, ensure_package_executables, unpack
 from .service_command import command_spec
 from .deployment_options import options as deployment_options
-from . import deployment_runtime, service_clone
+from . import deployment_runtime, service_clone, service_command_edit
 from .deployment_location import MARKER, claim, location, owns_code, workload_dir
 from .state import StateError, audit
 
@@ -134,6 +134,8 @@ class ServiceDeployments:
         if not isinstance(body, dict):
             raise PeerError('INVALID_REQUEST', 'Invalid deployment body')
         try:
+            if action == 'edit-command':
+                return service_command_edit.save(self.state, self.controller, acting_as(actor), body)
             with self.lock:
                 if action == 'capabilities' and not body:
                     return {'deployment': 2, 'max_upload': MAX_UPLOAD, 'chunk': BULK_CHUNK, 'window': 2,

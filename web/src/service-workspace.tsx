@@ -9,6 +9,7 @@ import { GroveServiceSetup } from './remote-service-setup'
 import { ServiceDeployment, deployedBySpearmint } from './service-deployment'
 import { ServiceAccessLinks, type AccessLink } from './service-access-links'
 import { ServiceConfigEditor, type ConfigBinding } from './service-config'
+import { StartupCommand } from './startup-command'
 import { CloneService } from './service-clone'
 import { HostServiceAuthorization } from './host-service-authorization'
 import { ServiceGroupActions, ServiceGroupEditor, type GroveGroups, type GroupTarget, type ServiceGroup } from './service-groups'
@@ -23,7 +24,7 @@ type ServiceResources = { pid: number | null; sampled_at: number | null; valid_u
   gpu: { utilization_percent: number | null; memory_used_bytes: number | null; valid_until?: number | null } }
 type Receipt = { id?: string; action: string; status: string; updated_at?: number; message?: string | null; reason?: string; trigger?: string }
 type Detail = Service & ConfigBinding & { command?: string; managed: boolean; can_edit_details: boolean; can_unregister: boolean; can_deploy?: boolean;
-  autostart?: boolean; can_set_autostart?: boolean;
+  autostart?: boolean; can_set_autostart?: boolean; can_edit_command?: boolean; command_unverified?: boolean;
   access_links?: AccessLink[]; controls_only?: boolean;
   deployment?: { source?: string; kind?: string; directory?: string };
   handoff?: string; unregister_reason?: string; can_change_mode: boolean; resources?: ServiceResources; operations: Array<Receipt & { id: string; updated_at: number }> }
@@ -487,7 +488,12 @@ function ServiceDetail({ target, id, initialTab }: { target: string; id: string;
         <HostServiceAuthorization nodeId={target} session={session} onUnauthorized={onUnauthorized} scope="docker"
           disabled={busy} onAuthorized={() => { detail.reload(); refreshConsole() }} /></div>}
       <ServiceBootSetting target={target} service={current} disabled={writeBlocked} onChanged={detail.reload} />
-      {current.command && <details className="service-settings-command"><summary>{uiText("启动命令")}</summary><pre className="command-block">{current.command}</pre></details>}
+      {current.command && <StartupCommand key={target + id} target={target} service={current} disabled={writeBlocked}
+        setBusy={setBusy} intent={flow.intent} onSaved={async (version, start) => {
+          detail.reload(); refreshConsole()
+          if (start) await flow.submit('start', version)
+          else flow.clear()
+        }} />}
       <section className="service-advanced-management" role="group" aria-labelledby="service-advanced-title"><h3 id="service-advanced-title">{uiText("高级管理")}</h3>
         <div className="service-advanced-actions"><a className="btn btn-secondary btn-small" href={withReturn(`#/ssh/${local ? current.node_id : target}`)}><Icon name="terminal" size={15} />{uiText("打开该节点终端")}</a>
           {canClone(current) && <button className="btn btn-secondary btn-small" disabled={writeBlocked} onClick={() => setCloning(true)}><Icon name="copy" size={15} />{uiText("克隆服务")}</button>}

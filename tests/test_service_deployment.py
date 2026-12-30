@@ -461,6 +461,99 @@ class DeploymentTest(unittest.TestCase):
         with self.assertRaisesRegex(PeerError, '已有代码'):
             self.begin(service=service)
 
+    def existing(self):
+        from spearmint.peer.service_setup import ServiceSetup
+        result = ServiceSetup(self.state, self.node, None).setup(self.actor, 'create',
+            {'name': 'Registered app', 'command': 'echo original', 'cwd': str(self.root), 'stop_timeout': 11})
+        service = self.service(result['service']['id'])
+        return update_service_details(self.state, service.id, self.actor.actor,
+            name=service.name, endpoint='localhost:3333', version=service.version,
+            access_links=[{'label': 'API', 'url': 'https://example.org/'}],
+            config_path=str(self.root / 'settings.ini'), autostart=True)
+
+    def edit_command(self, service, command):
+        return self.manager.request(self.actor, 'edit-command',
+                                    {'command': command, 'service_id': service.id, 'version': service.version})
+
+    def run_saved(self, identifier, action='start'):
+        with self.state.connect(write=True) as db:
+            self.controller.enqueue(db, identifier, action, uuid4().hex, 'admin', 'local', int(time.time()))
+        with patch('spearmint.service_command_edit.STABLE_SECONDS', 0):
+            self.controller.execute(*self.controller.claim('process'))
+        with self.state.connect() as db:
+            return db.execute('SELECT status,message FROM operation WHERE service_id=? ORDER BY rowid DESC',
+                              (identifier,)).fetchone()
+
+    def test_command_edit_only_while_stopped(self):
+        service = self.existing()
+        for status in ('running', 'starting', 'stopping', 'unknown', 'missing'):
+            self.driver.states[service.target] = status
+            with self.assertRaises(PeerError):
+                self.edit_command(service, 'echo new')
+        self.driver.states[service.target] = 'stopped'
+        with self.state.connect(write=True) as db:
+            self.controller.enqueue(db, service.id, 'start', uuid4().hex, 'admin', 'local', int(time.time()))
+        with self.assertRaises(PeerError):
+            self.edit_command(service, 'echo new')
+        self.assertEqual(self.driver.actions, [])
+        self.assertEqual(service, self.service(service.id))
+
+    def test_command_edit_then_start_keeps_registration(self):
+        from spearmint.native_process import signature
+        from spearmint.drivers import ProcessDriver
+        service = self.existing()
+        command = 'cd /srv/app\nexec ./server \\\n  --port 3333'
+        self.assertTrue(self.edit_command(service, command)['command_unverified'])
+        saved = self.service(service.id)
+        self.assertEqual(saved.spec['command'], command)
+        self.assertEqual(self.driver.actions, [])
+        with self.assertRaises(PeerError):
+            self.edit_command(service, 'stale')
+        self.assertEqual(self.run_saved(service.id)['status'], 'succeeded')
+        changed = self.service(service.id)
+        self.assertNotIn('command_fallback', changed.spec)
+        self.assertEqual(signature(saved), signature(changed))
+        self.assertEqual(ProcessDriver.description(saved), ProcessDriver.description(changed))
+        self.assertEqual(changed.spec['command'], command)
+        self.assertEqual(changed.target, service.target)
+        for key in ('endpoint', 'config_path', 'access_links', 'autostart', 'stop_timeout', 'cwd'):
+            self.assertEqual(changed.spec[key], service.spec[key])
+        self.assertNotIn('deployment', changed.spec)
+        self.assertEqual(list(self.manager.apps.iterdir()), [])
+        self.assertEqual(self.driver.actions, [(service.target, 'start')])
+
+    def test_command_edit_failure_restores_last_confirmed_script(self):
+        service = self.existing()
+        self.edit_command(service, 'echo untested')
+        self.edit_command(self.service(service.id), 'exit 42')
+        row = self.run_saved(service.id)
+        self.assertEqual(self.service(service.id).spec, service.spec)
+        self.assertEqual(self.driver.actions, [(service.target, 'start')])
+        self.assertEqual(row['status'], 'failed')
+        self.assertIn('已恢复原命令', row['message'])
+        self.assertEqual(self.run_saved(service.id)['status'], 'succeeded')
+
+    def test_command_edit_first_start_exits_after_launch(self):
+        service = self.existing()
+        self.edit_command(service, 'echo too short')
+        with patch.object(self.driver, 'apply') as apply:
+            row = self.run_saved(service.id, 'restart')
+            apply.assert_called_once()
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(self.service(service.id).spec, service.spec)
+
+    def test_command_edit_rejects_invalid_and_managed_package(self):
+        service = self.existing()
+        for command in ('  ', '\x00x', '用' * 3000):
+            with self.assertRaises(PeerError):
+                self.edit_command(service, command)
+        with self.state.connect(write=True) as db:
+            db.execute('UPDATE service SET spec=? WHERE id=?',
+                       (json.dumps({**service.spec, 'deployment': {'source': 'managed'}}), service.id))
+        with self.assertRaises(PeerError):
+            self.edit_command(service, 'echo rejected')
+        self.assertEqual(self.driver.actions, [])
+
     def test_new_command_only_deployment_owns_code_and_has_a_default_name(self):
         from spearmint.deployment_location import owns_code
         identifier = uuid4().hex

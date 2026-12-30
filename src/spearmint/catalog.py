@@ -47,7 +47,14 @@ class Service:
         return ACTIONS if self.managed else ()
 
     def runtime_spec(self) -> dict:
-        return {name: value for name, value in self.spec.items() if name not in DISPLAY_FIELDS}
+        # Discarding rollback metadata after startup must not invalidate the live process.
+        return {name: value for name, value in self.spec.items() if name not in DISPLAY_FIELDS and name != 'command_fallback'}
+
+    @property
+    def editable_command(self) -> bool:
+        return bool(self.managed and self.driver == 'process' and not self.existing_system_service
+                    and 'deployment' not in self.spec and self.spec.get('command')
+                    and self.spec.get('command_script') and 'script_source' not in self.spec)
 
     @property
     def existing_systemd_unit(self) -> bool:

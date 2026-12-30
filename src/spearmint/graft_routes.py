@@ -15,7 +15,7 @@ SERVICE = {'catalog', 'status', 'actions', 'submit', 'receipt', 'logs', 'host', 
 WORKSPACE = {'host', 'detail', 'edit', 'remove', 'handoff', 'mode', 'config-read', 'config-save'}
 SETUP = {'kinds', 'candidates', 'register', 'manage', 'running', 'inspect', 'take-over', 'create',
          'host-access', 'host-authorize', 'host-authorization-status'}
-DEPLOY = {'capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history',
+DEPLOY = {'capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history', 'edit-command',
           'clone-plan', 'clone-open', 'clone-read', 'clone-status', 'clone-close'}
 TERMINAL = {'open', 'close', 'exchange', 'files'}
 

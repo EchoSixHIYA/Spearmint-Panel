@@ -7,7 +7,7 @@ from threading import BoundedSemaphore, Event, Lock, Thread
 import time
 from uuid import uuid4
 
-from . import auth, service_boot
+from . import auth, service_boot, service_command_edit
 from .catalog import Service, get_service, list_services
 from .drivers import Driver, Observation, TRANSITIONAL
 from .host import HostError, HostTimeout
@@ -247,6 +247,11 @@ class Controller:
                 raise HostError(before.message or "The current runtime state does not allow this operation")
             if (action == "start" and before.status == "running") or (action == "stop" and before.status in {"stopped", "failed"} and not before.pid):
                 status, message = "succeeded", "Already in the requested state"
+            elif action in {'start', 'restart'} and service.editable_command and 'command_fallback' in service.spec:
+                issued = True
+                service, status, message = service_command_edit.start(self.state, driver, service, operation, before)
+                if status != 'succeeded':
+                    reason = 'HOST_ERROR' if status == 'failed' else 'OUTCOME_UNCONFIRMED'
             else:
                 issued = True
                 driver.apply(service, action, before)

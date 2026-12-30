@@ -137,6 +137,22 @@ class ProcessDriver:
         if result.code and self.inspect(service).status not in {"stopped", "failed"}:
             raise HostError("systemd could not stop the workload")
 
+    def prepare_change(self, service: Service) -> None:
+        # Failed transient units keep their old Description until reset. Check
+        # ownership using the old spec before a switch (including rollback).
+        unit = self.unit(service)
+        if not unit:
+            return
+        if self.observe_unit(unit).status not in {'stopped', 'failed'}:
+            raise HostError('Stop the workload before changing its startup configuration')
+        if unit.get('ActiveState') == 'failed':
+            capture([*self.ctl, 'reset-failed', service.target])
+        deadline = time.monotonic() + 3
+        while self.unit(service):
+            if time.monotonic() >= deadline:
+                raise HostTimeout('Previous systemd unit has not been released')
+            time.sleep(.05)
+
     def start(self, service: Service) -> None:
         unit = self.unit(service)
         if unit and unit.get("ActiveState") not in {"failed", "inactive"}:

@@ -228,9 +228,19 @@ button.service-action-receipt { border: 0; padding: 0; background: none; color: 
 .service-mode-options input { width: 14px; height: 14px; margin: 0; accent-color: var(--green); }
 .service-mode-options label:has(input:checked) { color: var(--green); font-weight: 650; }
 .service-mode-options label:has(input:disabled) { color: var(--muted); cursor: default; }
-.service-settings-command { padding: 12px 0; border-bottom: 1px solid var(--edge); font-size: 12px; }
-.service-settings-command summary { cursor: pointer; color: var(--green); }
-.service-settings-command .command-block { margin: 10px 0 0; max-height: 240px; overflow: auto; }
+.service-settings-command { display: flow-root; padding: 12px 0; border-bottom: 1px solid var(--edge); font-size: 12px; }
+.service-settings-command summary { cursor: pointer; color: var(--green); line-height: 32px; }
+.service-settings-command .command-block { clear: both; margin: 10px 0 0; max-height: 240px; overflow: auto; }
+.startup-tools { float: right; margin-left: 8px; }
+.startup-editor { display: grid; gap: 10px; }
+.startup-editor textarea { font: 13px/1.65 var(--mono, monospace); min-height: 130px; resize: vertical; tab-size: 4; }
+.startup-actions { justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+.startup-actions small { margin-right: auto; font-size: 12px; }
+.service-settings-command .notice { clear: both; margin-top: 10px; }
+@media (max-width: 580px) {
+  .startup-actions small { width: 100%; }
+  .startup-tools { gap: 6px; }
+}
 .service-advanced-management { padding: 12px 0; }
 .service-advanced-management > h3 { margin: 0 0 10px; font-size: 12px; font-weight: 650; }
 .service-advanced-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

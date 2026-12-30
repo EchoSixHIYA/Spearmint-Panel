@@ -88,13 +88,13 @@ export function useServiceOperation(path: string, session: Session, version: num
     } catch (error) { remember({ ...current, error: workspaceError(error) }) }
     finally { busy.current = false }
   }
-  async function submit(action: string) {
+  async function submit(action: string, serviceVersion = version) {
     if (busy.current || intentRef.current && !finished(intentRef.current)) return
     const next: Intent = { key: crypto.randomUUID().replaceAll('-', ''), action, operation: { status: 'queued' } }
     remember(next); busy.current = true
     try {
-      const result = await api<any>(`${path}/actions?service_version=${version}`, { method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token, 'Idempotency-Key': next.key }, body: JSON.stringify(path.startsWith('/services/') ? { action } : { action, service_version: version }),
+      const result = await api<any>(`${path}/actions?service_version=${serviceVersion}`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token, 'Idempotency-Key': next.key }, body: JSON.stringify(path.startsWith('/services/') ? { action } : { action, service_version: serviceVersion }),
         signal: AbortSignal.timeout(50_000) })
       accept(next, result)
     } catch (error) { remember({ ...next, operation: { status: error instanceof ApiError && error.status >= 400 && error.status < 500 ? 'failed' : 'uncertain' }, error: workspaceError(error) }) }

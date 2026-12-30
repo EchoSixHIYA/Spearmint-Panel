@@ -1088,7 +1088,7 @@ def create_app(config: Config, *, drivers: dict[str, Driver] | None = None, nati
         return clones.status(actor, job)
 
     @app.post('/api/v1/peers/{target}/service-deployment/{action}')
-    async def service_deployment_request(target: str, action: Literal['capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history', 'clone-plan'],
+    async def service_deployment_request(target: str, action: Literal['capabilities', 'list', 'begin', 'write', 'launch', 'status', 'cancel', 'history', 'clone-plan', 'edit-command'],
                                          request: Request, actor: auth.Actor = Depends(require_admin_write)):
         body = await read_grove_body(request, 64 * 1024)
         return await deployment_call(target, action, body, actor)

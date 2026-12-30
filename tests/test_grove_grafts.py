@@ -487,6 +487,13 @@ class GraftTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(PeerError):
                 await call(op, {})
         self.assertIn('kinds', await call('setup.kinds', {}))
+        c.controller.drivers['process'] = c.driver
+        registered = await call('setup.create', {'name': 'Command test', 'command': 'echo original'})
+        sid = registered['service']['id']
+        saved = await call('deploy.edit-command', {'service_id': sid, 'version': 1, 'command': 'echo changed'})
+        self.assertEqual(saved['version'], 2)
+        self.assertEqual(c.service_deployments.service(sid).spec['command'], 'echo changed')
+        self.assertFalse(c.driver.actions)
         await call('profile', {'note': 'test', 'icon': 'monitor', 'node_type': 'pc'})
         self.assertEqual(grove_metadata.profiles(c.state)[c.local_id]['note'], 'test')
         data = b'Z' * BULK_CHUNK
